@@ -19,7 +19,7 @@ export function purchaseReceivingPlan(purchase: PurchaseDraft) {
         source.freePacks * unit.unitsPerPack + source.freeLooseUnits !== source.freeBaseUnits || !Number.isSafeInteger(source.billedBaseUnits + source.freeBaseUnits) || source.billedBaseUnits + source.freeBaseUnits <= 0) invalid();
     const received = purchase.status === "posted" ? progress!.find(row => row.lineId === source.lineId) : { billedBaseUnits: 0, freeBaseUnits: 0, costPaise: 0 };
     if (!received || ![received.billedBaseUnits, received.freeBaseUnits, received.costPaise].every(whole) || received.billedBaseUnits > source.billedBaseUnits || received.freeBaseUnits > source.freeBaseUnits) invalid();
-    return { source, billed: source.billedBaseUnits - received.billedBaseUnits, free: source.freeBaseUnits - received.freeBaseUnits };
+    return { source, billed: purchase.linkedTransferId ? 0 : source.billedBaseUnits - received.billedBaseUnits, free: purchase.linkedTransferId ? 0 : source.freeBaseUnits - received.freeBaseUnits };
   });
 }
 

@@ -71,3 +71,69 @@ it("recovers a background export request and binds its download to the reviewed 
   expect(await screen.findByText(/2500 rows from 2500 source records/)).toBeInTheDocument(); fireEvent.click(screen.getByRole("button", { name: "Download prepared reviewed CSV" }));
   await waitFor(() => expect(clicked).toHaveBeenCalledOnce()); expect(api.get.mock.calls.at(-1)![1].params.expectedDigest).toBe(digest);
 });
+
+it("exports GSTR-1 JSON and B2B party-mapped Tally XML from reviewed wholesale reports, and disables cross-month JSON export", async () => {
+  const b2bPage = reportFixture("gstr1_b2b", locationId, [{ id: "inv-b2b", product: "Nirmaan", units: 1 }], {
+    totalScope: "complete",
+    startDate: "2026-11-01",
+    endDate: "2026-11-30",
+  });
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:gstr1"), revokeObjectURL: vi.fn() }));
+
+  api.post
+    .mockResolvedValueOnce({ data: new Blob(['{"gstin":"24AAACE1234F1Z5"}']), headers: { "content-type": "application/json", "x-report-digest": "bad" } })
+    .mockResolvedValueOnce({
+      data: new Blob(['{"gstin":"24AAACE1234F1Z5"}']),
+      headers: {
+        "content-type": "application/json; charset=utf-8",
+        "x-report-digest": b2bPage.digest,
+        "content-disposition": 'attachment; filename="GSTR1_24AAACE1234F1Z5_112026.json"',
+      },
+    })
+    .mockResolvedValueOnce({
+      data: new Blob(["<ENVELOPE />"]),
+      headers: { "content-type": "application/xml; charset=utf-8", "x-report-digest": b2bPage.digest },
+    });
+
+  mount(<PharmacyAccountingExport page={b2bPage} filters={{ locationId, startDate: "2026-11-01", endDate: "2026-11-30", limit: 25, days: 90 }} />);
+
+  // GSTR-1 JSON mismatch check then valid download
+  fireEvent.click(screen.getByRole("button", { name: "Download GSTR-1 JSON" }));
+  expect(await screen.findByText(/GSTR-1 JSON export does not match the reviewed report/)).toBeInTheDocument();
+  expect(click).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("button", { name: "Download GSTR-1 JSON" }));
+  await waitFor(() => expect(click).toHaveBeenCalledOnce());
+  expect(api.post.mock.calls[1][0]).toBe("/pharmacy/reports/gstr1/json-export");
+  expect(api.post.mock.calls[1][1]).toMatchObject({ kind: "gstr1_b2b", filters: { expectedDigest: b2bPage.digest } });
+
+  // Tally XML sends B2B partyByName option
+  fireEvent.click(screen.getByText("Tally accounting export"));
+  expect(screen.getByLabelText("Use buyer name as Tally party ledger for B2B")).toBeChecked();
+  fireEvent.click(screen.getByRole("button", { name: "Download reviewed Tally XML" }));
+  await waitFor(() => expect(click).toHaveBeenCalledTimes(2));
+  expect(api.post.mock.calls[2][0]).toBe("/pharmacy/reports/gstr1_b2b/accounting-export");
+  expect(api.post.mock.calls[2][1].options).toMatchObject({ partyByName: true });
+
+  // Cross-month GSTR-1 HSN renders GSTR-1 JSON warning + hides Tally
+  const hsnCrossMonth = reportFixture("gstr1_hsn", locationId, [{ id: "hsn-1", product: "3004", units: 1 }], {
+    totalScope: "complete",
+    startDate: "2026-10-15",
+    endDate: "2026-11-15",
+  });
+  mount(<PharmacyAccountingExport page={hsnCrossMonth} filters={{ locationId, limit: 25, days: 90 }} />);
+  expect(screen.getByText(/Selected dates span multiple months/)).toBeInTheDocument();
+  expect(screen.getAllByRole("button", { name: "Download GSTR-1 JSON" })[1]).toBeDisabled();
+});
+
+it("shows receipt method ledger inputs when exporting Tally receipts from cash_events", () => {
+  const cashPage = reportFixture("cash_events", locationId, [{ id: "evt-1", product: "Receipt", units: 1 }], {
+    totalScope: "complete",
+  });
+  mount(<PharmacyAccountingExport page={cashPage} filters={{ locationId, limit: 25, days: 90 }} />);
+  fireEvent.click(screen.getByText("Tally accounting export"));
+  expect(screen.getByLabelText("Receipt neft_rtgs ledger")).toHaveValue("Bank NEFT/RTGS");
+  expect(screen.getByLabelText("Receipt customerAdvance ledger")).toHaveValue("Customer Advances");
+  expect(screen.queryByRole("button", { name: "Download GSTR-1 JSON" })).not.toBeInTheDocument();
+});

@@ -14,6 +14,8 @@ import {
   readPurchase,
   saveParty,
   savePurchaseDraft,
+  type DrugLicenceFormType,
+  type PharmacyCustomerType,
   type PharmacyParty,
   type PurchaseDraft,
   type PurchaseLine,
@@ -23,6 +25,7 @@ import { packDescription } from "@/lib/pharmacyUnits";
 import { hasAnyPermission } from "@/lib/permissions";
 import { purchaseReceivingPlan } from "@/lib/pharmacyReceiving";
 import type { ShortbookDraftSeed } from "@/lib/pharmacyShortbook";
+import { purchaseSeedFromOrder } from "@/lib/pharmacyPurchaseOrders";
 import api from "@/lib/api";
 import { money } from "./pharmacyWorkspace";
 import { PharmacyPackQuantity } from "./PharmacyPackQuantity";
@@ -32,6 +35,12 @@ import { PharmacyShortbook } from "./PharmacyShortbook";
 import { PharmacyPurchaseOrders } from "./PharmacyPurchaseOrders";
 import { PharmacySupplierWorkspace } from "./PharmacySupplierWorkspace";
 import { PharmacySupplierRates } from "./PharmacySupplierRates";
+import { PharmacyInwardChallanPanel } from "./PharmacyInwardChallanPanel";
+import { PharmacyItcPanel } from "./PharmacyItcPanel";
+import { PharmacyDpcoPanel } from "./PharmacyDpcoPanel";
+import { PharmacyIpdPanel } from "./PharmacyIpdPanel";
+import { PharmacySpecialtyPanel } from "./PharmacySpecialtyPanel";
+import { PharmacyConsignmentB2bPanel } from "./PharmacyConsignmentB2bPanel";
 
 const errorMessage = (error: unknown) =>
   (error as { response?: { data?: { message?: string } } })?.response?.data?.message ||
@@ -189,7 +198,7 @@ function PurchaseSession({
       const result = await readPurchase(id, locationId);
       if (request.isCurrent()) {
         setOpeningPurchase(null);
-        if (result.status === "posted") setOperation(result);
+        if (result.status === "posted" || result.linkedTransferId) setOperation(result);
         else setDraft(result);
       }
     } catch (failure) {
@@ -250,14 +259,39 @@ function PurchaseSession({
           }}
           tabs={[
             { id: "purchases", label: "Supplier invoices" },
+            { id: "challans", label: "Inward challans" },
             { id: "orders", label: "Purchase orders" },
             { id: "parties", label: "Suppliers & customers" },
             { id: "shortbook", label: "Shortbook" },
+            { id: "itc", label: "ITC & GSTR-2B" },
+            { id: "dpco", label: "DPCO & Sch X" },
+            { id: "ipd", label: "IPD & TPA" },
+            { id: "specialty", label: "Specialty & Global" },
+            { id: "consignment", label: "C&F & EDI" },
             ...(canViewCost ? [{ id: "rates", label: "Compare supplier rates" }] : []),
           ]}
         />
 
-        {tab === "rates" ? (
+        {tab === "consignment" ? (
+          <PharmacyConsignmentB2bPanel locationId={locationId} canManage={canManage} />
+        ) : tab === "specialty" ? (
+          <PharmacySpecialtyPanel locationId={locationId} canManage={canManage} />
+        ) : tab === "ipd" ? (
+          <PharmacyIpdPanel locationId={locationId} canManage={canManage} />
+        ) : tab === "dpco" ? (
+          <PharmacyDpcoPanel locationId={locationId} canManage={canManage} />
+        ) : tab === "itc" ? (
+          <PharmacyItcPanel locationId={locationId} canManage={canManage} />
+        ) : tab === "challans" ? (
+          <PharmacyInwardChallanPanel
+            locationId={locationId}
+            canManage={canManage}
+            canReceive={canReceive}
+            onOpenInvoice={id => {
+              void openDraft(id);
+            }}
+          />
+        ) : tab === "rates" ? (
           canViewCost ? (
             <PharmacySupplierRates
               locationId={locationId}
@@ -277,6 +311,10 @@ function PurchaseSession({
             onSeedClosed={() => setOrderSeed(undefined)}
             onOpenInvoice={id => {
               void openDraft(id);
+            }}
+            onCreatePurchaseDraft={order => {
+              setDraftSeed(purchaseSeedFromOrder(order));
+              setDraft("new");
             }}
           />
         ) : tab === "shortbook" ? (
@@ -374,6 +412,16 @@ function PurchaseSession({
                           <Badge variant="neutral" size="sm">
                             {(row as PharmacyParty).kinds.join(" / ")}
                           </Badge>
+                          {(row as PharmacyParty).customerType && (row as PharmacyParty).customerType !== "retail" && (
+                            <Badge variant="primary" size="sm">
+                              {(row as PharmacyParty).customerType}
+                            </Badge>
+                          )}
+                          {(row as PharmacyParty).stateCode && (
+                            <Badge variant="outline" size="sm">
+                              State {(row as PharmacyParty).stateCode}
+                            </Badge>
+                          )}
                           <Badge variant={(row as PharmacyParty).gstin ? "info" : "outline"} size="sm">
                             {(row as PharmacyParty).gstin || "Unregistered for GST"}
                           </Badge>
@@ -492,12 +540,12 @@ function PurchaseSession({
         />
       )}
       {party && canManage && (
-        <PartyForm
+        <PharmacyPartyModal
           key={party === "new" ? "new-party" : party.id}
           current={party === "new" ? undefined : party}
           locationId={locationId}
           onClose={() => setParty(null)}
-          onSaved={saved}
+          onSaved={() => saved()}
         />
       )}
       {draft && (
@@ -549,19 +597,21 @@ function PurchaseSession({
   );
 }
 
-function PartyForm({
+export function PharmacyPartyModal({
   current,
   locationId,
+  customerOnly = false,
   onClose,
   onSaved,
 }: {
   current?: PharmacyParty;
   locationId: string;
+  customerOnly?: boolean;
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (savedParty?: PharmacyParty) => void;
 }) {
   const [key] = useState(() => crypto.randomUUID());
-  const state = useSave(onSaved);
+  const state = useSave(() => onSaved());
   const owner = hasAnyPermission(useAuthStore(state => state.user), "MANAGE_ORGANIZATION");
   const [memberDiscount, setMemberDiscount] = useState(String((current?.memberDiscountBps || 0) / 100));
   const [memberEdited, setMemberEdited] = useState(false);
@@ -575,13 +625,23 @@ function PartyForm({
   const [creditEdited, setCreditEdited] = useState(false);
   const [form, setForm] = useState({
     name: current?.name || "",
-    kind: current?.kinds.length === 2 ? "both" : current?.kinds[0] || "supplier",
+    routeBeat: current?.routeBeat || "",
+    kind: customerOnly ? "customer" : current?.kinds.length === 2 ? "both" : current?.kinds[0] || "supplier",
+    customerType: (current?.customerType || (customerOnly ? "distributor" : "retail")) as PharmacyCustomerType,
     address: current?.address || "",
+    city: current?.city || "",
+    pincode: current?.pincode || "",
+    stateCode: current?.stateCode || "",
+    shippingAddress: current?.shippingAddress || "",
+    shippingCity: current?.shippingCity || "",
+    shippingPincode: current?.shippingPincode || "",
+    shippingStateCode: current?.shippingStateCode || "",
     phone: current?.phone || "",
     email: current?.email || "",
     gstRegistration: current?.gstRegistration || "unregistered",
     gstin: current?.gstin || "",
     licence: current?.licence?.number || "",
+    licenceFormType: (current?.licence?.formType || "") as DrugLicenceFormType | "",
     validUntil: current?.licence?.validUntil || "",
     archived: current?.archived || false,
   });
@@ -591,8 +651,30 @@ function PartyForm({
   function submit(event: React.FormEvent) {
     event.preventDefault();
     const supplier = form.kind !== "customer";
-    if (!form.name.trim() || !form.address.trim() || (supplier && !form.licence.trim())) {
-      state.setError("Enter the business name, address and actual supplier licence details where applicable.");
+    const isB2BCustomer = form.kind !== "supplier" && form.customerType !== "retail";
+    const needsLicence = supplier || isB2BCustomer;
+    if (!form.name.trim() || !form.address.trim() || (needsLicence && !form.licence.trim())) {
+      state.setError("Enter the business name, address and actual drug licence / registration details where applicable.");
+      return;
+    }
+    const trimmedState = form.stateCode.trim();
+    const trimmedShipState = form.shippingStateCode.trim();
+    const trimmedPin = form.pincode.trim();
+    const trimmedShipPin = form.shippingPincode.trim();
+    if (trimmedState && !/^(0[1-9]|[12][0-9]|3[0-8])$/.test(trimmedState)) {
+      state.setError("Enter a valid 2-digit Indian GST state code (01–38).");
+      return;
+    }
+    if (trimmedShipState && !/^(0[1-9]|[12][0-9]|3[0-8])$/.test(trimmedShipState)) {
+      state.setError("Enter a valid 2-digit Indian GST shipping state code (01–38).");
+      return;
+    }
+    if (trimmedPin && !/^[1-9][0-9]{5}$/.test(trimmedPin)) {
+      state.setError("Enter a valid 6-digit Indian billing postal PIN code.");
+      return;
+    }
+    if (trimmedShipPin && !/^[1-9][0-9]{5}$/.test(trimmedShipPin)) {
+      state.setError("Enter a valid 6-digit Indian shipping postal PIN code.");
       return;
     }
     const limit = creditLimit.trim() ? parseReceiptPaise(creditLimit) : undefined;
@@ -617,12 +699,29 @@ function PartyForm({
           locationIds: current?.locationIds || [locationId],
           name: form.name,
           kinds: form.kind === "both" ? ["customer", "supplier"] : [form.kind],
+          ...(form.kind !== "supplier" && form.customerType !== "retail" ? { customerType: form.customerType } : {}),
+          ...(form.kind !== "supplier" ? { routeBeat: form.routeBeat.trim() } : {}),
           address: form.address,
+          ...(form.city.trim() ? { city: form.city.trim() } : {}),
+          ...(trimmedPin ? { pincode: trimmedPin } : {}),
+          ...(trimmedState ? { stateCode: trimmedState } : {}),
+          ...(form.shippingAddress.trim() ? { shippingAddress: form.shippingAddress.trim() } : {}),
+          ...(form.shippingCity.trim() ? { shippingCity: form.shippingCity.trim() } : {}),
+          ...(trimmedShipPin ? { shippingPincode: trimmedShipPin } : {}),
+          ...(trimmedShipState ? { shippingStateCode: trimmedShipState } : {}),
           phone: form.phone,
           email: form.email,
           gstRegistration: form.gstRegistration as "registered" | "unregistered",
           ...(form.gstRegistration === "registered" ? { gstin: form.gstin } : {}),
-          ...(supplier ? { licence: { number: form.licence, ...(form.validUntil ? { validUntil: form.validUntil } : {}) } } : {}),
+          ...(needsLicence || form.licence.trim()
+            ? {
+                licence: {
+                  number: form.licence,
+                  ...(form.validUntil ? { validUntil: form.validUntil } : {}),
+                  ...(form.licenceFormType ? { formType: form.licenceFormType } : {}),
+                },
+              }
+            : {}),
           archived: form.archived,
           ...(owner && memberEdited && form.kind !== "supplier" && memberBps !== null ? { memberDiscountBps: memberBps } : {}),
           ...(owner && creditEdited && form.kind !== "supplier"
@@ -640,18 +739,20 @@ function PartyForm({
         },
         key,
         current
-      )
+      ),
+      savedParty => onSaved(savedParty)
     );
   }
 
   return (
     <Modal
       open
+      presentation="sheet"
       title={current ? "Edit business party" : "Add supplier / customer"}
       description={current ? current.name : undefined}
       onClose={onClose}
       busy={state.busy}
-      size="md"
+      size={form.kind !== "supplier" && form.customerType !== "retail" ? "lg" : "md"}
       footer={
         <div className="flex w-full items-center justify-end gap-2">
           <Button variant="outline" size="sm" className="flex-1 sm:flex-none" disabled={state.busy} onClick={onClose}>
@@ -682,22 +783,102 @@ function PartyForm({
               size="sm"
               label="Party roles"
               value={form.kind}
+              disabled={customerOnly}
               onChange={event => edit("kind", event.target.value)}
-              options={[
-                { value: "supplier", label: "Supplier" },
-                { value: "customer", label: "Customer" },
-                { value: "both", label: "Supplier and customer" },
-              ]}
+              options={
+                customerOnly
+                  ? [{ value: "customer", label: "Customer (B2B Buyer)" }]
+                  : [
+                      { value: "supplier", label: "Supplier" },
+                      { value: "customer", label: "Customer" },
+                      { value: "both", label: "Supplier and customer" },
+                    ]
+              }
             />
           </div>
 
-          <Input
-            size="sm"
-            label="Business address *"
-            value={form.address}
-            maxLength={500}
-            onChange={event => edit("address", event.target.value)}
-          />
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Input
+              size="sm"
+              label="Business address *"
+              value={form.address}
+              maxLength={500}
+              onChange={event => edit("address", event.target.value)}
+            />
+            <Input
+              size="sm"
+              label="State code (2-digit GST)"
+              value={form.stateCode}
+              maxLength={2}
+              onChange={event => edit("stateCode", event.target.value)}
+            />
+            <Input
+              size="sm"
+              label="Billing city"
+              value={form.city}
+              maxLength={100}
+              onChange={event => edit("city", event.target.value)}
+            />
+            <Input
+              size="sm"
+              label="Billing PIN code (6 digits)"
+              value={form.pincode}
+              maxLength={6}
+              onChange={event => edit("pincode", event.target.value.replace(/\D/g, "").slice(0, 6))}
+            />
+          </div>
+
+          {form.kind !== "supplier" && (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Select
+                size="sm"
+                label="Customer business type"
+                value={form.customerType}
+                onChange={event => edit("customerType", event.target.value)}
+                options={[
+                  { value: "retail", label: "Retail customer" },
+                  { value: "distributor", label: "Distributor (B2B)" },
+                  { value: "stockist", label: "Stockist (B2B)" },
+                  { value: "chemist", label: "Chemist / Retailer (B2B)" },
+                  { value: "institution", label: "Eligible institution (Hospital / Clinic)" },
+                ]}
+              />
+              <Input size="sm" label="Customer route / beat" value={form.routeBeat} maxLength={100} onChange={event => edit("routeBeat", event.target.value)} />
+              <Input
+                size="sm"
+                label="Shipping state code (if different)"
+                value={form.shippingStateCode}
+                maxLength={2}
+                onChange={event => edit("shippingStateCode", event.target.value)}
+              />
+            </div>
+          )}
+
+          {form.kind !== "supplier" && form.customerType !== "retail" && (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <Input
+                size="sm"
+                label="Shipping address (optional, if different from billing)"
+                value={form.shippingAddress}
+                maxLength={500}
+                onChange={event => edit("shippingAddress", event.target.value)}
+              />
+              <Input
+                size="sm"
+                label="Shipping city"
+                value={form.shippingCity}
+                maxLength={100}
+                onChange={event => edit("shippingCity", event.target.value)}
+              />
+              <Input
+                size="sm"
+                label="Shipping PIN (6 digits)"
+                value={form.shippingPincode}
+                maxLength={6}
+                onChange={event => edit("shippingPincode", event.target.value.replace(/\D/g, "").slice(0, 6))}
+              />
+            </div>
+          )}
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Input size="sm" label="Business phone" value={form.phone} onChange={event => edit("phone", event.target.value)} />
@@ -728,23 +909,42 @@ function PartyForm({
                   label="GSTIN *"
                   value={form.gstin}
                   maxLength={15}
-                  onChange={event => edit("gstin", event.target.value)}
+                  onChange={event => {
+                    const nextGstin = event.target.value.toUpperCase();
+                    edit("gstin", nextGstin);
+                    if (!form.stateCode && /^(0[1-9]|[12][0-9]|3[0-8])/.test(nextGstin)) {
+                      edit("stateCode", nextGstin.slice(0, 2));
+                    }
+                  }}
                 />
               )}
             </div>
 
-            {form.kind !== "customer" && (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {(form.kind !== "customer" || form.customerType !== "retail") && (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <Select
+                  size="sm"
+                  label="Drug licence form"
+                  value={form.licenceFormType}
+                  onChange={event => edit("licenceFormType", event.target.value)}
+                  options={[
+                    { value: "", label: "Select form type" },
+                    { value: "20B_21B", label: "Form 20B / 21B (Wholesale)" },
+                    { value: "20_21", label: "Form 20 / 21 (Retail Chemist)" },
+                    { value: "institutional", label: "Institutional / Clinical Reg." },
+                    { value: "other", label: "Other" },
+                  ]}
+                />
                 <Input
                   size="sm"
-                  label="Supplier licence number *"
+                  label={form.kind !== "customer" ? "Supplier licence number *" : "Buyer drug licence / reg. no. *"}
                   value={form.licence}
                   maxLength={80}
                   onChange={event => edit("licence", event.target.value)}
                 />
                 <DatePicker
                   size="sm"
-                  label="Supplier licence valid until (if recorded)"
+                  label={form.kind !== "customer" ? "Supplier licence valid until (if recorded)" : "Buyer licence valid until (if recorded)"}
                   value={form.validUntil}
                   onChange={value => edit("validUntil", value)}
                 />
@@ -899,7 +1099,7 @@ function DraftForm({
   const state = useSave(onSaved);
   const beginSearch = useLatestRead();
   const beginParty = useLatestRead();
-  const [supplierId, setSupplierId] = useState(current?.supplierId || "");
+  const [supplierId, setSupplierId] = useState(current?.supplierId || seed?.supplierId || "");
   const [parties, setParties] = useState<PharmacyParty[]>([]);
   const [selectedParty, setSelectedParty] = useState<PharmacyParty | null>(null);
   const [partySearch, setPartySearch] = useState("");
@@ -947,7 +1147,7 @@ function DraftForm({
         discount: "0",
         gst: "",
         hsn: product.hsnCode || "",
-        sellingPrice: String(product.price),
+        sellingPrice: seed?.purchaseOrderId ? "" : String(product.price),
         mrp: "",
       })) ||
       []
@@ -1085,6 +1285,7 @@ function DraftForm({
         {
           locationId,
           supplierId,
+          ...((current?.purchaseOrderId || seed?.purchaseOrderId) ? { purchaseOrderId: current?.purchaseOrderId || seed?.purchaseOrderId } : {}),
           expectedSupplierRevision: supplier.revision,
           supplierInvoiceNumber: header.number.trim(),
           invoiceDate: header.date,
@@ -1105,6 +1306,7 @@ function DraftForm({
   return (
     <Modal
       open
+      presentation="sheet"
       title={current ? "Purchase draft" : "New purchase draft"}
       description={current ? `${current.supplierInvoiceNumber} · ${current.supplierSnapshot.name}` : undefined}
       onClose={onClose}
@@ -1158,7 +1360,7 @@ function DraftForm({
         {current?.calculation ? (
           <section
             aria-label="Saved purchase calculation"
-            className="space-y-1.5 rounded-xl border border-border bg-surface-alt/40 p-3 text-xs leading-relaxed"
+            className="space-y-2 rounded-xl border border-border bg-surface-alt/40 p-3 text-xs leading-relaxed"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <strong className="font-semibold text-text">Saved amounts. Save edits and reopen to refresh.</strong>
@@ -1166,21 +1368,22 @@ function DraftForm({
                 Saved totals
               </Badge>
             </div>
-            <p className="text-text-secondary">
-              Base after discounts: <strong className="tabular-nums text-text">{money(current.calculation.totals.baseAmountPaise / 100)}</strong>.
-              GST: <strong className="tabular-nums text-text">{money(current.calculation.totals.unallocatedTaxPaise / 100)}</strong>.
-            </p>
-            <p className="text-text-secondary">
-              Calculated total: <strong className="tabular-nums text-text">{money(current.calculation.totals.payablePaise / 100)}</strong>.
-              Supplier stated total: <strong className="tabular-nums text-text">{money(current.statedTotalPaise / 100)}</strong>.
-            </p>
-            <p className="text-text-secondary">
-              Difference (stated − calculated):{" "}
-              <strong className="tabular-nums text-text">
-                {money((current.statedTotalPaise - current.calculation.totals.payablePaise) / 100)}
-              </strong>
-              .
-            </p>
+            <div className="grid grid-cols-1 gap-1.5 border-t border-border/60 pt-2 sm:grid-cols-2">
+              <div className="text-text-secondary">
+                Base after discounts: <strong className="tabular-nums text-text">{money(current.calculation.totals.baseAmountPaise / 100)}</strong> ·
+                GST: <strong className="tabular-nums text-text">{money(current.calculation.totals.unallocatedTaxPaise / 100)}</strong>
+              </div>
+              <div className="text-text-secondary">
+                Calculated total: <strong className="tabular-nums text-text">{money(current.calculation.totals.payablePaise / 100)}</strong> ·
+                Supplier stated total: <strong className="tabular-nums text-text">{money(current.statedTotalPaise / 100)}</strong>
+              </div>
+              <div className="text-text-secondary sm:col-span-2">
+                Difference (stated − calculated):{" "}
+                <strong className="tabular-nums text-text">
+                  {money((current.statedTotalPaise - current.calculation.totals.payablePaise) / 100)}
+                </strong>
+              </div>
+            </div>
             <p className="text-[11px] text-text-secondary">GST split and supplier tax evidence need review before posting.</p>
           </section>
         ) : (

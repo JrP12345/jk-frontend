@@ -7,10 +7,23 @@ export type TaxTreatment = "taxable" | "exempt" | "nil_rated";
 interface Evidence { reviewReference: string; confirmedBy: string; confirmedAt: string }
 export interface SaleReview extends Evidence { scheduleType: SaleClassification }
 export interface TaxReview extends Evidence { hsnCode: string; unitCode: string; gstRate: number; treatment: TaxTreatment }
+export type SpecialtyMode = "standard" | "compounding" | "ltc_blister" | "veterinary" | "ayush" | "radiopharmacy";
+export interface SpecialtyProfileData {
+  mode: SpecialtyMode;
+  beyondUseHours?: number;
+  blisterCycleDays?: number;
+  withdrawalPeriodDays?: number;
+  species?: string;
+  ayushSystem?: string;
+  isotopeHalfLifeHours?: number;
+  initialActivityMbq?: number;
+  professionalValidation?: { validated?: boolean; validatedByRef?: string };
+}
 export interface ProductReview {
   id: string; locationId: string; name: string; scheduleType: SaleClassification | "";
   hsnCode: string; gstRate: number | undefined; hasUnits: boolean;
   dispensingRevision: number; taxRevision: number; saleReview: SaleReview | null; taxReview: TaxReview | null;
+  specialtyProfile?: SpecialtyProfileData;
 }
 export interface SaleReviewInput { scheduleType: SaleClassification; reviewReference: string }
 export interface TaxReviewInput { hsnCode: string; unitCode: string; gstRate: number; treatment: TaxTreatment; reviewReference: string }
@@ -35,7 +48,8 @@ export function parseProductReview(value: unknown, medicineId: string, locationI
     hasUnits: Boolean(units && Number.isSafeInteger(units.version) && units.version! >= 1 && units.baseUnit && units.packUnit && Number.isSafeInteger(units.unitsPerPack) && units.unitsPerPack! > 0),
     dispensingRevision, taxRevision,
     saleReview: evidence(sale) && saleClassifications.includes(sale.scheduleType) ? sale : null,
-    taxReview: evidence(tax) && taxFields(tax) ? tax : null };
+    taxReview: evidence(tax) && taxFields(tax) ? tax : null,
+    ...(row.specialtyProfile && typeof row.specialtyProfile === "object" ? { specialtyProfile: row.specialtyProfile as SpecialtyProfileData } : {}) };
 }
 export async function readProductReview(medicineId: string, locationId: string, signal?: AbortSignal): Promise<ProductReview> {
   const page = await readMedicinePage(locationId, signal || new AbortController().signal, { medicineIds: [medicineId] });

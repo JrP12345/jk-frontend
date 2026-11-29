@@ -29,14 +29,14 @@ export function PharmacyNavigation({ compact, toolbarContext, toolbarActions, ta
     </div>;
   }
   if (!compact) return <Tabs {...props} tabs={tabs} activeTab={activeTab} onChange={onChange} />;
-  const primaryIds = ["counter", "inventory", "sales", "dispensing"];
+  const primaryIds = ["counter", "wholesale-sale", "inventory", "sales", "dispensing"];
   const primary = primaryIds.flatMap(id => tabs.find(tab => tab.id === id) || []);
   const extra = tabs.filter(tab => !primaryIds.includes(tab.id));
   const selected = tabs.find(tab => tab.id === activeTab);
   const drawer = tabs.find(tab => tab.id === "till");
   const counterToolbar = Boolean(toolbarContext);
   const visible = selected && !primaryIds.includes(selected.id) ? [...primary, selected] : primary;
-  const billingTabs = primary.filter(tab => ["counter", "sales"].includes(tab.id));
+  const billingTabs = primary.filter(tab => ["counter", "wholesale-sale", "sales"].includes(tab.id));
   const toolbarTabs = counterToolbar ? billingTabs.length ? billingTabs : primary.length ? primary : tabs.filter(tab => tab.id !== "till") : visible;
   // Desktop already has a drawer button; mobile exposes it in its own More menu.
   const moreTabs = (counterToolbar ? tabs.filter(tab => !toolbarTabs.some(visibleTab => visibleTab.id === tab.id)) : extra).filter(tab => tab.id !== "till");
@@ -55,6 +55,6 @@ export function PharmacyNavigation({ compact, toolbarContext, toolbarActions, ta
       {counterToolbar && <div className={styles.toolbarRefresh}>{toolbarActions}</div>}
     </div>
     <section aria-label={selected?.label} className="min-w-0">{selected?.content}</section>
-    {drawerOpen && drawer && selected?.id !== "till" && <Modal open title="Cash drawer" size="md" onClose={() => setDrawerOpen(false)}>{drawer.content}</Modal>}
+    {drawerOpen && drawer && selected?.id !== "till" && <Modal open presentation="sheet" title="Cash drawer" size="md" onClose={() => setDrawerOpen(false)}>{drawer.content}</Modal>}
   </div>;
 }

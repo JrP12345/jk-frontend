@@ -16,14 +16,14 @@ export function CollectionReceiptSummary({ receipt, print = false }: { receipt: 
     </header>
     <p className={ui.receiptDate}>{new Date(receipt.paidAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" })} IST</p>
     <dl className={ui.methods}>{receipt.entries.map(entry => <div key={entry.componentId}>
-      <dt><span className={ui.method}>{entry.paymentMethod === "cash" ? "Cash" : entry.paymentMethod === "upi" ? "UPI" : "Card"}</span>{entry.referenceNumber && <span className={ui.paymentReference}>{entry.referenceNumber}</span>}</dt>
+      <dt><span className={ui.method}>{({ cash: "Cash", upi: "UPI", card: "Card", bank: "Bank transfer", neft_rtgs: "NEFT/RTGS", cheque: "Cheque" } as Record<string, string>)[entry.paymentMethod] || entry.paymentMethod}</span>{entry.referenceNumber && <span className={ui.paymentReference}>{entry.referenceNumber}</span>}{entry.chequeDate && <span className={ui.paymentReference}>Chq {entry.chequeDate}</span>}{entry.bankName && <span className={ui.paymentReference}>{entry.bankName}</span>}</dt>
       <dd>{money(entry.amountPaise / 100)}</dd>
     </div>)}</dl>
     <dl className={ui.receiptTotals}>
       {receipt.balancePaise > 0 && <div><dt>Remaining after payment</dt><dd>{money(receipt.balancePaise / 100)}</dd></div>}
       {receipt.cashChangePaise > 0 && <div data-change><dt>Change to return</dt><dd>{money(receipt.cashChangePaise / 100)}</dd></div>}
     </dl>
-    <p className={ui.drawer}>Drawer <strong>{receipt.drawerCode}</strong></p>
+    <p className={ui.drawer}>Drawer <strong>{receipt.drawerCode || "Bank / Office"}</strong></p>
     {references}
   </section>;
 }

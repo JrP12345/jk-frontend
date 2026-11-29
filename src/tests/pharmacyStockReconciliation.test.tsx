@@ -92,6 +92,8 @@ it("allows recount only after an explicit stale-snapshot rollback", async () => 
   mount(); await prepare(); fireEvent.click(screen.getByRole("checkbox")); fireEvent.click(screen.getByRole("button", { name: "Confirm count & enable tracking" }));
   fireEvent.click(await screen.findByRole("button", { name: "Reload rejected count" }));
   await screen.findByLabelText("Actual piece: Cotton / ACTUAL-LOT"); expect(api.post).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText(new RegExp(productId))).not.toBeInTheDocument();
+  expect(screen.queryByText(new RegExp(batchId))).not.toBeInTheDocument();
 });
 
 it("adds actual printed batch evidence without submitting a supplier purchase or changing inventory before preview", async () => {

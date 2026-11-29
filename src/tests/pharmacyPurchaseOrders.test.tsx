@@ -5,7 +5,7 @@ import { PharmacyPurchaseOrderDocument, purchaseOrderCsv } from "@/components/ph
 import { ToastProvider } from "@/components/ui";
 import { useAuthStore } from "@/store/authStore";
 import { clearPharmacyDrafts } from "@/lib/pharmacyDrafts";
-import { listOrders, orderSeedFromPurchase, validatePurchaseOrder } from "@/lib/pharmacyPurchaseOrders";
+import { listOrders, orderSeedFromPurchase, purchaseSeedFromOrder, validatePurchaseOrder } from "@/lib/pharmacyPurchaseOrders";
 import type { PurchaseDraft } from "@/services/pharmacyPurchase.service";
 import { orderFixture, orderId, orderInvoiceId, orderLocationId, orderProduct, orderProductId, orderSupplier, orderSupplierId } from "./fixtures/pharmacyPurchaseOrder";
 import api from "@/lib/api";
@@ -43,6 +43,19 @@ async function fill() {
   change(`Order packs ${orderProduct.name}`, "2"); change(`Order loose units ${orderProduct.name}`, "1");
 }
 async function open() { fireEvent.click(await screen.findByRole("button", { name: "Open order PO-SYNTHETIC-1" })); return screen.findByRole("dialog", { name: "Purchase order PO-SYNTHETIC-1" }); }
+
+it("copies only pending PO quantities with the exact captured unit version into the purchase draft", async () => {
+  current.state = "submitted"; current.status = "submitted";
+  current.lines[0].unitSnapshot = { ...current.lines[0].unitSnapshot, version: 7 };
+  const seed = purchaseSeedFromOrder(current);
+  expect(seed.purchaseOrderId).toBe(current.id);
+  expect(seed.lines[0].product.unitDefinition).toEqual(current.lines[0].unitSnapshot);
+  expect(seed.lines[0].quantity).toBe(current.comparison[0].pendingInvoice);
+  const onCreatePurchaseDraft = vi.fn(); mount(true, { onCreatePurchaseDraft });
+  const dialog = await open();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Create Purchase Draft" }));
+  expect(onCreatePurchaseDraft).toHaveBeenCalledWith(current);
+});
 
 it("creates an order from existing products and supplier without sending retail prices, schemes or stock", async () => {
   mount(); await fill(); fireEvent.click(screen.getByRole("button", { name: "Save order draft" }));

@@ -1,5 +1,25 @@
 import api from "@/lib/api";
-export const transferActions = ["create", "approve", "dispatch", "receive", "resolve", "cancel"] as const;
+import type { WholesaleDispatchDetails, WholesaleEinvoiceState, WholesaleEwayBillState } from "./pharmacyWholesaleCompliance";
+export interface TransferComplianceState { transferId: string; documentNumber: string; dispatch?: WholesaleDispatchDetails; eInvoice?: WholesaleEinvoiceState; eWayBill?: WholesaleEwayBillState }
+export async function readTransferCompliance(locationId: string, transferId: string): Promise<TransferComplianceState> {
+  const data = (await api.get(`/pharmacy/transfers/${transferId}/compliance/status?locationId=${locationId}`)).data?.data;
+  if (!data || data.transferId !== transferId || typeof data.documentNumber !== "string") throw new Error("Transfer compliance could not be confirmed");
+  return data;
+}
+export async function transferComplianceCommand(locationId: string, transferId: string, operation: string, input: object, key: string) {
+  return (await api.post(`/pharmacy/transfers/${transferId}/compliance/${operation}`, { ...input, locationId }, { headers: { "Idempotency-Key": key } })).data?.data;
+}
+export async function transferComplianceJson(locationId: string, transferId: string, kind: "einvoice" | "ewb") {
+  const data = (await api.get(`/pharmacy/transfers/${transferId}/compliance/${kind}_json?locationId=${locationId}`)).data?.data;
+  if (!data || typeof data.filename !== "string" || !data.payload || typeof data.payload !== "object") throw new Error("Transfer reporting JSON could not be confirmed");
+  return data as { filename: string; payload: Record<string, unknown> };
+}
+export async function downloadTransferDocument(locationId: string, transferId: string) {
+  const result = await api.get(`/pharmacy/transfers/${transferId}/document`, { params: { locationId }, responseType: "blob" });
+  if (!(result.data instanceof Blob) || !String(result.headers["content-type"] || "").startsWith("application/pdf")) throw new Error("Transfer document could not be confirmed");
+  return result.data;
+}
+export const transferActions = ["create", "approve", "prepare_documents", "dispatch", "receive", "resolve", "cancel"] as const;
 export type TransferAction = typeof transferActions[number];
 export interface TransferReference { key: string; action: TransferAction; transferId?: string }
 export interface TransferProduct { id: string; name: string; identity: string; stockQuantity: number; unit: string | null }
@@ -10,6 +30,10 @@ export interface PharmacyTransfer {
   lot: Omit<TransferLot, "id" | "quantity">; quantity: number; status: "draft" | "approved" | "in_transit" | "closed" | "cancelled"; revision: number;
   dispatchedQuantity: number; receivedQuantity: number; quarantinedQuantity: number; lostQuantity: number; returnedQuantity: number; inTransitQuantity: number;
   transportReference: string; reviewReference: string; eventId?: string; requestKey?: string;
+  transferTaxKind?: "same_gstin_challan" | "inter_branch_igst_invoice" | "inter_branch_same_state_invoice";
+  challanId?: string; challanNumber?: string;
+  interBranchInvoiceId?: string; interBranchInvoiceNumber?: string;
+  destinationPurchaseId?: string; destinationPurchaseInvoiceNumber?: string;
   events?: Array<{ id: string; action: TransferAction; quantity: number; revision: number; disposition: string | null; reviewReference: string; createdAt: string }>;
   nextEventsCursor?: string | null;
 }

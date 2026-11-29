@@ -74,16 +74,16 @@ function ReceiptForm({ medicine, resuming, disabled, busy, error, onClose, onSub
       batchNumber: form.batchNumber.trim(), expiry: { precision: form.precision as "day" | "month", value: form.expiry }, purchaseTotalPaise, sellingPricePaise,
       ...(mrpPaise !== undefined ? { mrpPaise } : {}), ...(form.kind === "opening" ? { openingSourceReference: form.source.trim() } : {}) });
   }
-  return <Modal open onClose={onClose} busy={busy} title="Receive stock" description={medicine.name} size="md" bodyClassName={styles.dialog} footer={<><Button size="sm" variant="outline" disabled={busy} onClick={onClose}>Cancel</Button><Button size="sm" type="submit" form="stock-receipt-form" loading={busy} disabled={disabled}>Record stock receipt</Button></>}>
-    <p className="mb-3 text-sm text-text-secondary">Before the first counter sale, review the sale classification of this medicine and HSN/tax details in Inventory. Record the printed MRP below. Receiving stock does not approve a medicine for sale.</p>
+  return <Modal open presentation="sheet" onClose={onClose} busy={busy} title="Receive stock" description={medicine.name} size="md" bodyClassName={styles.dialog} footer={<><Button size="sm" variant="outline" disabled={busy} onClick={onClose}>Cancel</Button><Button size="sm" type="submit" form="stock-receipt-form" loading={busy} disabled={disabled}>Record stock receipt</Button></>}>
+    <p className="mb-3 rounded-xl border border-border/70 bg-surface-alt/40 px-3 py-2 text-xs leading-relaxed text-text-secondary">Before the first counter sale, review the sale classification of this medicine and HSN/tax details in Inventory. Record the printed MRP below. Receiving stock does not approve a medicine for sale.</p>
     <form id="stock-receipt-form" className={styles.form} onSubmit={save} noValidate>
       {(validation || error) && <Alert variant="error" title="Check stock receipt">{validation || error}</Alert>}
-      {resuming && <p role="status">Re-enter the original receipt details. This uses the stored reference to prevent duplicate stock; conflicting committed details require review.</p>}
+      {resuming && <p role="status" className="text-xs text-text-secondary">Re-enter the original receipt details. This uses the stored reference to prevent duplicate stock; conflicting committed details require review.</p>}
       <p className={styles.summary}>{packDescription(unit)}. Prices below are in INR; acquisition cost is the total for all received units.</p>
       <fieldset disabled={disabled} className={styles.form}>
         <Select label="Receipt kind" value={form.kind} onChange={event => edit("kind", event.target.value)} options={[{ value: "receipt", label: "Stock receipt" }, { value: "opening", label: "Opening physical count" }]} />
         {form.kind === "opening" && <Input label="Opening source reference *" maxLength={120} value={form.source} onChange={event => edit("source", event.target.value)} />}
-        <Input label="Printed batch number *" maxLength={100} value={form.batchNumber} onChange={event => edit("batchNumber", event.target.value)} />
+        <Input autoFocus label="Printed batch number *" maxLength={100} value={form.batchNumber} onChange={event => edit("batchNumber", event.target.value)} />
         <div className={styles.fieldGrid}><Select label="Printed expiry precision" value={form.precision} onChange={event => setForm(previous => ({ ...previous, precision: event.target.value, expiry: "" }))} options={[{ value: "month", label: "Month and year" }, { value: "day", label: "Exact day" }]} />
           <DatePicker label="Printed expiry *" mode={form.precision === "month" ? "month" : "date"} value={form.expiry} onChange={value => edit("expiry", value)} /></div>
         <div className={styles.fieldGrid}><PharmacyPackQuantity unit={unit} label={`Full packs (${unit.packUnit}) *`} value={form.packs} onChange={value => edit("packs", value)} onError={setValidation} /><Input label={`Loose units (${unit.baseUnit}) *`} type="number" min="0" max={unit.unitsPerPack - 1} step="1" value={form.looseUnits} onChange={event => edit("looseUnits", event.target.value)} /></div>

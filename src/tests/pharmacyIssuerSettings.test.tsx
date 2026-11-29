@@ -59,3 +59,51 @@ it.each(["branch", "organization", "support flag"])("rejects an issuer response 
   const value = { ...profile(), ...(kind === "branch" ? { locationId: "branch-b" } : kind === "organization" ? { organizationId: "foreign" } : { issueSupported: false }) };
   expect(() => parsePharmacyIssuer(value, "branch-a", "org")).toThrow(/does not match/);
 });
+
+it("supports Schedule K Item 5 clinic RMP dispensary mode without Form 20/21 licences", async () => {
+  vi.mocked(api.get).mockResolvedValue(response(profile()));
+  render(form());
+  await screen.findByDisplayValue("Recorded issuer");
+
+  const modeSelect = screen.getByRole("combobox", { name: "Dispensary licensing mode" });
+  const hiddenMode = document.getElementById(modeSelect.id.replace(/-trigger$/, ""))!;
+  fireEvent.change(hiddenMode, { target: { value: "schedule_k_practitioner" } });
+
+  fireEvent.change(screen.getByLabelText("Medical Practitioner Reg No (NMC / State Council) *"), { target: { value: "KMC-98765" } });
+  fireEvent.change(screen.getByLabelText(/Schedule K \/ clinic notes/), { target: { value: "" } });
+  fireEvent.click(screen.getByRole("checkbox", { name: "I confirm these branch details and the actual review reference" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save branch issuer details" }));
+
+  await screen.findByText(/Reviewed branch issuer details saved/);
+  const payload = vi.mocked(api.put).mock.calls[0][1] as Record<string, unknown>;
+  expect(payload).toMatchObject({
+    dispensaryMode: "schedule_k_practitioner",
+    medicalPractitionerRegNo: "KMC-98765",
+    drugLicenceNumbers: ["Schedule K Item 5 - RMP Reg KMC-98765"],
+  });
+  expect(payload.wholesaleDrugLicenceNumbers).toBeUndefined();
+});
+
+it("captures mid-year Composition to Regular ITC-01 transition metadata when changing registration", async () => {
+  Element.prototype.scrollIntoView = vi.fn();
+  vi.mocked(api.get).mockResolvedValue(response({ ...profile(), registration: "composition", gstin: "27ABCDE1234F1Z5" }));
+  render(form());
+  await screen.findByDisplayValue("Recorded issuer");
+
+  const regCombo = screen.getByRole("combobox", { name: "GST registration *" });
+  fireEvent.click(regCombo);
+  fireEvent.click(await screen.findByRole("option", { name: "Regular" }));
+
+  fireEvent.change(await screen.findByLabelText("GST ITC-01 claim ref (if Composition → Regular)"), { target: { value: "ITC01-2026-09" } });
+  fireEvent.change(screen.getByLabelText("Opening stock value (INR)"), { target: { value: "1250" } });
+  fireEvent.click(screen.getByRole("checkbox", { name: "I confirm these branch details and the actual review reference" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save branch issuer details" }));
+
+  await screen.findByText(/Reviewed branch issuer details saved/);
+  const payload = vi.mocked(api.put).mock.calls[0][1] as Record<string, unknown>;
+  expect(payload).toMatchObject({
+    registration: "regular",
+    itc01ClaimReference: "ITC01-2026-09",
+    openingStockValuePaise: 125000,
+  });
+});

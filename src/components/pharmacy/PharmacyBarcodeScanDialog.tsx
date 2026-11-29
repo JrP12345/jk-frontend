@@ -48,7 +48,7 @@ export function PharmacyBarcodeScanDialog({
   onClose,
 }: Props) {
   return (
-    <Modal open={open} onClose={onClose} title={title} description={description} size="md">
+    <Modal open={open} presentation="sheet" onClose={onClose} title={title} description={description} size="md">
       {open && <ScannerSession onDetected={onDetected} onClose={onClose} />}
     </Modal>
   );

@@ -203,6 +203,7 @@ export function PharmacyQuickProductModal({
     <>
       <Modal
         open={open}
+        presentation="sheet"
         onClose={onClose}
         busy={busy}
         title="Quick / manual product"
@@ -224,6 +225,7 @@ export function PharmacyQuickProductModal({
 
           <div className="grid gap-3 sm:grid-cols-2">
             <Input
+              autoFocus
               label="Product name *"
               placeholder="e.g. Cotton bandage roll"
               value={name}
@@ -241,7 +243,7 @@ export function PharmacyQuickProductModal({
             />
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-end">
+          <div className="grid gap-2.5 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-end">
             <Input
               label="Barcode / SKU"
               placeholder="Scan manufacturer code or generate a store barcode"
@@ -249,30 +251,32 @@ export function PharmacyQuickProductModal({
               maxLength={64}
               onChange={event => setBarcode(event.target.value)}
             />
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              aria-label="Scan barcode with camera"
-              disabled={busy}
-              onClick={() => setScanOpen(true)}
-              icon={<Camera className="w-4 h-4" aria-hidden="true" />}
-            >
-              Scan
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={busy}
-              onClick={generateCode}
-              icon={<Sparkles className="w-4 h-4" aria-hidden="true" />}
-            >
-              Generate
-            </Button>
+            <div className="flex gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                aria-label="Scan barcode with camera"
+                disabled={busy}
+                onClick={() => setScanOpen(true)}
+                icon={<Camera className="w-4 h-4" aria-hidden="true" />}
+              >
+                Scan
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={generateCode}
+                icon={<Sparkles className="w-4 h-4" aria-hidden="true" />}
+              >
+                Generate
+              </Button>
+            </div>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
             <Input
               label="Strength"
               placeholder="e.g. 500mg / 10cm"
@@ -292,25 +296,23 @@ export function PharmacyQuickProductModal({
               onChange={event => setBaseUnit(event.target.value)}
               options={BASE_UNITS.map(item => ({ value: item, label: item }))}
             />
-            <div className="grid grid-cols-2 gap-2">
-              <Select
-                label="Pack"
-                value={packUnit}
-                onChange={event => setPackUnit(event.target.value)}
-                options={PACK_UNITS.map(item => ({ value: item, label: item }))}
-              />
-              <Input
-                label="Units/pack"
-                type="number"
-                min={1}
-                max={1_000_000}
-                value={unitsPerPack}
-                onChange={event => setUnitsPerPack(event.target.value)}
-              />
-            </div>
+            <Select
+              label="Pack"
+              value={packUnit}
+              onChange={event => setPackUnit(event.target.value)}
+              options={PACK_UNITS.map(item => ({ value: item, label: item }))}
+            />
+            <Input
+              label="Units/pack"
+              type="number"
+              min={1}
+              max={1_000_000}
+              value={unitsPerPack}
+              onChange={event => setUnitsPerPack(event.target.value)}
+            />
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <Input
               label="Sale price / unit *"
               type="number"

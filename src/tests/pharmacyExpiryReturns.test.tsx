@@ -46,3 +46,59 @@ it("hands selected lots to the original goods-return editor without authorizing 
   expect(screen.getByLabelText("Supplier return quantity BATCH-0")).toHaveValue(80); expect(screen.getByLabelText("Actual supplier return reason")).toHaveValue("Near-expiry goods");
   expect(api.post).not.toHaveBeenCalled(); expect(screen.queryByRole("button", { name: "Confirm supplier goods return" })).not.toBeInTheDocument();
 });
+
+it("submits Circular 72/46/2018-GST Option B unlinked supplier expiry return for opening/unlinked lots", async () => {
+  const prepWithUnlinked: ExpiryReturnPreparation = {
+    ...fixture(),
+    documents: [],
+    review: [
+      {
+        batchId: id(99),
+        product: "Cefuroxime 500",
+        batch: "OPEN-EXP-99",
+        expiryValue: "2026-11",
+        units: 20,
+        reason: "Opening balance stock has no linked supplier purchase.",
+        unlinkedEligible: true,
+        expectedStockRevision: 4,
+      },
+    ],
+  };
+  api.get.mockImplementation(async (url: string) => {
+    if (url.includes("expiry-return-preparation")) return { data: { data: prepWithUnlinked } };
+    if (url.includes("/settlement-parties?")) return { data: { data: { items: [{ id: id(20), name: "Apex Wholesalers", revision: 0 }], nextCursor: null } } };
+    return { data: { data: {} } };
+  });
+  api.post.mockResolvedValueOnce({
+    data: { data: { returnId: "ret-u1", circularMode: "circular_72_option_b_challan", circularDocumentNumber: "DC00012627/00099", expectedCreditPaise: 50000 } },
+  });
+
+  render(<PharmacyExpiryReturnPreparation locationId={locationId} disabled={false} onReviewInvoice={vi.fn()} />);
+  fireEvent.click(screen.getByText("Prepare expiry returns by supplier"));
+  fireEvent.click(screen.getByRole("button", { name: "Find expiry return sources" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Return unlinked" }));
+
+  const supplierCombobox = await screen.findByRole("combobox", { name: "Target supplier *" });
+  await waitFor(() => expect(document.getElementById(supplierCombobox.id.replace(/-trigger$/, ""))).toHaveTextContent(/Apex Wholesalers/));
+  fireEvent.click(supplierCombobox);
+  fireEvent.click(await screen.findByRole("option", { name: /Apex Wholesalers/ }));
+
+  fireEvent.change(screen.getByLabelText("Return base units (max 20) *"), { target: { value: "10" } });
+  fireEvent.change(screen.getByLabelText("Expected recovery (INR)"), { target: { value: "500" } });
+  fireEvent.change(screen.getByLabelText("Return reason *"), { target: { value: "Expired opening lot returned under Circular 72" } });
+  fireEvent.change(screen.getByLabelText("Approval ref *"), { target: { value: "EXP-UNLINK-01" } });
+  fireEvent.click(screen.getByRole("button", { name: "Confirm unlinked expiry return" }));
+
+  await screen.findByText(/Returned 10 base units/);
+  expect(api.post).toHaveBeenCalledWith(
+    "/pharmacy/purchases/unlinked-returns",
+    expect.objectContaining({
+      locationId,
+      supplierId: id(20),
+      circularMode: "circular_72_option_b_challan",
+      expectedCreditPaise: 50000,
+      lots: [{ batchId: id(99), quantity: 10, expectedStockRevision: 4, expectedCreditPaise: 50000 }],
+    }),
+    expect.anything(),
+  );
+});

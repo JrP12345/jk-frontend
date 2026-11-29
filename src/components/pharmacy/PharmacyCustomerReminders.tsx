@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Checkbox, DatePicker, Input, Select } from "@/components/ui";
+import { Alert, Badge, Button, Checkbox, DatePicker, Input, Select } from "@/components/ui";
 import Modal from "@/components/queue/QueueDialog";
 import { PharmacyDetailLoadingState } from "./PharmacyDetailLoader";
 import { useLatestRead } from "@/hooks/useLatestRead";
@@ -67,16 +67,39 @@ export function PharmacyCustomerReminders({ locationId, partyId, onClose }: { lo
     catch (failure) { if (current()) setError(problem(failure)); }
     finally { lock.current = false; if (current()) setBusy(false); }
   }
-  return <Modal open title="Customer follow-up reminders" size="lg" busy={busy} onClose={onClose}><section className={styles.list} aria-label="Customer reminders">
+  return <Modal open presentation="sheet" title="Customer follow-up reminders" description={page?.customerName} size="lg" busy={busy} onClose={onClose}><section className={styles.list} aria-label="Customer reminders">
     {error && <Alert variant="error" title="Reminder needs attention">{error}</Alert>}
     {!page && !error && <PharmacyDetailLoadingState label="Loading customer reminders..." className="py-4" />}
-    {pending && <Alert variant="warning" title="Check earlier reminder"><p>Reference: {pending}</p><Button size="sm" disabled={busy} onClick={() => { void recover(); }}>Check reminder result</Button>{canRetry && <Button size="sm" disabled={busy} onClick={() => { void save(); }}>Retry same reminder</Button>}{notRecorded && !canRetry && <Button size="sm" disabled={busy} onClick={() => { setReenter(true); setNotRecorded(false); setConsent(false); setRetry(value => value + 1); }}>Review original reminder details</Button>}</Alert>}
-    {page && <><h3>{page.customerName}</h3><p>Send to {page.email || "email not recorded"}. Each follow-up needs the customer's permission. Refill dates are explicitly agreed with the customer; dosage is never inferred.</p>{!page.emailConfigured && <Alert variant="info" title="Email delivery is not configured">Scheduled reminders remain pending until the email service and outbound worker are available.</Alert>}
-      <fieldset className={styles.form} disabled={busy || Boolean(pending && !reenter) || page.archived || !page.email}><Select label="Follow-up purpose" value={kind} options={[{ value: "refill", label: "Requested refill follow-up" }, { value: "dues", label: "Outstanding invoice follow-up" }]} onChange={event => setKind(event.target.value)} />
-        {kind === "dues" && <><Select label="Outstanding customer invoice" value={invoiceId} onChange={event => setInvoiceId(event.target.value)} options={[{ value: "", label: "Choose invoice" }, ...invoices.map(row => ({ value: row.id, label: `${row.invoiceNumber} · INR ${row.balanceDue.toFixed(2)}` }))]} />{!invoices.length && <p>No outstanding invoices on this page.</p>}{nextInvoice && <Button size="sm" variant="outline" onClick={() => setInvoiceCursor(nextInvoice)}>Next customer invoice page</Button>}{invoiceCursor && <Button size="sm" variant="outline" onClick={() => setInvoiceCursor(undefined)}>First customer invoice page</Button>}</>}
-        <DatePicker label="Follow-up date (09:00 India time)" value={date} onChange={setDate} /><Input label="Customer consent reference" value={reference} maxLength={200} onChange={event => setReference(event.target.value)} /><Checkbox label="The customer agreed to this email follow-up at their recorded address" checked={consent} onChange={event => setConsent(event.target.checked)} /><Button size="sm" disabled={!consent} onClick={() => { void save(); }}>Schedule email follow-up</Button>
+    {pending && <Alert variant="warning" title="Check earlier reminder"><p className="break-all font-mono text-xs">Reference: {pending}</p><div className="mt-2 flex flex-wrap gap-2"><Button size="sm" disabled={busy} onClick={() => { void recover(); }}>Check reminder result</Button>{canRetry && <Button size="sm" disabled={busy} onClick={() => { void save(); }}>Retry same reminder</Button>}{notRecorded && !canRetry && <Button size="sm" disabled={busy} onClick={() => { setReenter(true); setNotRecorded(false); setConsent(false); setRetry(value => value + 1); }}>Review original reminder details</Button>}</div></Alert>}
+    {page && <>
+      <div className="space-y-1 rounded-xl border border-border/70 bg-surface-alt/40 p-3">
+        <h3 className="text-sm font-semibold text-text">{page.customerName}</h3>
+        <p className="text-xs text-text-secondary">Send to <strong className="font-medium text-text">{page.email || "email not recorded"}</strong>. Each follow-up needs the customer&apos;s permission. Refill dates are explicitly agreed with the customer; dosage is never inferred.</p>
+      </div>
+      {!page.emailConfigured && <Alert variant="info" title="Email delivery is not configured">Scheduled reminders remain pending until the email service and outbound worker are available.</Alert>}
+      <fieldset className="space-y-3 rounded-xl border border-border bg-surface p-3" disabled={busy || Boolean(pending && !reenter) || page.archived || !page.email}>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Select size="sm" label="Follow-up purpose" value={kind} options={[{ value: "refill", label: "Requested refill follow-up" }, { value: "dues", label: "Outstanding invoice follow-up" }]} onChange={event => setKind(event.target.value)} />
+          <DatePicker size="sm" label="Follow-up date (09:00 India time)" value={date} onChange={setDate} />
+          {kind === "dues" && <div className="space-y-2"><Select size="sm" label="Outstanding customer invoice" value={invoiceId} onChange={event => setInvoiceId(event.target.value)} options={[{ value: "", label: "Choose invoice" }, ...invoices.map(row => ({ value: row.id, label: `${row.invoiceNumber} · INR ${row.balanceDue.toFixed(2)}` }))]} />{!invoices.length && <p className="text-xs text-text-secondary">No outstanding invoices on this page.</p>}{(invoiceCursor || nextInvoice) && <div className="flex flex-wrap gap-2">{invoiceCursor && <Button size="xs" variant="outline" onClick={() => setInvoiceCursor(undefined)}>First customer invoice page</Button>}{nextInvoice && <Button size="xs" variant="outline" onClick={() => setInvoiceCursor(nextInvoice)}>Next customer invoice page</Button>}</div>}</div>}
+          <Input size="sm" containerClassName={kind === "dues" ? "" : "sm:col-span-2"} label="Customer consent reference" value={reference} maxLength={200} onChange={event => setReference(event.target.value)} />
+        </div>
+        <Checkbox label="The customer agreed to this email follow-up at their recorded address" checked={consent} onChange={event => setConsent(event.target.checked)} />
+        <div className="flex justify-end"><Button size="sm" disabled={!consent} onClick={() => { void save(); }}>Schedule email follow-up</Button></div>
       </fieldset>
-      {page.items.map(row => <article className={styles.card} key={row.id}><strong>{row.kind === "dues" ? "Invoice follow-up" : "Refill follow-up"}</strong><p>{new Date(row.dueAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} · {row.status}{row.deliveryStatus ? ` · delivery ${row.deliveryStatus}` : ""}</p>{row.suppressionReason && <p>{row.suppressionReason}</p>}{["scheduled", "queued"].includes(row.status) && <Button size="sm" variant="outline" disabled={busy} onClick={() => { void cancel(row.id); }}>Cancel follow-up</Button>}</article>)}<p>Cancellation stops pending work. A message already handed to the email provider cannot be recalled.</p><div className={styles.actions}><Button size="sm" variant="outline" disabled={busy} onClick={() => setRetry(value => value + 1)}>Refresh reminders</Button>{cursor && <Button size="sm" disabled={busy} onClick={() => setCursor(undefined)}>First reminder page</Button>}{page.nextCursor && <Button size="sm" disabled={busy} onClick={() => setCursor(page.nextCursor!)}>Next reminder page</Button>}</div>
+      <div className="space-y-2">{page.items.map(row => <article className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface p-3" key={row.id}>
+        <div className="min-w-0 space-y-0.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <strong className="text-xs font-semibold text-text">{row.kind === "dues" ? "Invoice follow-up" : "Refill follow-up"}</strong>
+            <Badge variant={row.status === "cancelled" ? "neutral" : row.status === "sent" ? "success" : "primary"} size="sm">{row.status}</Badge>
+          </div>
+          <p className="text-xs text-text-secondary">{new Date(row.dueAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}{row.deliveryStatus ? ` · delivery ${row.deliveryStatus}` : ""}</p>
+          {row.suppressionReason && <p className="text-xs text-danger-text">{row.suppressionReason}</p>}
+        </div>
+        {["scheduled", "queued"].includes(row.status) && <Button size="xs" variant="outline" disabled={busy} onClick={() => { void cancel(row.id); }}>Cancel follow-up</Button>}
+      </article>)}</div>
+      <p className="text-xs text-text-secondary">Cancellation stops pending work. A message already handed to the email provider cannot be recalled.</p>
+      <div className={styles.actions}><Button size="sm" variant="outline" disabled={busy} onClick={() => setRetry(value => value + 1)}>Refresh reminders</Button>{cursor && <Button size="sm" variant="outline" disabled={busy} onClick={() => setCursor(undefined)}>First reminder page</Button>}{page.nextCursor && <Button size="sm" disabled={busy} onClick={() => setCursor(page.nextCursor!)}>Next reminder page</Button>}</div>
     </>}
   </section></Modal>;
 }

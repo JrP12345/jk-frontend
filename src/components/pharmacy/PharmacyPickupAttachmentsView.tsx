@@ -132,7 +132,8 @@ export function PharmacyPickupAttachmentsView({
       {zoomed && (
         <Modal
           open
-          size="lg"
+          presentation="sheet"
+          size="xl"
           title={zoomed.name}
           description={`${Math.max(1, Math.round(zoomed.size / 1024))} KB`}
           onClose={() => setZoomed(null)}

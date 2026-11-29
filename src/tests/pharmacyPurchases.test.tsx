@@ -218,3 +218,35 @@ it("does not continue a late save after leaving its branch", async () => {
   await act(async () => { finish(response({ ...draft, id: "new-draft", revision: 0 })); });
   expect(screen.queryByRole("dialog", { name: "Post saved supplier invoice" })).not.toBeInTheDocument();
 });
+
+it("creates a B2B distributor customer with state codes, shipping address, and drug licence form in the existing party modal", async () => {
+  mount();
+  fireEvent.click(screen.getByRole("button", { name: "Add supplier / customer" }));
+  const dialog = await screen.findByRole("dialog", { name: "Add supplier / customer" });
+  fireEvent.change(within(dialog).getByLabelText("Business name *"), { target: { value: "Apex Distributors" } });
+  change("Party roles", "customer");
+  change("Customer business type", "distributor");
+  fireEvent.change(within(dialog).getByLabelText("Business address *"), { target: { value: "Plot 12, Ahmedabad" } });
+  fireEvent.change(within(dialog).getByLabelText("Shipping state code (if different)"), { target: { value: "27" } });
+  fireEvent.change(within(dialog).getByLabelText("Shipping address (optional, if different from billing)"), { target: { value: "Bhiwandi Depot, Thane" } });
+  change("GST registration", "registered");
+  fireEvent.change(within(dialog).getByLabelText("GSTIN *"), { target: { value: "24AABCU9603R1ZM" } });
+  change("Drug licence form", "20B_21B");
+  fireEvent.change(within(dialog).getByLabelText("Buyer drug licence / reg. no. *"), { target: { value: "GJ-20B-5544" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save business party" }));
+  await waitFor(() => expect(fixture.post).toHaveBeenCalledWith(
+    "/pharmacy/parties",
+    expect.objectContaining({
+      name: "Apex Distributors",
+      kinds: ["customer"],
+      customerType: "distributor",
+      stateCode: "24",
+      shippingStateCode: "27",
+      shippingAddress: "Bhiwandi Depot, Thane",
+      gstRegistration: "registered",
+      gstin: "24AABCU9603R1ZM",
+      licence: expect.objectContaining({ number: "GJ-20B-5544", formType: "20B_21B" }),
+    }),
+    expect.anything(),
+  ));
+});

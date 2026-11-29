@@ -1,0 +1,802 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Alert, Badge, Button, Card, CardTitle, EmptyState, Input, Select } from "@/components/ui";
+import { readPharmacyIssuer } from "@/lib/pharmacyIssuer";
+import {
+  computeLocalWholesalePreview,
+  requestWholesaleQuote,
+  resolveClientPlaceOfSupply,
+  resolveLocalWholesaleRatePaise,
+  resolveSchemeFreeUnits,
+  searchWholesaleCustomers,
+  searchWholesaleProducts,
+  WHOLESALE_SCHEME_PRESETS,
+  type LocalWholesaleDraftLine,
+  type WholesaleCustomer,
+  type WholesalePriceBasis,
+  type WholesaleProduct,
+  type WholesaleQuoteResult,
+  type WholesaleSchemeInput,
+} from "@/lib/pharmacyWholesale";
+import { parseReceiptPaise } from "@/lib/pharmacyStockReceipts";
+import { useAuthStore } from "@/store/authStore";
+import { money } from "./pharmacyWorkspace";
+
+interface Props {
+  locationId: string;
+  organizationId?: string;
+  inventoryMode: "tracked" | "billing_only";
+  canViewCost: boolean;
+  canOverridePrice: boolean;
+}
+
+const inr = (paise: number) => money(paise / 100);
+
+function serializeQuoteSchemeOption(line: LocalWholesaleDraftLine): string {
+  const s = line.scheme;
+  if (!s || s.mode === "none") return "";
+  if (s.mode === "manual") return "manual";
+  if (s.mode === "preset") return `preset:${s.buyQuantity}:${s.freeQuantity}`;
+  if (s.mode === "configured") {
+    const list = line.product.wholesalePricing.schemes || [];
+    const idx = list.findIndex(
+      item =>
+        item.active !== false &&
+        item.buyQuantity === s.buyQuantity &&
+        item.freeQuantity === s.freeQuantity &&
+        (item.unit || "base") === (s.unit || "base") &&
+        (!s.label || item.label.toLowerCase() === s.label.toLowerCase()),
+    );
+    return idx >= 0 ? `configured:${idx}` : "";
+  }
+  return "";
+}
+
+function applyQuoteSchemeOption(line: LocalWholesaleDraftLine, value: string): Partial<LocalWholesaleDraftLine> {
+  if (!value) return { scheme: undefined, freePacks: 0, freeLooseUnits: 0 };
+  if (value === "manual") return { scheme: { mode: "manual" }, freePacks: line.freePacks ?? 0, freeLooseUnits: line.freeLooseUnits ?? 0 };
+  if (value.startsWith("preset:")) {
+    const [, rawBuy, rawFree] = value.split(":");
+    const buyQuantity = Number(rawBuy);
+    const freeQuantity = Number(rawFree);
+    return {
+      scheme: {
+        mode: "preset",
+        label: `${buyQuantity}+${freeQuantity}`,
+        buyQuantity,
+        freeQuantity,
+        unit: line.scheme?.mode === "preset" ? (line.scheme.unit || "base") : "base",
+      },
+      freePacks: undefined,
+      freeLooseUnits: undefined,
+    };
+  }
+  if (value.startsWith("configured:")) {
+    const idx = Number(value.slice("configured:".length));
+    const match = (line.product.wholesalePricing.schemes || [])[idx];
+    if (!match) return { scheme: undefined, freePacks: 0, freeLooseUnits: 0 };
+    return {
+      scheme: { mode: "configured", label: match.label, buyQuantity: match.buyQuantity, freeQuantity: match.freeQuantity, unit: match.unit || "base" },
+      freePacks: undefined,
+      freeLooseUnits: undefined,
+    };
+  }
+  return {};
+}
+
+function buildQuoteSchemeFields(line: LocalWholesaleDraftLine): { freePacks?: number; freeLooseUnits?: number; scheme?: WholesaleSchemeInput } {
+  if (line.scheme?.mode === "configured" || line.scheme?.mode === "preset") return { scheme: line.scheme };
+  if (line.scheme?.mode === "manual" || (line.freePacks ?? 0) > 0 || (line.freeLooseUnits ?? 0) > 0) {
+    return {
+      freePacks: line.freePacks ?? 0,
+      freeLooseUnits: line.freeLooseUnits ?? 0,
+      scheme: { mode: "manual", ...(line.scheme?.label ? { label: line.scheme.label } : {}) },
+    };
+  }
+  return {};
+}
+
+export function PharmacyWholesaleQuotation({
+  locationId,
+  organizationId,
+  inventoryMode,
+  canViewCost,
+  canOverridePrice,
+}: Props) {
+  const user = useAuthStore(state => state.user);
+  const orgId = organizationId || user?.organization_id || "";
+
+  const [sellerStateCode, setSellerStateCode] = useState("");
+  const [customers, setCustomers] = useState<WholesaleCustomer[]>([]);
+  const [customerSearch, setCustomerSearch] = useState("");
+  const [selectedCustomer, setSelectedCustomer] = useState<WholesaleCustomer | null>(null);
+  const [shippingStateOverride, setShippingStateOverride] = useState("");
+  const [shippingAddressOverride, setShippingAddressOverride] = useState("");
+
+  const [products, setProducts] = useState<WholesaleProduct[]>([]);
+  const [productSearch, setProductSearch] = useState("");
+  const [costVisibility, setCostVisibility] = useState(false);
+
+  const [lines, setLines] = useState<LocalWholesaleDraftLine[]>([]);
+  const [invoiceDiscount, setInvoiceDiscount] = useState("0");
+  const [roundOff, setRoundOff] = useState("0");
+  const [overrideReasons, setOverrideReasons] = useState<Record<string, string>>({});
+
+  const [quoting, setQuoting] = useState(false);
+  const [quoteError, setQuoteError] = useState("");
+  const [serverQuote, setServerQuote] = useState<WholesaleQuoteResult | null>(null);
+  const alive = useRef(true);
+  const previousLocationId = useRef(locationId);
+
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const locationChanged = previousLocationId.current !== locationId;
+    previousLocationId.current = locationId;
+
+    void Promise.resolve().then(() => {
+      if (controller.signal.aborted || !locationChanged) return;
+      setCustomers([]);
+      setProducts([]);
+      setSelectedCustomer(null);
+      setLines([]);
+      setServerQuote(null);
+      setQuoteError("");
+    });
+
+    if (orgId) {
+      readPharmacyIssuer(locationId, orgId, controller.signal)
+        .then(profile => {
+          if (!controller.signal.aborted && profile?.stateCode) setSellerStateCode(profile.stateCode);
+        })
+        .catch(() => { /* seller profile check is enforced authoritatively by the quote API */ });
+    }
+    searchWholesaleCustomers(locationId, "", controller.signal)
+      .then(res => { if (!controller.signal.aborted) setCustomers(res.items); })
+      .catch(() => { /* handled cleanly by empty state */ });
+    searchWholesaleProducts(locationId, "", controller.signal)
+      .then(res => {
+        if (!controller.signal.aborted) {
+          setProducts(res.items);
+          setCostVisibility(canViewCost && res.costVisibility);
+        }
+      })
+      .catch(() => { /* handled cleanly by empty state */ });
+
+    return () => controller.abort();
+  }, [locationId, orgId, canViewCost]);
+
+  const invalidateQuote = () => {
+    setServerQuote(null);
+    setQuoteError("");
+  };
+
+  async function refreshCustomers(searchText: string) {
+    try {
+      const res = await searchWholesaleCustomers(locationId, searchText);
+      if (alive.current) setCustomers(res.items);
+    } catch {
+      /* ignore transient search cancellation */
+    }
+  }
+
+  async function refreshProducts(searchText: string) {
+    try {
+      const res = await searchWholesaleProducts(locationId, searchText);
+      if (alive.current) {
+        setProducts(res.items);
+        setCostVisibility(canViewCost && res.costVisibility);
+      }
+    } catch {
+      /* ignore transient search cancellation */
+    }
+  }
+
+  const taxContext = useMemo(() => {
+    if (!selectedCustomer || !sellerStateCode) return null;
+    const billingState = selectedCustomer.stateCode || selectedCustomer.gstin?.slice(0, 2) || "";
+    return resolveClientPlaceOfSupply({
+      sellerStateCode,
+      buyerBillingStateCode: billingState,
+      buyerShippingStateCode: selectedCustomer.shippingStateCode,
+      overrideShippingStateCode: shippingStateOverride,
+    });
+  }, [selectedCustomer, sellerStateCode, shippingStateOverride]);
+
+  const invoiceDiscountPaise = parseReceiptPaise(invoiceDiscount) ?? 0;
+  const roundOffPaise = /^-?\d+$/.test(roundOff.trim()) && Math.abs(Number(roundOff.trim())) <= 99 ? Number(roundOff.trim()) : 0;
+
+  const localPreview = useMemo(() => {
+    const mode = taxContext?.taxMode ?? "sgst";
+    return computeLocalWholesalePreview({
+      lines,
+      taxMode: mode,
+      invoiceDiscountPaise,
+      roundOffPaise,
+      costVisibility: canViewCost && costVisibility,
+    });
+  }, [lines, taxContext?.taxMode, invoiceDiscountPaise, roundOffPaise, canViewCost, costVisibility]);
+
+  function addProduct(product: WholesaleProduct) {
+    if (!product.eligible || !product.unitDefinition) return;
+    if (lines.some(line => line.product.id === product.id)) return;
+    invalidateQuote();
+    const defaultBasis: WholesalePriceBasis =
+      product.wholesalePricing.ptrPaise !== undefined
+        ? "ptr"
+        : product.wholesalePricing.ptsPaise !== undefined
+          ? "pts"
+          : product.wholesalePricing.defaultRatePaise !== undefined
+            ? "wholesale_default"
+            : canOverridePrice
+              ? "manual"
+              : "wholesale_default";
+    setLines(prev => [
+      ...prev,
+      {
+        lineId: `whl_${product.id.slice(-8)}_${Date.now().toString(36)}`,
+        product,
+        packs: 1,
+        looseUnits: 0,
+        priceBasis: defaultBasis,
+        rateUnit: "base",
+        ...(defaultBasis === "manual" ? { manualUnitPricePaise: product.retailPricePaise ?? 0 } : {}),
+        tradeDiscountBps: 0,
+        flatDiscountPaise: 0,
+      },
+    ]);
+  }
+
+  async function submitQuote() {
+    if (!selectedCustomer || !lines.length || quoting) return;
+    if (!selectedCustomer.wholesaleEligible) {
+      setQuoteError(selectedCustomer.eligibilityReasons[0] || "Selected buyer is not eligible for wholesale quotation.");
+      return;
+    }
+    setQuoting(true);
+    setQuoteError("");
+    try {
+      const result = await requestWholesaleQuote({
+        locationId,
+        customerId: selectedCustomer.id,
+        expectedInventoryMode: inventoryMode,
+        ...(shippingStateOverride.trim() ? { shippingStateCode: shippingStateOverride.trim() } : {}),
+        ...(shippingAddressOverride.trim() ? { shippingAddress: shippingAddressOverride.trim() } : {}),
+        invoiceDiscountPaise,
+        roundOffPaise,
+        lines: lines.map(line => ({
+          lineId: line.lineId,
+          medicineId: line.product.id,
+          expectedUnitVersion: line.product.unitDefinition!.version,
+          packs: line.packs,
+          looseUnits: line.looseUnits,
+          ...buildQuoteSchemeFields(line),
+          priceBasis: line.priceBasis,
+          ...(line.priceBasis === "manual"
+            ? {
+                manualUnitPricePaise: line.manualUnitPricePaise ?? 0,
+                rateUnit: line.rateUnit,
+                ...(overrideReasons[line.lineId]?.trim() ? { overrideReason: overrideReasons[line.lineId].trim() } : {}),
+              }
+            : {}),
+          tradeDiscountBps: line.tradeDiscountBps,
+          discountPaise: line.flatDiscountPaise,
+        })),
+      });
+      if (alive.current) {
+        setServerQuote(result);
+        setCostVisibility(canViewCost && result.costVisibility);
+      }
+    } catch (failure) {
+      if (alive.current) {
+        setServerQuote(null);
+        setQuoteError((failure as { response?: { data?: { message?: string } } })?.response?.data?.message || (failure instanceof Error ? failure.message : "Could not generate wholesale quote"));
+      }
+    } finally {
+      if (alive.current) setQuoting(false);
+    }
+  }
+
+  const activeCalculation = serverQuote?.calculation || localPreview?.calculation;
+  const activeTaxContext = serverQuote?.taxContext || taxContext;
+  const showCostMargin = Boolean(canViewCost && (serverQuote ? serverQuote.costVisibility : costVisibility));
+
+  return (
+    <section aria-label="Wholesale B2B quotation" className="space-y-4">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        {/* Left: B2B Customer & Product Picker */}
+        <Card padding="md" className="space-y-4 lg:col-span-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle>B2B Buyer & Place of Supply</CardTitle>
+            <Badge variant={serverQuote ? "success" : "info"}>
+              {serverQuote ? "Authoritative GST quote" : "Live exclusive preview"}
+            </Badge>
+          </div>
+
+          <div className="space-y-2">
+            <Input
+              size="sm"
+              label="Find distributor / stockist / chemist / institution"
+              value={customerSearch}
+              placeholder="Search buyer name"
+              onChange={event => {
+                setCustomerSearch(event.target.value);
+                void refreshCustomers(event.target.value);
+              }}
+            />
+            <Select
+              size="sm"
+              label="Wholesale customer *"
+              value={selectedCustomer?.id || ""}
+              onChange={event => {
+                invalidateQuote();
+                const found = customers.find(c => c.id === event.target.value) || null;
+                setSelectedCustomer(found);
+              }}
+              options={[
+                { value: "", label: customers.length ? "Select B2B buyer" : "No B2B buyers at this branch" },
+                ...customers.map(c => ({
+                  value: c.id,
+                  label: `${c.name} (${c.customerType}) · ${c.gstin || "Unregistered"} · State ${c.stateCode || "?"}${c.wholesaleEligible ? "" : " [Ineligible]"}`,
+                })),
+              ]}
+            />
+          </div>
+
+          {selectedCustomer && (
+            <div className="space-y-2 rounded-xl border border-border/70 bg-surface-alt/40 p-3 text-xs">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <strong>{selectedCustomer.name}</strong>
+                <Badge variant="primary" size="sm">{selectedCustomer.customerType}</Badge>
+                <Badge variant={selectedCustomer.wholesaleEligible ? "success" : "error"} size="sm">
+                  {selectedCustomer.wholesaleEligible ? "Eligible buyer" : "Ineligible buyer"}
+                </Badge>
+              </div>
+              <p className="text-text-secondary">
+                GSTIN: {selectedCustomer.gstin || "Unregistered"} · Billing state: {selectedCustomer.stateCode || "—"} · Licence: {selectedCustomer.licence?.number || "Missing"}
+              </p>
+              {!selectedCustomer.wholesaleEligible && (
+                <Alert variant="error" title="Buyer eligibility blocked">
+                  {selectedCustomer.eligibilityReasons.join(" ")}
+                </Alert>
+              )}
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <Input
+                  size="sm"
+                  label="Ship-to state code (optional)"
+                  value={shippingStateOverride}
+                  maxLength={2}
+                  placeholder={selectedCustomer.shippingStateCode || selectedCustomer.stateCode || ""}
+                  onChange={event => {
+                    invalidateQuote();
+                    setShippingStateOverride(event.target.value);
+                  }}
+                />
+                <Input
+                  size="sm"
+                  label="Ship-to address (optional)"
+                  value={shippingAddressOverride}
+                  placeholder={selectedCustomer.shippingAddress || selectedCustomer.address}
+                  onChange={event => {
+                    invalidateQuote();
+                    setShippingAddressOverride(event.target.value);
+                  }}
+                />
+              </div>
+              {activeTaxContext && (
+                <p className="font-medium text-text">
+                  Place of Supply: State {activeTaxContext.placeOfSupplyStateCode} ({activeTaxContext.supplyBasis === "shipping_state" ? "Shipping" : "Billing"}) ·{" "}
+                  {activeTaxContext.taxMode === "igst"
+                    ? "Inter-state IGST"
+                    : activeTaxContext.taxMode === "utgst"
+                      ? "Intra-UT CGST + UTGST"
+                      : "Intra-state CGST + SGST"}
+                </p>
+              )}
+            </div>
+          )}
+
+          <div className="space-y-2 border-t border-border/60 pt-3">
+            <Input
+              size="sm"
+              label="Search wholesale products"
+              value={productSearch}
+              placeholder="Medicine name or barcode"
+              onChange={event => {
+                setProductSearch(event.target.value);
+                void refreshProducts(event.target.value);
+              }}
+            />
+            {!products.length ? (
+              <EmptyState title="No products available" description="Add reviewed medicines in Inventory to quote wholesale." className="py-4" />
+            ) : (
+              <div className="max-h-72 space-y-1.5 overflow-y-auto pr-1">
+                {products.map(product => (
+                  <div
+                    key={product.id}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-border/60 px-2.5 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold">{product.name}</p>
+                      <p className="text-[11px] text-text-secondary">
+                        HSN {product.hsnCode} · GST {product.gstRate}% · PTR {product.wholesalePricing.ptrPaise !== undefined ? inr(product.wholesalePricing.ptrPaise) : "—"} · PTS {product.wholesalePricing.ptsPaise !== undefined ? inr(product.wholesalePricing.ptsPaise) : "—"}
+                      </p>
+                    </div>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={!product.eligible || lines.some(l => l.product.id === product.id)}
+                      onClick={() => addProduct(product)}
+                    >
+                      Add
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </Card>
+
+        {/* Right: Wholesale Quote Worksheet & Totals */}
+        <Card padding="md" className="space-y-4 lg:col-span-7">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <CardTitle>Tax-Exclusive Wholesale Quotation</CardTitle>
+              <p className="text-xs text-text-secondary">Trade discounts reduce taxable value before GST split calculation.</p>
+            </div>
+            <Button
+              size="sm"
+              loading={quoting}
+              disabled={!selectedCustomer || !selectedCustomer.wholesaleEligible || !lines.length}
+              onClick={() => { void submitQuote(); }}
+            >
+              Get authoritative quote
+            </Button>
+          </div>
+
+          {quoteError && <Alert variant="error" title="Wholesale quotation needs attention">{quoteError}</Alert>}
+
+          {!lines.length ? (
+            <EmptyState title="No items in wholesale quote" description="Select a B2B buyer and add medicines from the product list." />
+          ) : (
+            <div className="space-y-3">
+              {lines.map((line, index) => {
+                const unit = line.product.unitDefinition!;
+                const serverLine = serverQuote?.lines.find(r => r.lineId === line.lineId);
+                const localLine = localPreview?.calculation.lines[index];
+                const localMargin = localPreview?.lineMargins[index];
+                const supply = resolveSchemeFreeUnits(line);
+                const resolvedRate = resolveLocalWholesaleRatePaise(line.product, line.priceBasis, line.manualUnitPricePaise);
+                const activeConfiguredSchemes = (line.product.wholesalePricing.schemes || []).filter(s => s.active !== false);
+                const schemeOptions = [
+                  { value: "", label: "No scheme" },
+                  ...activeConfiguredSchemes.map((s, sIdx) => ({
+                    value: `configured:${sIdx}`,
+                    label: `${s.label} (${s.buyQuantity}+${s.freeQuantity} ${s.unit === "pack" ? unit.packUnit : unit.baseUnit})`,
+                  })),
+                  ...WHOLESALE_SCHEME_PRESETS.map(p => ({ value: `preset:${p.buyQuantity}:${p.freeQuantity}`, label: `Preset ${p.label}` })),
+                  { value: "manual", label: "Manual free qty" },
+                ];
+
+                return (
+                  <article key={line.lineId} className="space-y-2.5 rounded-xl border border-border/80 p-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <strong className="text-sm">{line.product.name}</strong>
+                        <p className="text-[11px] text-text-secondary">
+                          1 {unit.packUnit} = {unit.unitsPerPack} {unit.baseUnit} · HSN {line.product.hsnCode} · GST {line.product.gstRate}%
+                        </p>
+                      </div>
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        onClick={() => {
+                          invalidateQuote();
+                          setLines(prev => prev.filter(r => r.lineId !== line.lineId));
+                        }}
+                      >
+                        Remove
+                      </Button>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                      <Input
+                        size="sm"
+                        label={`Packs (${unit.packUnit})`}
+                        type="number"
+                        min="0"
+                        step="1"
+                        value={String(line.packs)}
+                        onChange={e => {
+                          invalidateQuote();
+                          const val = Math.max(0, Math.floor(Number(e.target.value) || 0));
+                          setLines(prev => prev.map(r => r.lineId === line.lineId ? { ...r, packs: val } : r));
+                        }}
+                      />
+                      <Input
+                        size="sm"
+                        label={`Loose (${unit.baseUnit})`}
+                        type="number"
+                        min="0"
+                        max={unit.unitsPerPack - 1}
+                        step="1"
+                        value={String(line.looseUnits)}
+                        onChange={e => {
+                          invalidateQuote();
+                          const val = Math.max(0, Math.min(unit.unitsPerPack - 1, Math.floor(Number(e.target.value) || 0)));
+                          setLines(prev => prev.map(r => r.lineId === line.lineId ? { ...r, looseUnits: val } : r));
+                        }}
+                      />
+                      <Select
+                        size="sm"
+                        label="Rate basis"
+                        value={line.priceBasis}
+                        onChange={e => {
+                          invalidateQuote();
+                          const nextBasis = e.target.value as WholesalePriceBasis;
+                          setLines(prev => prev.map(r => r.lineId === line.lineId ? {
+                            ...r,
+                            priceBasis: nextBasis,
+                            ...(nextBasis === "manual" && r.manualUnitPricePaise === undefined ? { manualUnitPricePaise: resolvedRate ?? 0 } : {}),
+                          } : r));
+                        }}
+                        options={[
+                          { value: "ptr", label: "PTR" },
+                          { value: "pts", label: "PTS" },
+                          { value: "wholesale_default", label: "Wholesale default" },
+                          ...(canOverridePrice ? [{ value: "manual", label: "Manual override" }] : []),
+                        ]}
+                      />
+                      <Input
+                        size="sm"
+                        label="Trade disc (%)"
+                        type="number"
+                        min="0"
+                        max="100"
+                        step="0.01"
+                        value={String(line.tradeDiscountBps / 100)}
+                        onChange={e => {
+                          invalidateQuote();
+                          const bps = parseReceiptPaise(e.target.value);
+                          setLines(prev => prev.map(r => r.lineId === line.lineId ? { ...r, tradeDiscountBps: bps !== null && bps <= 10000 ? bps : 0 } : r));
+                        }}
+                      />
+                      <Input
+                        size="sm"
+                        label="Flat disc (INR)"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={String(line.flatDiscountPaise / 100)}
+                        onChange={e => {
+                          invalidateQuote();
+                          const paise = parseReceiptPaise(e.target.value);
+                          setLines(prev => prev.map(r => r.lineId === line.lineId ? { ...r, flatDiscountPaise: paise ?? 0 } : r));
+                        }}
+                      />
+                    </div>
+
+                    {line.priceBasis === "manual" && canOverridePrice && (
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                        <Input
+                          size="sm"
+                          label="Manual rate (INR, excl. GST)"
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={line.manualUnitPricePaise !== undefined ? String(line.manualUnitPricePaise / 100) : "0"}
+                          onChange={e => {
+                            invalidateQuote();
+                            const paise = parseReceiptPaise(e.target.value);
+                            setLines(prev => prev.map(r => r.lineId === line.lineId ? { ...r, manualUnitPricePaise: paise ?? 0 } : r));
+                          }}
+                        />
+                        <Select
+                          size="sm"
+                          label="Rate applies per"
+                          value={line.rateUnit}
+                          onChange={e => {
+                            invalidateQuote();
+                            setLines(prev => prev.map(r => r.lineId === line.lineId ? { ...r, rateUnit: e.target.value as "base" | "pack" } : r));
+                          }}
+                          options={[
+                            { value: "base", label: `Per ${unit.baseUnit}` },
+                            { value: "pack", label: `Per ${unit.packUnit} (${unit.unitsPerPack})` },
+                          ]}
+                        />
+                        <Input
+                          size="sm"
+                          label="Override reason (optional)"
+                          value={overrideReasons[line.lineId] || ""}
+                          onChange={e => {
+                            invalidateQuote();
+                            setOverrideReasons(prev => ({ ...prev, [line.lineId]: e.target.value }));
+                          }}
+                        />
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-4 sm:items-end">
+                      <Select
+                        size="sm"
+                        label="Trade scheme"
+                        value={serializeQuoteSchemeOption(line)}
+                        onChange={e => {
+                          invalidateQuote();
+                          const patch = applyQuoteSchemeOption(line, e.target.value);
+                          setLines(prev => prev.map(r => (r.lineId === line.lineId ? { ...r, ...patch } : r)));
+                        }}
+                        options={schemeOptions}
+                      />
+                      {line.scheme?.mode === "preset" && (
+                        <Select
+                          size="sm"
+                          label="Scheme unit"
+                          value={line.scheme.unit || "base"}
+                          onChange={e => {
+                            invalidateQuote();
+                            const nextUnit = e.target.value as "base" | "pack";
+                            setLines(prev => prev.map(r => (r.lineId === line.lineId && r.scheme ? { ...r, scheme: { ...r.scheme, unit: nextUnit } } : r)));
+                          }}
+                          options={[
+                            { value: "base", label: `Per ${unit.baseUnit}` },
+                            { value: "pack", label: `Per ${unit.packUnit}` },
+                          ]}
+                        />
+                      )}
+                      {line.scheme?.mode === "manual" && (
+                        <>
+                          <Input
+                            size="sm"
+                            label={`Free (${unit.packUnit})`}
+                            type="number"
+                            min="0"
+                            step="1"
+                            value={String(line.freePacks ?? 0)}
+                            onChange={e => {
+                              invalidateQuote();
+                              const val = Math.max(0, Math.floor(Number(e.target.value) || 0));
+                              setLines(prev => prev.map(r => (r.lineId === line.lineId ? { ...r, freePacks: val } : r)));
+                            }}
+                          />
+                          <Input
+                            size="sm"
+                            label={`Free (${unit.baseUnit})`}
+                            type="number"
+                            min="0"
+                            max={unit.unitsPerPack - 1}
+                            step="1"
+                            value={String(line.freeLooseUnits ?? 0)}
+                            onChange={e => {
+                              invalidateQuote();
+                              const val = Math.max(0, Math.min(unit.unitsPerPack - 1, Math.floor(Number(e.target.value) || 0)));
+                              setLines(prev => prev.map(r => (r.lineId === line.lineId ? { ...r, freeLooseUnits: val } : r)));
+                            }}
+                          />
+                        </>
+                      )}
+                      {supply && !supply.valid && supply.reason && (
+                        <p className="text-[11px] text-warning-text sm:col-span-2">{supply.reason}</p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-alt/50 px-2.5 py-2 tabular-nums">
+                      <span>
+                        Qty:{" "}
+                        <strong>
+                          {supply
+                            ? supply.freeQuantity > 0
+                              ? `${supply.billedQuantity} billed + ${supply.freeQuantity} free = ${supply.totalQuantity} ${unit.baseUnit}`
+                              : `${supply.totalQuantity} ${unit.baseUnit}`
+                            : `${line.packs * unit.unitsPerPack + line.looseUnits} ${unit.baseUnit}`}
+                        </strong>
+                        {supply?.schemeLabel ? ` (${supply.schemeLabel})` : ""}
+                        {" · "}
+                        Rate: <strong>{resolvedRate !== null ? `${inr(resolvedRate)}/${line.priceBasis === "manual" && line.rateUnit === "pack" ? unit.packUnit : unit.baseUnit}` : "Not set"}</strong>
+                      </span>
+                      <span>
+                        Taxable: <strong>{serverLine ? inr(serverLine.taxableAmountPaise) : localLine ? inr(localLine.baseAmountPaise) : "—"}</strong>
+                        {" · "}
+                        Total: <strong>{serverLine ? inr(serverLine.lineTotalPaise) : localLine ? inr(localLine.grossAmountPaise) : "—"}</strong>
+                      </span>
+                      {showCostMargin && (serverLine?.marginPaise !== undefined || localMargin) && (
+                        <span>
+                          Cost: <strong>{inr(serverLine?.effectiveCostPaise ?? localMargin!.effectiveCostPaise)}</strong>
+                          {" · "}
+                          Margin: <strong>{inr(serverLine?.marginPaise ?? localMargin!.marginPaise)} ({((serverLine?.marginBps ?? localMargin!.marginBps) / 100).toFixed(2)}%)</strong>
+                        </span>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Input
+                  size="sm"
+                  label="Invoice trade discount (INR)"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={invoiceDiscount}
+                  onChange={e => {
+                    invalidateQuote();
+                    setInvoiceDiscount(e.target.value);
+                  }}
+                />
+                <Input
+                  size="sm"
+                  label="Round-off (paise, -99 to 99)"
+                  type="number"
+                  min="-99"
+                  max="99"
+                  step="1"
+                  value={roundOff}
+                  onChange={e => {
+                    invalidateQuote();
+                    setRoundOff(e.target.value);
+                  }}
+                />
+              </div>
+
+              {activeCalculation && (
+                <dl className="grid grid-cols-2 gap-2 rounded-xl border border-border bg-surface-alt/40 p-3 text-xs sm:grid-cols-4">
+                  <div>
+                    <dt className="text-text-secondary">Taxable value</dt>
+                    <dd className="font-semibold tabular-nums">{inr(activeCalculation.totals.baseAmountPaise)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-text-secondary">Discounts</dt>
+                    <dd className="font-semibold tabular-nums">
+                      -{inr(activeCalculation.totals.lineDiscountPaise + activeCalculation.totals.invoiceDiscountPaise)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-text-secondary">
+                      {activeTaxContext?.taxMode === "igst"
+                        ? "IGST"
+                        : activeTaxContext?.taxMode === "utgst"
+                          ? "CGST + UTGST"
+                          : "CGST + SGST"}
+                    </dt>
+                    <dd className="font-semibold tabular-nums">
+                      {activeTaxContext?.taxMode === "igst"
+                        ? inr(activeCalculation.totals.igstPaise)
+                        : activeTaxContext?.taxMode === "utgst"
+                          ? `${inr(activeCalculation.totals.cgstPaise)} + ${inr(activeCalculation.totals.utgstPaise)}`
+                          : `${inr(activeCalculation.totals.cgstPaise)} + ${inr(activeCalculation.totals.sgstPaise)}`}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-text-secondary">Net Payable</dt>
+                    <dd className="text-base font-bold tabular-nums">{inr(activeCalculation.totals.payablePaise)}</dd>
+                  </div>
+                </dl>
+              )}
+
+              {showCostMargin && (serverQuote?.profitability || localPreview?.profitability) && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-surface p-3 text-xs tabular-nums">
+                  <span>
+                    Effective Batch Cost: <strong>{inr((serverQuote?.profitability || localPreview!.profitability)!.totalCostPaise)}</strong>
+                  </span>
+                  <span>
+                    Total Gross Margin:{" "}
+                    <strong>
+                      {inr((serverQuote?.profitability || localPreview!.profitability)!.totalMarginPaise)} (
+                      {(((serverQuote?.profitability || localPreview!.profitability)!.totalMarginBps) / 100).toFixed(2)}%)
+                    </strong>
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+        </Card>
+      </div>
+    </section>
+  );
+}

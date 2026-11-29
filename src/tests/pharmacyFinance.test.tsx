@@ -96,11 +96,228 @@ it("does not confirm an inconsistent server event or discard its recovery refere
   api.post.mockImplementationOnce(async (url, body, config) => response({ ...financialResult(url, body, config), amountPaise: 1 })); mount(); await chooseSupplier(); supplierEvidence(); change("Allocate BILL-001 (INR)", "118"); fireEvent.click(screen.getByRole("button", { name: "Record actual supplier payment" })); await screen.findByText(/Settlement result does not match/); expect(screen.queryByText("Supplier payment recorded")).not.toBeInTheDocument(); expect(sessionStorage.length).toBe(1);
 });
 it("creates an explicitly reviewed opening debt and opens its separate statement collection flow", async () => {
-  mount(); fireEvent.click(screen.getByRole("tab", { name: "Reviewed opening dues" })); fireEvent.click(screen.getByRole("button", { name: "Search customer statements" })); fireEvent.click(await screen.findByRole("button", { name: "Open customer statement Actual customer" })); change("Actual opening due (INR)", "50"); change("Opening source date", "2026-10-19"); change("Actual dated opening source reference", "ACTUAL-SOURCE"); change("Opening source review reference", "Actual source review"); fireEvent.click(screen.getByRole("checkbox", { name: /reviewed this actual dated opening debt/ })); fireEvent.click(screen.getByRole("button", { name: "Record reviewed opening due" })); await screen.findByText("Opening balance recorded"); await screen.findByRole("dialog", { name: "Collect opening balance" }); expect(api.post.mock.calls[0][1]).toMatchObject({ kind: "customer_due", partyId: "customer", expectedPartyRevision: 0, amountPaise: 5000, sourceDate: "2026-10-19", confirmedSource: true }); expect(screen.getByRole("button", { name: "Preview opening balance statement" })).toBeEnabled();
+  mount(); fireEvent.click(screen.getByRole("tab", { name: "Reviewed opening dues" })); fireEvent.click(screen.getByRole("button", { name: "Search customer statements" })); fireEvent.click(await screen.findByRole("button", { name: "Open customer statement Actual customer" })); change("Actual opening due (INR)", "50"); change("Opening source date", "2026-10-19"); change("Actual dated opening source reference", "ACTUAL-SOURCE"); change("Opening source review reference", "Actual source review"); fireEvent.click(screen.getByRole("checkbox", { name: /reviewed this actual dated opening debt/ })); fireEvent.click(screen.getByRole("button", { name: "Record reviewed opening due" })); await screen.findByText("Opening balance recorded"); await screen.findByRole("dialog", { name: "Collect opening balance" }); expect(api.post.mock.calls[0][1]).toMatchObject({ kind: "customer_due", partyId: "customer", expectedPartyRevision: 0, amountPaise: 5000, sourceDate: "2026-10-19", confirmedSource: true }); expect(screen.getByRole("button", { name: "Print statement" })).toBeEnabled();
 });
 it("prints a captured opening statement with no supply or tax invoice presentation", async () => {
   render(<ToastProvider><PharmacyDocumentButton invoice={openingInvoice} /></ToastProvider>); fireEvent.click(screen.getByRole("button", { name: "Preview opening balance statement" })); const paper = screen.getByRole("article", { name: "Saved pharmacy opening balance statement" }); expect(paper).toHaveTextContent("ACTUAL-SOURCE"); expect(paper).toHaveTextContent("Captured Pharmacy"); expect(screen.queryByRole("article", { name: "Issued pharmacy document" })).not.toBeInTheDocument(); fireEvent.click(screen.getByRole("button", { name: "Print opening balance statement" })); await waitFor(() => expect(printElement).toHaveBeenCalledOnce()); expect(api.post).not.toHaveBeenCalled();
 });
 it("ignores a late payout result after a branch change and retains the original reference", async () => {
   let finish!: (value: unknown) => void; api.post.mockImplementation(() => new Promise(resolve => { finish = resolve; })); const view = mount(); await chooseSupplier(); supplierEvidence(); change("Allocate BILL-001 (INR)", "118"); fireEvent.click(screen.getByRole("button", { name: "Record actual supplier payment" })); await waitFor(() => expect(api.post).toHaveBeenCalledOnce()); const call = api.post.mock.calls[0]; view.rerender(<ToastProvider><PharmacyFinance {...defaults} locationId="other-branch" /></ToastProvider>); await act(async () => { finish(response(financialResult(call[0], call[1], call[2]))); }); expect(screen.queryByText("Supplier payment recorded")).not.toBeInTheDocument(); expect(screen.queryByRole("region", { name: "Supplier balance statement" })).not.toBeInTheDocument(); expect(sessionStorage.length).toBe(1);
+});
+
+it("displays customer ageing, processes multi-invoice NEFT receipts, credit-note allocations and PDC bounce resolution", async () => {
+  const b2bCustomerStatement = {
+    customerId: "customer",
+    customerName: "Actual customer",
+    locationId: "branch",
+    currency: "INR",
+    invoices: [
+      { invoiceId: "inv-a", invoiceNumber: "B2B-001", invoiceType: "B2B", documentVersion: 4, isOverdue: true, daysPastDue: 15, totalPaise: 20000, paidPaise: 0, creditedPaise: 0, balancePaise: 20000, refundPayablePaise: 0, refundedPaise: 0, paymentRevision: 0 },
+      { invoiceId: "inv-b", invoiceNumber: "B2B-002", invoiceType: "B2B", documentVersion: 4, isOverdue: false, daysPastDue: 0, totalPaise: 15000, paidPaise: 0, creditedPaise: 0, balancePaise: 15000, refundPayablePaise: 0, refundedPaise: 0, paymentRevision: 0 },
+    ],
+    totals: { duePaise: 35000, refundPayablePaise: 5000, refundedPaise: 0, advanceBalancePaise: 2000, pendingPdcPaise: 10000 },
+    creditSummary: {
+      limitPaise: 50000,
+      termsDays: 14,
+      blockOverdue: true,
+      branchOutstandingPaise: 35000,
+      orgOutstandingPaise: 35000,
+      availableCreditPaise: 15000,
+      overduePaise: 20000,
+      overdueInvoiceCount: 1,
+      orgOverduePaise: 20000,
+      orgOverdueCount: 1,
+      advanceBalancePaise: 2000,
+      unabsorbedCreditNotePaise: 5000,
+      pendingPdcPaise: 10000,
+      pendingPdcCount: 1,
+      bouncedPdcPaise: 0,
+      bouncedPdcCount: 0,
+    },
+    ageing: { asOf: "2026-11-28T00:00:00Z", currentPaise: 15000, days1To30Paise: 20000, days31To60Paise: 0, days61To90Paise: 0, daysOver90Paise: 0, totalOutstandingPaise: 35000 },
+    creditNotes: [{ creditNoteId: "cn-1", creditNoteNumber: "C2627/001", noteKind: "gst_credit_note", sourceInvoiceId: "inv-paid", sourceInvoiceNumber: "B2B-000", issuedAt: "2026-11-25T10:00:00Z", payablePaise: 5000, allocatedPaise: 0, remainingAllocatablePaise: 5000, sourceRefundPayablePaise: 5000, taxAdjustment: "professional_review_required" }],
+    pdcs: [{ eventId: "pdc-1", referenceNumber: "CHQ-7711", chequeDate: "2026-12-05", bankName: "HDFC", amountPaise: 10000, unallocatedAmountPaise: 0, status: "pending_clearance", recordedAt: "2026-11-26T10:00:00Z", allocations: [{ invoiceId: "inv-a", invoiceNumber: "B2B-001", amountPaise: 10000 }] }],
+    pendingPdcs: [{ eventId: "pdc-1", referenceNumber: "CHQ-7711", chequeDate: "2026-12-05", bankName: "HDFC", amountPaise: 10000, unallocatedAmountPaise: 0, status: "pending_clearance", recordedAt: "2026-11-26T10:00:00Z", allocations: [{ invoiceId: "inv-a", invoiceNumber: "B2B-001", amountPaise: 10000 }] }],
+    paymentHistory: [],
+    creditOverrides: [{ invoiceId: "inv-a", invoiceNumber: "B2B-001", issuedAt: "2026-11-01T10:00:00Z", payablePaise: 20000, creditAtIssuePaise: 20000, reference: "DIR-1", reason: "Seasonal stock", approvedBy: "admin", approvedAt: "2026-11-01T10:00:00Z" }],
+  };
+
+  api.get.mockImplementation(async (url: string) => {
+    if (url === "/pharmacy/till") return response({ active: drawerFixture });
+    if (url.includes("/settlement-parties?")) return response({ items: [{ id: "customer", name: "Actual customer", address: "Addr", revision: 0, archived: false }], nextCursor: null });
+    if (url.includes("/customers/customer/statement?")) return response(b2bCustomerStatement);
+    return response({ items: [], nextCursor: null });
+  });
+  api.post.mockImplementation(async (url: string, body: any, config: any) => {
+    const requestKey = config.headers["Idempotency-Key"];
+    if (url.includes("/pdc/pdc-1/clear")) return response({ eventId: "clear-1", locationId: "branch", partyId: "customer", kind: "customer_receipt", amountPaise: 10000, unallocatedAmountPaise: 10000, paymentMethod: "cheque", instrumentStatus: "cleared", referenceNumber: "CHQ-7711", recordedAt: "2026-11-28T10:00:00Z", currency: "INR", allocations: body.allocations, requestKey });
+    if (url.includes("/pdc/pdc-1/bounce")) {
+      return response({ eventId: "bounce-1", locationId: "branch", partyId: "customer", kind: "customer_cheque_bounce", resolvedPdcId: "pdc-1", amountPaise: 10000, paymentMethod: "cheque", instrumentStatus: "bounced", bounceReason: body.bounceReason, referenceNumber: "CHQ-7711", recordedAt: "2026-11-28T10:00:00Z", currency: "INR", allocations: [], requestKey });
+    }
+    return response({ eventId: "evt-1", locationId: "branch", partyId: body.customerId, kind: url.split("/").at(-1)!.replaceAll("-", "_"), amountPaise: body.amountPaise, unallocatedAmountPaise: 0, currency: "INR", paymentMethod: body.paymentMethod, referenceNumber: body.referenceNumber, recordedAt: "2026-11-28T10:00:00Z", allocations: body.allocations || [], requestKey });
+  });
+
+  async function chooseCustomer() {
+    fireEvent.click(screen.getByRole("button", { name: "Search customer statements" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open customer statement Actual customer" }));
+    await screen.findByRole("region", { name: "Customer balance statement" });
+  }
+
+  mount();
+  fireEvent.click(screen.getByRole("tab", { name: "Customer dues & refunds" }));
+  await chooseCustomer();
+  expect(screen.getByText("Receivables ageing breakdown")).toBeInTheDocument();
+  expect(screen.getByText(/Overdue 15d/)).toBeInTheDocument();
+
+  // Record 1 NEFT receipt across 2 open invoices + excess advance
+  fireEvent.click(screen.getByRole("tab", { name: /Receipts, Advances & PDC/ }));
+  change("Total customer receipt / advance (INR)", "250");
+  change("Payment / UTR reference", "UTR-998877");
+  change("Customer receipt review note", "Multi-bill NEFT");
+  change("Allocate B2B-001 (Due ₹200.00)", "200");
+  change("Allocate B2B-002 (Due ₹150.00)", "50");
+  fireEvent.click(screen.getByRole("checkbox", { name: /verified this customer settlement/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Record customer payment" }));
+  await screen.findByText("Customer receipt recorded");
+  expect(api.post.mock.calls[0][1]).toMatchObject({
+    customerId: "customer",
+    amountPaise: 25000,
+    paymentMethod: "neft_rtgs",
+    saveRemainderAsAdvance: true,
+    allocations: [
+      { invoiceId: "inv-a", amountPaise: 20000, expectedPaymentRevision: 0 },
+      { invoiceId: "inv-b", amountPaise: 5000, expectedPaymentRevision: 0 },
+    ],
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Done with financial command" }));
+  await chooseCustomer();
+
+  // Allocate credit note C2627/001 to open invoice B2B-002
+  fireEvent.click(screen.getByRole("tab", { name: /^Credit Notes/ }));
+  change("CN adjustment reference", "CN-ADJ-1");
+  change("CN adjustment review note", "Adjust return against B2B-002");
+  change("Apply CN to B2B-002 (Due ₹150.00)", "50");
+  fireEvent.click(screen.getByRole("button", { name: "Allocate credit note" }));
+  await screen.findByText("Credit note allocated");
+  expect(api.post.mock.calls[1][0]).toContain("/customer-credit-allocation");
+  fireEvent.click(screen.getByRole("button", { name: "Done with financial command" }));
+  await chooseCustomer();
+
+  // An explicitly empty allocation editor sends [] and retains all cleared funds as advance.
+  fireEvent.click(screen.getByRole("tab", { name: /Post-Dated Cheques/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Adjust allocations" }));
+  change("Allocate PDC CHQ-7711 -> B2B-001", "-1");
+  change("Clearance / return ref CHQ-7711", "BANK-CLEAR-1");
+  fireEvent.click(screen.getByRole("button", { name: "Clear cheque" }));
+  await screen.findByText("Check PDC allocation for B2B-001");
+  expect(api.post.mock.calls).toHaveLength(2);
+  change("Allocate PDC CHQ-7711 -> B2B-001", "");
+  fireEvent.click(screen.getByRole("button", { name: "Clear cheque" }));
+  await screen.findByText(/cleared \(/);
+  expect(api.post.mock.calls[2][1]).toMatchObject({ allocations: [], excessToAdvance: true });
+
+  // Bounce pending PDC (synthetic statement deliberately retains the pending cheque).
+  fireEvent.click(screen.getByRole("tab", { name: /Post-Dated Cheques/ }));
+  change("Clearance / return ref CHQ-7711", "RET-MEMO-1");
+  change("Review / bounce reason CHQ-7711", "Insufficient funds");
+  fireEvent.click(screen.getByRole("button", { name: "Mark bounced" }));
+  await screen.findByText(/marked bounced/);
+  expect(api.post.mock.calls[3][0]).toContain("/customers/customer/pdc/pdc-1/bounce");
+  expect(api.post.mock.calls[3][1]).toMatchObject({ manualConfirmed: true, bounceReason: "Insufficient funds" });
+});
+
+it("issues a financial-only Credit Note from the Customer Debit / Credit Notes tab without stock movement", async () => {
+  api.post.mockResolvedValueOnce(
+    response({
+      financialNoteId: "fn-1",
+      noteNumber: "FC00012627/00001",
+      noteKind: "credit_note",
+      taxTreatment: "commercial_no_gst",
+      totalPaise: 5000,
+      availableToAllocatePaise: 5000,
+    }),
+  );
+
+  mount();
+  fireEvent.click(screen.getByRole("tab", { name: "Customer dues & refunds" }));
+  fireEvent.click(screen.getByRole("button", { name: "Search customer statements" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Open customer statement Actual customer" }));
+  await screen.findByRole("region", { name: "Customer balance statement" });
+
+  fireEvent.click(screen.getByRole("tab", { name: /Debit \/ Credit Notes/ }));
+  change("Note date *", "2026-11-29");
+  change("Base amount (INR) *", "50");
+  change("Reason / narrative *", "Post-sale rate difference rebate");
+  change("Review / approval ref *", "FIN-CN-2026");
+
+  fireEvent.click(screen.getByRole("button", { name: "Issue Financial Credit Note" }));
+  await screen.findByText(/Issued FC00012627\/00001/);
+
+  expect(api.post).toHaveBeenCalledWith(
+    "/pharmacy/financial-notes",
+    expect.objectContaining({
+      locationId: "branch",
+      partyId: "customer",
+      partyRole: "customer",
+      noteKind: "credit_note",
+      taxTreatment: "commercial_no_gst",
+      reasonCategory: "rate_difference",
+      baseAmountPaise: 5000,
+      sourceDate: "2026-11-29",
+    }),
+    expect.anything(),
+  );
+});
+
+it("records route / salesman beat bulk collections from Customer dues & refunds", async () => {
+  api.post.mockRejectedValueOnce(new Error("Connection lost after submission"));
+  api.post.mockResolvedValueOnce(
+    response({
+      locationId: "branch",
+      routeBeat: "North Zone - Tue",
+      paymentMethod: "upi",
+      count: 1,
+      totalCollectedPaise: 25000,
+      requestKey: "beat-k1",
+    }),
+  );
+
+  mount();
+  fireEvent.click(screen.getByRole("tab", { name: "Customer dues & refunds" }));
+  fireEvent.click(screen.getByRole("button", { name: "Beat Collection" }));
+  await screen.findByText("Route / Salesman Beat Bulk Collection");
+
+  fireEvent.change(screen.getByLabelText("Route / Beat name"), { target: { value: "North Zone - Tue" } });
+  const methodCombo = screen.getByRole("combobox", { name: "Collection method *" });
+  fireEvent.click(methodCombo);
+  fireEvent.click(await screen.findByRole("option", { name: "UPI" }));
+  fireEvent.change(screen.getByLabelText("Batch review ref *"), { target: { value: "BEAT-TUE-01" } });
+
+  const custCombo = screen.getByRole("combobox", { name: "Customer *" });
+  await waitFor(() => expect(document.getElementById(custCombo.id.replace(/-trigger$/, ""))).toHaveTextContent(/Actual customer/));
+  fireEvent.click(custCombo);
+  fireEvent.click(await screen.findByRole("option", { name: "Actual customer" }));
+
+  fireEvent.change(screen.getByLabelText("Amount (INR) *"), { target: { value: "250" } });
+  fireEvent.change(screen.getByLabelText("Receipt / UTR ref *"), { target: { value: "UTR-BEAT-1" } });
+  fireEvent.click(screen.getByRole("button", { name: "Record collection" }));
+  await screen.findByText("Could not record beat collection.");
+  const originalCommand = api.post.mock.calls.at(-1);
+  expect(screen.getByLabelText("Amount (INR) *")).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Retry collection" }));
+
+  await screen.findByText("Beat collection recorded");
+  expect(api.post.mock.calls.at(-1)).toEqual(originalCommand);
+  expect(screen.getByRole("button", { name: "Record collection" })).toBeDisabled();
+  expect(api.post).toHaveBeenCalledWith(
+    "/pharmacy/settlements/beat-collection",
+    expect.objectContaining({
+      locationId: "branch",
+      routeBeat: "North Zone - Tue",
+      paymentMethod: "upi",
+      reviewReference: "BEAT-TUE-01",
+      entries: [{ customerId: "customer", amountPaise: 25000, referenceNumber: "UTR-BEAT-1" }],
+    }),
+    expect.anything(),
+  );
 });

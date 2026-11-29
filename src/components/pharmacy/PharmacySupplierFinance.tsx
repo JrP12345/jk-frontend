@@ -17,6 +17,8 @@ import {
 import { parseReceiptPaise } from "@/lib/pharmacyStockReceipts";
 import { PharmacyFinancePartyLookup } from "./PharmacyFinancePartyLookup";
 import { PharmacyExpiryReturnPreparation } from "./PharmacyExpiryReturnPreparation";
+import { PharmacyFinancialNotePanel } from "./PharmacyFinancialNotePanel";
+import { type Circular72Mode } from "@/lib/pharmacyExpiryReturns";
 import type { FinanceCommand } from "./PharmacyFinance";
 import { money } from "./pharmacyWorkspace";
 
@@ -185,6 +187,7 @@ export function PharmacySupplierFinance({
                   { value: "supplier_credit", label: "Record actual supplier credit note" },
                   { value: "supplier_refund", label: "Confirm supplier refund received" },
                   { value: "supplier_return", label: "Return original received stock" },
+                  { value: "supplier_financial_note", label: "Issue financial Debit / Credit note (no stock)" },
                 ].filter(option => (option.value === "supplier_return" ? canReturn : canSettle))}
               />
             </div>
@@ -268,6 +271,23 @@ export function PharmacySupplierFinance({
                 />
               )}
             </div>
+          ) : (mode as string) === "supplier_financial_note" ? (
+            <PharmacyFinancialNotePanel
+              locationId={locationId}
+              partyId={statement.supplierId}
+              partyRole="supplier"
+              partyName={statement.supplierName}
+              sourceOptions={statement.purchases.map(p => ({
+                id: p.purchaseId!,
+                label: `${p.supplierInvoiceNumber} (Due ${money(p.duePaise / 100)})`,
+                revision: p.settlementRevision,
+              }))}
+              existingNotes={statement.financialNotes || []}
+              disabled={locked || !canSettle || Boolean(command.pending)}
+              onIssued={() => {
+                void loadStatement(statement.supplierId);
+              }}
+            />
           ) : (
             <SupplierSettlementForm
               key={`${statement.supplierId}:${mode}:${statement.purchases.map(row => row.settlementRevision).join(",")}:${statement.openingBalances.map(row => row.settlementRevision).join(",")}`}
@@ -291,7 +311,7 @@ export function PharmacySupplierFinance({
 
 type Target = {
   id: string;
-  field: "purchaseId" | "purchaseReturnId" | "openingBalanceId";
+  field: "purchaseId" | "purchaseReturnId" | "financialNoteId" | "openingBalanceId";
   label: string;
   maximum: number;
   revision: number;
@@ -321,13 +341,26 @@ function SupplierSettlementForm({
 
   const credit = kind === "supplier_credit";
   const targets: Target[] = credit
-    ? statement.returns.map(row => ({
-        id: row.id,
-        field: "purchaseReturnId",
-        label: `Return ${row.id}`,
-        maximum: row.expectedCreditPaise - row.confirmedCreditPaise,
-        revision: statement.purchases.find(purchase => purchase.purchaseId === row.purchaseId)?.settlementRevision ?? -1,
-      }))
+    ? [
+        ...statement.returns
+          .filter(row => row.purchaseId)
+          .map(row => ({
+            id: row.id,
+            field: "purchaseReturnId" as const,
+            label: `Return ${row.id}`,
+            maximum: row.expectedCreditPaise - row.confirmedCreditPaise,
+            revision: statement.purchases.find(purchase => purchase.purchaseId === row.purchaseId)?.settlementRevision ?? -1,
+          })),
+        ...(statement.financialNotes || [])
+          .filter(n => n.sourcePurchaseId && (n.remainingClaimPaise ?? 0) > 0)
+          .map(n => ({
+            id: n.id || n.financialNoteId!,
+            field: "financialNoteId" as const,
+            label: `Claim ${n.noteNumber}`,
+            maximum: n.remainingClaimPaise ?? 0,
+            revision: statement.purchases.find(purchase => purchase.purchaseId === n.sourcePurchaseId)?.settlementRevision ?? -1,
+          })),
+      ]
     : statement.purchases.map(row => ({
         id: row.purchaseId!,
         field: "purchaseId",
@@ -540,6 +573,8 @@ function SupplierReturnEditor({
   const [quantities, setQuantities] = useState<Record<string, string>>(initialQuantities || {});
   const [reason, setReason] = useState(initialQuantities ? "Near-expiry goods" : "");
   const [review, setReview] = useState("");
+  const [circularMode, setCircularMode] = useState<Circular72Mode>("circular_72_option_b_challan");
+  const [circularDocumentNumber, setCircularDocumentNumber] = useState("");
   const [error, setError] = useState("");
   const [quote, setQuote] = useState<SupplierReturnQuote | null>(null);
   const [page, setPage] = useState(() =>
@@ -579,7 +614,14 @@ function SupplierReturnEditor({
       }
       const value = await supplierReturnQuote(
         source.purchaseId,
-        { locationId: source.locationId, lines, reason: reason.trim(), reviewReference: review.trim() },
+        {
+          locationId: source.locationId,
+          lines,
+          circularMode,
+          ...(circularDocumentNumber.trim() ? { circularDocumentNumber: circularDocumentNumber.trim() } : {}),
+          reason: reason.trim(),
+          reviewReference: review.trim(),
+        } as Parameters<typeof supplierReturnQuote>[1],
         request.signal
       );
       if (request.isCurrent() && version === revision.current) setQuote(value);
@@ -654,6 +696,30 @@ function SupplierReturnEditor({
         )}
 
         <div className="grid grid-cols-1 gap-3 border-t border-border/60 pt-3 sm:grid-cols-2">
+          <Select
+            size="sm"
+            label="Circular 72/46/2018-GST mode"
+            value={circularMode}
+            onChange={event => {
+              invalidate();
+              setCircularMode(event.target.value as Circular72Mode);
+            }}
+            options={[
+              { value: "circular_72_option_b_challan", label: "Option B · Rule 55 Challan + Credit Note" },
+              { value: "circular_72_option_a_tax_invoice", label: "Option A · Fresh Outward Tax Return Invoice" },
+              { value: "standard_return", label: "Standard supplier goods return" },
+            ]}
+          />
+          <Input
+            size="sm"
+            label={circularMode === "circular_72_option_a_tax_invoice" ? "Tax return invoice ref (optional)" : "Challan ref (auto DC if blank)"}
+            value={circularDocumentNumber}
+            maxLength={60}
+            onChange={event => {
+              invalidate();
+              setCircularDocumentNumber(event.target.value);
+            }}
+          />
           <Input
             size="sm"
             label="Actual supplier return reason"

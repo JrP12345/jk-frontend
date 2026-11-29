@@ -1,23 +1,50 @@
 "use client";
 import { useRef, useState } from "react";
 import { FileText } from "lucide-react";
-import { Button, PrintButton } from "@/components/ui";
+import { Alert, Button, Input, PrintButton } from "@/components/ui";
 import Modal from "@/components/queue/QueueDialog";
 import { PharmacyDetailLoadingState } from "./PharmacyDetailLoader";
 import { useLatestRead } from "@/hooks/useLatestRead";
 import { readReturnDocument, type ReturnDocument } from "@/lib/pharmacyReturns";
+import { fetchCreditNoteEinvoiceJson, generateCreditNoteIrn, getCreditNoteCompliance, recordManualCreditNoteIrn, type WholesaleEinvoiceState } from "@/lib/pharmacyWholesaleCompliance";
+import { triggerBlobDownload } from "@/lib/pharmacyWholesaleInvoice";
 import { printElement, PrintPreparationError } from "@/lib/printBrand";
 import { money } from "./pharmacyWorkspace";
 import styles from "./PharmacyPrint.module.css";
 
-export function PharmacyReturnDocumentButton({ returnId, locationId, creditNoteNumber }: { returnId: string; locationId: string; creditNoteNumber?: string }) {
+function isWholesaleB2bCreditNoteDoc(creditNote: ReturnDocument["creditNote"]) {
+  if (creditNote.noteKind === "commercial_credit_note") return false;
+  const snap = creditNote.issuerSnapshot as {
+    version?: number;
+    supplyMode?: string;
+    issuer?: { wholesaleDrugLicenceNumbers?: string[] };
+    recipient?: { gstRegistration?: string; gstin?: string };
+  };
+  if (snap.recipient?.gstRegistration === "unregistered") return false;
+  return Boolean(
+    snap.supplyMode === "wholesale_b2b" ||
+      snap.version === 4 ||
+      snap.issuer?.wholesaleDrugLicenceNumbers?.length ||
+      snap.recipient?.gstin,
+  );
+}
+
+export function PharmacyReturnDocumentButton({ returnId, locationId, creditNoteNumber, canApprove = false }: { returnId: string; locationId: string; creditNoteNumber?: string; canApprove?: boolean }) {
   const [modalOpen, setModalOpen] = useState(false);
-  const [doc, setDoc] = useState<ReturnDocument | null>(null), [error, setError] = useState(""), [loading, setLoading] = useState(false), preview = useRef<HTMLDivElement>(null);
+  const [doc, setDoc] = useState<ReturnDocument | null>(null), [cnCompliance, setCnCompliance] = useState<WholesaleEinvoiceState | null>(null), [error, setError] = useState(""), [irnError, setIrnError] = useState(""), [irnBusy, setIrnBusy] = useState(false), [manualOpen, setManualOpen] = useState(false), [irn, setIrn] = useState(""), [ackNo, setAckNo] = useState(""), [ackDt, setAckDt] = useState(""), [signedQrCode, setSignedQrCode] = useState(""), [loading, setLoading] = useState(false), preview = useRef<HTMLDivElement>(null);
   const beginRead = useLatestRead();
   async function open() {
     setModalOpen(true);
-    const request = beginRead(); setLoading(true); setError(""); setDoc(null);
-    try { const value = await readReturnDocument(returnId, locationId, request.signal); if (request.isCurrent()) setDoc(value); }
+    const request = beginRead(); setLoading(true); setError(""); setIrnError(""); setManualOpen(false); setDoc(null); setCnCompliance(null);
+    try {
+      const value = await readReturnDocument(returnId, locationId, request.signal);
+      if (request.isCurrent()) {
+        setDoc(value);
+        if (isWholesaleB2bCreditNoteDoc(value.creditNote)) {
+          void getCreditNoteCompliance(value.creditNote.id, locationId).then(c => { if (request.isCurrent()) setCnCompliance(c); }).catch(() => {});
+        }
+      }
+    }
     catch (failure) { if (request.isCurrent()) setError(failure instanceof Error ? failure.message : "Saved credit note could not be loaded"); }
     finally { if (request.isCurrent()) setLoading(false); }
   }
@@ -26,15 +53,55 @@ export function PharmacyReturnDocumentButton({ returnId, locationId, creditNoteN
     setLoading(false);
     setModalOpen(false);
   }
+  async function handleGenerateIrn() {
+    if (!doc || irnBusy) return;
+    setIrnBusy(true); setIrnError("");
+    try {
+      const saved = await generateCreditNoteIrn(doc.creditNote.id, locationId, `crn_irn_${crypto.randomUUID()}`);
+      setCnCompliance(saved);
+    } catch (failure) {
+      setIrnError(failure instanceof Error ? failure.message : "Credit note IRN generation failed");
+    } finally { setIrnBusy(false); }
+  }
+  async function handleManualIrn() {
+    if (!doc || irnBusy) return;
+    setIrnBusy(true); setIrnError("");
+    try {
+      const saved = await recordManualCreditNoteIrn(doc.creditNote.id, { locationId, irn: irn.trim(), ackNo: ackNo.trim(), ackDt: ackDt.trim(), signedQrCode: signedQrCode.trim() }, `crn_mirn_${crypto.randomUUID()}`);
+      setCnCompliance(saved);
+      setManualOpen(false);
+    } catch (failure) {
+      setIrnError(failure instanceof Error ? failure.message : "Manual portal CRN IRN could not be saved");
+    } finally { setIrnBusy(false); }
+  }
   async function print() { if (!doc || !preview.current) throw new PrintPreparationError("not-ready"); await printElement(preview.current, { title: doc.creditNote.creditNoteNumber, paper: "A4" }); }
+  const showIrnActions = Boolean(doc && isWholesaleB2bCreditNoteDoc(doc.creditNote));
   return <><Button size="xs" variant="outline" aria-label={`View credit note${creditNoteNumber ? ` ${creditNoteNumber}` : ""}`} onClick={() => { void open(); }} icon={<FileText size={14} aria-hidden="true" />}>Credit note</Button>
-    {modalOpen && <Modal open title="Sales return credit note" description={doc?.creditNote.creditNoteNumber || creditNoteNumber} onClose={close} size="lg" footer={doc ? <div className="flex w-full justify-end"><PrintButton size="sm" documentName="return credit note" onPrint={print}>Print</PrintButton></div> : undefined}>{loading || error ? <PharmacyDetailLoadingState label="Loading credit note..." error={error} errorTitle="Credit note unavailable" onRetry={() => { void open(); }} /> : doc && <div ref={preview} className={styles.paper}>
-      <article aria-label="Saved sales return credit note"><header><h2>Sales return credit note</h2><strong>{doc.creditNote.issuerSnapshot.issuer.legalName}</strong><p>{doc.creditNote.issuerSnapshot.issuer.address}</p><p>Drug licences: {doc.creditNote.issuerSnapshot.issuer.drugLicenceNumbers.join(", ")}</p>{doc.creditNote.issuerSnapshot.issuer.gstin && <p>GSTIN: {doc.creditNote.issuerSnapshot.issuer.gstin}</p>}</header>
-        <p>Credit note {doc.creditNote.creditNoteNumber} · Issued {new Date(doc.creditNote.issuedAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} (IST)</p><p>Source invoice {doc.invoiceNumber} · Issued {new Date(doc.creditNote.sourceIssuedAt).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" })}</p><p>Customer: {doc.creditNote.issuerSnapshot.recipient.name}</p>
-        <p>Reason: {doc.reason}. Review reference: {doc.reviewReference}.</p>
-        <table><thead><tr><th>Original product / lot</th><th>Returned quantity</th><th>Condition</th><th>Credit (INR)</th></tr></thead><tbody>{doc.lines.map((line, index) => <tr key={index}><td>{line.description} · {line.batchNumber}</td><td>{line.quantity}</td><td>{line.condition}</td><td>{money(line.payablePaise / 100)}</td></tr>)}</tbody></table>
-        <p>Captured value {money(doc.creditNote.baseAmountPaise / 100)} · CGST {money(doc.creditNote.cgstPaise / 100)} · SGST {money(doc.creditNote.sgstPaise / 100)} · Allocation/rounding {money(doc.creditNote.roundOffPaise / 100)}</p><strong>Commercial credit {money(doc.creditNote.payablePaise / 100)}</strong><p>Returned goods are quarantined. This credit note does not record a refund payment. Tax adjustment requires professional review.</p>
+    {modalOpen && <Modal open presentation="sheet" title="Sales return credit note" description={doc?.creditNote.creditNoteNumber || creditNoteNumber} onClose={close} size="xl" className={styles.previewDialog} bodyClassName={styles.previewBody} contentClassName={styles.previewContent} footer={doc ? <div className="flex w-full flex-wrap items-center justify-between gap-2">{showIrnActions && <div className="flex flex-wrap items-center gap-1.5"><Button size="sm" variant="outline" onClick={() => { void fetchCreditNoteEinvoiceJson(doc.creditNote.id, locationId).then(res => { triggerBlobDownload(new Blob([JSON.stringify(res.payload, null, 2)], { type: "application/json" }), res.filename); }).catch(err => setIrnError(err instanceof Error ? err.message : "Credit note NIC JSON unavailable")); }}>NIC CRN JSON</Button>{canApprove && !cnCompliance?.irn && <><Button size="sm" variant="outline" loading={irnBusy} onClick={() => { void handleGenerateIrn(); }}>Generate CRN IRN</Button><Button size="sm" variant="outline" disabled={irnBusy} onClick={() => setManualOpen(v => !v)}>{manualOpen ? "Hide Portal IRN" : "Record Portal IRN"}</Button></>}</div>}<PrintButton size="sm" documentName="return credit note" onPrint={print}>Print</PrintButton></div> : undefined}>{loading || error ? <PharmacyDetailLoadingState label="Loading credit note..." error={error} errorTitle="Credit note unavailable" onRetry={() => { void open(); }} /> : doc && (() => {
+      const issuer = doc.creditNote.issuerSnapshot.issuer as { legalName: string; address: string; gstin?: string; drugLicenceNumbers?: string[]; wholesaleDrugLicenceNumbers?: string[] };
+      const recipient = doc.creditNote.issuerSnapshot.recipient as { name: string; gstin?: string; licenceNumber?: string };
+      const licences = issuer.drugLicenceNumbers || issuer.wholesaleDrugLicenceNumbers || [];
+      const igstPaise = doc.creditNote.igstPaise ?? 0;
+      const utgstPaise = doc.creditNote.utgstPaise ?? 0;
+      const isCommercialNote = doc.creditNote.noteKind === "commercial_credit_note";
+      const dispositionNote =
+        doc.disposition === "restocked"
+          ? "Verified unopened unexpired goods were restocked."
+          : doc.disposition === "mixed"
+            ? "Verified unopened items were restocked; remaining items are quarantined."
+            : "Returned goods are quarantined.";
+      return <div className="space-y-3">{irnError && <Alert variant="error" title="Credit note IRN notice">{irnError}</Alert>}{manualOpen && showIrnActions && !cnCompliance?.irn && <form onSubmit={e => { e.preventDefault(); void handleManualIrn(); }} className="grid grid-cols-1 gap-2.5 rounded-xl border border-border/70 bg-surface-alt/30 p-3 sm:grid-cols-2"><Input size="sm" label="64-hex IRN *" maxLength={64} value={irn} onChange={e => setIrn(e.target.value)} /><Input size="sm" label="NIC Ack No *" maxLength={40} value={ackNo} onChange={e => setAckNo(e.target.value)} /><Input size="sm" label="Ack Date/Time *" placeholder="2026-11-29 10:30:00" value={ackDt} onChange={e => setAckDt(e.target.value)} /><Input size="sm" label="Signed QR Payload *" value={signedQrCode} onChange={e => setSignedQrCode(e.target.value)} /><div className="flex justify-end gap-2 sm:col-span-2"><Button type="button" size="xs" variant="outline" disabled={irnBusy} onClick={() => setManualOpen(false)}>Cancel</Button><Button type="submit" size="xs" loading={irnBusy} disabled={!irn.trim() || !ackNo.trim() || !ackDt.trim() || !signedQrCode.trim()}>Save CRN IRN</Button></div></form>}<div className={styles.previewScroll} role="region" aria-label="Credit note preview" tabIndex={0}><div ref={preview} className={styles.paper}>
+      <article className="space-y-3 text-xs" aria-label="Saved sales return credit note"><header className="space-y-1 border-b border-border/70 pb-3"><h2 className="text-base font-semibold">{isCommercialNote ? "Commercial credit note" : "GST sales return credit note"}</h2><strong className="block text-sm">{issuer.legalName}</strong><p>{issuer.address}</p><p>Drug licences: {licences.join(", ")}</p>{issuer.gstin && <p>GSTIN: {issuer.gstin}</p>}</header>
+        <div className="grid grid-cols-1 gap-2 rounded-lg border border-border/60 bg-surface-alt/20 p-2.5 sm:grid-cols-2">
+          <div className="space-y-0.5"><p><strong>{doc.creditNote.creditNoteNumber}</strong> ({isCommercialNote ? "Commercial — no GST adjustment" : "GST credit note"})</p><p>Issued: {new Date(doc.creditNote.issuedAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} (IST)</p><p>Source invoice: <strong>{doc.invoiceNumber}</strong> ({new Date(doc.creditNote.sourceIssuedAt).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" })})</p></div>
+          <div className="space-y-0.5"><p>Customer: <strong>{recipient.name}</strong></p>{recipient.gstin && <p>Buyer GSTIN: {recipient.gstin}</p>}{recipient.licenceNumber && <p>DL: {recipient.licenceNumber}</p>}{cnCompliance?.irn && <p className="break-all">CRN IRN: {cnCompliance.irn} · Ack {cnCompliance.ackNo || "—"}</p>}</div>
+        </div>
+        <p className="text-text-secondary">Reason: {doc.reason} · Review reference: {doc.reviewReference}</p>
+        <table><thead><tr><th>Original product / lot</th><th>Returned quantity</th><th>Condition</th><th>Disposition</th><th>Credit (INR)</th></tr></thead><tbody>{doc.lines.map((line, index) => <tr key={index}><td>{line.description} · {line.batchNumber}</td><td className="tabular-nums">{(line.freeQuantity ?? 0) > 0 ? `${line.quantity} (${line.billedQuantity ?? 0}+${line.freeQuantity})` : line.quantity}</td><td>{line.condition}</td><td>{line.disposition === "restock" ? "Restocked" : "Quarantined"}</td><td className="tabular-nums">{money(line.payablePaise / 100)}</td></tr>)}</tbody></table>
+        <dl className="ml-auto max-w-xs space-y-1 border-t border-border/70 pt-2.5 tabular-nums"><div className="flex justify-between gap-4"><dt>Captured value{" "}</dt><dd>{money(doc.creditNote.baseAmountPaise / 100)}</dd></div>{igstPaise > 0 ? <div className="flex justify-between gap-4"><dt>IGST{" "}</dt><dd>{money(igstPaise / 100)}</dd></div> : <><div className="flex justify-between gap-4"><dt>CGST{" "}</dt><dd>{money(doc.creditNote.cgstPaise / 100)}</dd></div><div className="flex justify-between gap-4"><dt>{utgstPaise > 0 ? "UTGST" : "SGST"}{" "}</dt><dd>{money((utgstPaise > 0 ? utgstPaise : doc.creditNote.sgstPaise) / 100)}</dd></div></>}{doc.creditNote.roundOffPaise !== 0 && <div className="flex justify-between gap-4"><dt>Allocation / rounding{" "}</dt><dd>{money(doc.creditNote.roundOffPaise / 100)}</dd></div>}<div className="flex justify-between gap-4 border-t border-border/70 pt-1 text-sm font-semibold"><dt>{isCommercialNote ? "Commercial credit" : "Credit total"}{" "}</dt><dd>{money(doc.creditNote.payablePaise / 100)}</dd></div></dl>
+        <p className="text-[11px] text-text-secondary">{dispositionNote} This credit note does not record a refund payment. {isCommercialNote ? "Commercial credit only without GST adjustment." : "Tax adjustment requires professional review."}</p>
       </article>
-    </div>}</Modal>}
+    </div></div></div>;
+    })()}</Modal>}
   </>;
 }

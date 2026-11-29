@@ -35,9 +35,9 @@ export function cleanCounterDraft(input) {
             throw Error("Saved cart contains duplicate products");
         if (raw.billNumber !== undefined && (!Number.isSafeInteger(raw.billNumber) || raw.billNumber < 1))
             throw Error("Saved bill label needs review");
-        if (raw.pickup && (!/^[a-f\d]{24}$/i.test(raw.pickup.id) || !Number.isSafeInteger(raw.pickup.revision) || raw.pickup.revision < 0 || raw.customerId))
+        if (raw.pickup && (!/^[a-f\d]{24}$/i.test(raw.pickup.id) || !Number.isSafeInteger(raw.pickup.revision) || raw.pickup.revision < 0 || raw.pickup.customizable !== undefined && typeof raw.pickup.customizable !== "boolean" || raw.customerId))
             throw Error("Saved pickup source needs review");
-        return { ...(raw.pickup ? { pickup: raw.pickup } : {}), lines, customerId: raw.customerId, discount: raw.discount, ...(raw.billNumber !== undefined ? { billNumber: raw.billNumber } : {}) };
+        return { ...(raw.pickup ? { pickup: { id: raw.pickup.id, revision: raw.pickup.revision, ...(raw.pickup.customizable ? { customizable: true } : {}) } } : {}), lines, customerId: raw.customerId, discount: raw.discount, ...(raw.billNumber !== undefined ? { billNumber: raw.billNumber } : {}) };
     }
     if (!value || !Array.isArray(value.held) || value.held.length > 3)
         throw Error("Saved carts need review");

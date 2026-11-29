@@ -37,6 +37,14 @@ type Props = {
   children?: ReactNode;
 };
 
+function ScheduleBadge({ scheduleType }: { scheduleType?: string }) {
+  if (scheduleType === "schedule_h1") return <Badge variant="warning" className="text-[10px]">Sch H1</Badge>;
+  if (scheduleType === "schedule_x") return <Badge variant="danger" className="text-[10px]">Sch X</Badge>;
+  if (scheduleType === "narcotic") return <Badge variant="danger" className="text-[10px]">NDPS</Badge>;
+  if (scheduleType === "schedule_h") return <Badge variant="neutral" className="text-[10px]">Sch H</Badge>;
+  return null;
+}
+
 const pack = (medicine: Medicine) => medicine.unitDefinition
   ? `1 ${medicine.unitDefinition.packUnit} = ${medicine.unitDefinition.unitsPerPack} ${medicine.unitDefinition.baseUnit}` : "Pack not recorded";
 function StockBadge({ medicine }: { medicine: Medicine }) {
@@ -58,7 +66,7 @@ export function PharmacyInventory(props: Props) {
   }
   const medicine = medicines.find(item => item.id === detailId);
   const actions = (item: Medicine) => <Dropdown align="right" trigger={<Button size="xs" variant="ghost" aria-label={`Actions for ${item.name}`} disabled={!actionable}><MoreHorizontal size={16} aria-hidden="true" /></Button>} items={actionsFor(item)} />;
-  const identity = (item: Medicine) => <div className="min-w-0"><div className="flex flex-wrap items-center gap-1.5"><button type="button" className="text-left text-xs font-semibold text-text hover:text-accent focus-visible:outline-none focus-visible:underline" onClick={() => setDetailId(item.id)}>{item.name}</button>{item.saleControl?.blocked && <Badge variant="warning">Sale hold</Badge>}{item.barcodes?.length ? <Badge variant="neutral" className="font-mono text-[10px]"><Barcode size={11} className="mr-1 inline" aria-hidden="true" />{item.barcodes[0]}{item.barcodes.length > 1 ? ` +${item.barcodes.length - 1}` : ""}</Badge> : null}</div><p className="mt-0.5 text-[11px] text-text-secondary">{[item.genericName, item.strength, item.manufacturer].filter(Boolean).join(" · ")}</p></div>;
+  const identity = (item: Medicine) => <div className="min-w-0"><div className="flex flex-wrap items-center gap-1.5"><button type="button" className="text-left text-xs font-semibold text-text hover:text-accent focus-visible:outline-none focus-visible:underline" onClick={() => setDetailId(item.id)}>{item.name}</button><ScheduleBadge scheduleType={item.scheduleType} />{item.saleControl?.blocked && <Badge variant="warning">Sale hold</Badge>}{item.barcodes?.length ? <Badge variant="neutral" className="font-mono text-[10px]"><Barcode size={11} className="mr-1 inline" aria-hidden="true" />{item.barcodes[0]}{item.barcodes.length > 1 ? ` +${item.barcodes.length - 1}` : ""}</Badge> : null}</div><p className="mt-0.5 text-[11px] text-text-secondary">{[item.genericName, item.strength, item.manufacturer].filter(Boolean).join(" · ")}</p></div>;
   const run = (action: DropdownItem) => { setDetailId(null); action.onClick?.(); };
 
   return <section className={styles.inventoryView} aria-label="Medicine inventory" aria-busy={reading} data-inventory-list>
@@ -97,7 +105,7 @@ export function PharmacyInventory(props: Props) {
           ...(!billingOnly ? [{ key: "status", header: "Status", render: (item: Medicine) => <StockBadge medicine={item} /> }] : []),
           { key: "actions", header: "", align: "right", render: actions },
         ]}
-        renderMobileCard={item => <article className="flex min-h-16 items-center gap-2 px-3 py-2"><button type="button" className="min-w-0 flex-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring" aria-label={`View medicine ${item.name}`} onClick={() => setDetailId(item.id)}><span className="flex flex-wrap items-center gap-1"><strong className="text-xs font-semibold text-text">{item.name}</strong>{item.saleControl?.blocked && <Badge variant="warning">Sale hold</Badge>}{item.barcodes?.[0] && <Badge variant="neutral" className="font-mono text-[10px]">{item.barcodes[0]}</Badge>}</span><span className="mt-0.5 block text-[11px] text-text-secondary">{pack(item)} · {money(item.price)}</span></button><div className="shrink-0 text-right"><p className="text-xs font-semibold tabular-nums">{billingOnly ? "Not tracked" : item.stockQuantity}</p>{!billingOnly && <StockBadge medicine={item} />}</div>{actions(item)}</article>}
+        renderMobileCard={item => <article className="flex min-h-16 items-center gap-2 px-3 py-2"><button type="button" className="min-w-0 flex-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring" aria-label={`View medicine ${item.name}`} onClick={() => setDetailId(item.id)}><span className="flex flex-wrap items-center gap-1"><strong className="text-xs font-semibold text-text">{item.name}</strong><ScheduleBadge scheduleType={item.scheduleType} />{item.saleControl?.blocked && <Badge variant="warning">Sale hold</Badge>}{item.barcodes?.[0] && <Badge variant="neutral" className="font-mono text-[10px]">{item.barcodes[0]}</Badge>}</span><span className="mt-0.5 block text-[11px] text-text-secondary">{pack(item)} · {money(item.price)}</span></button><div className="shrink-0 text-right"><p className="text-xs font-semibold tabular-nums">{billingOnly ? "Not tracked" : item.stockQuantity}</p>{!billingOnly && <StockBadge medicine={item} />}</div>{actions(item)}</article>}
         emptyMessage={search || filter !== "all" ? "No medicines match these filters." : "No medicines yet. Add medicine to start your inventory."} />
       {loaded && total === null && pages > 1 && <div className="shrink-0 flex items-center justify-between gap-2 border-t border-border/60 px-3 py-2 text-xs text-text-secondary"><Button size="xs" variant="outline" aria-label="Previous medicine page" disabled={page <= 1 || reading || busy} onClick={() => onPage(page - 1)}>Previous batch</Button><span>Batch {page} of {pages}</span><Button size="xs" variant="outline" aria-label="Next medicine page" disabled={page >= pages || reading || busy} onClick={() => onPage(page + 1)}>Next batch</Button></div>}
       {(onCreate || onImport || onFind || onOpenStickers) && <div className="order-last flex flex-wrap shrink-0 items-center gap-2 border-t border-border/70 bg-surface p-3 xl:absolute xl:right-4 xl:top-2 xl:order-none xl:border-0 xl:p-0">

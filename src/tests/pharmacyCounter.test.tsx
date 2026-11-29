@@ -651,6 +651,14 @@ it("finishes a fully discounted zero-value bill without a collection popup or ze
 it("selects an existing customer through sales lookup and sends only its identity to the quote", async () => {
   mount(false); await scan(); fireEvent.click(screen.getByRole("tab", { name: "Recorded", exact: true })); change("Find recorded customer", "Actual"); fireEvent.click(screen.getByRole("button", { name: "Search customers" })); fireEvent.click(await screen.findByRole("button", { name: "Select customer Actual customer" })); await review(); expect(api.post.mock.calls.at(-1)![1]).toMatchObject({ customerId: "customer" }); expect(api.post.mock.calls.at(-1)![1]).not.toHaveProperty("expectedCustomerRevision");
 });
+it.each([false, true])("shows counter credit exceptions only with the shared override grant (%s)", async granted => {
+  if (granted) useAuthStore.setState({ user: { ...useAuthStore.getState().user!, permissions: ["PHARMACY_SELL", "PHARMACY_OVERRIDE_CREDIT_LIMIT"] } });
+  mount(false); await scan(); fireEvent.click(screen.getByRole("tab", { name: "Recorded", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Search customers" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Select customer Actual customer" }));
+  if (granted) expect(screen.getByLabelText("Credit-policy override reference (optional)")).toBeInTheDocument();
+  else expect(screen.queryByLabelText("Credit-policy override reference (optional)")).not.toBeInTheDocument();
+});
 it("prevents issue if recovery storage fails", async () => {
   mount(); await scan(); await review(); vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("storage unavailable"); }); fireEvent.click(screen.getByRole("button", { name: "Save counter bill" })); await screen.findByText("storage unavailable"); expect(api.post.mock.calls.filter(([url]) => url === "/pharmacy/sales")).toHaveLength(0);
 });

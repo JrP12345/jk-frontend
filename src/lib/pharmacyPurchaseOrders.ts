@@ -20,6 +20,14 @@ export type OrderDraftInput = { locationId: string; supplierId: string; expected
 export type OrderActionInput = { locationId: string; expectedRevision: number; action: "submit" | "respond" | "dispatch" | "cancel" | "link_invoice" | "close_remainder"; reference: string; confirmed: true;
   channel?: string; expectedDelivery?: string; lines?: OrderResponseLine[]; purchaseId?: string; confirmVariance?: boolean };
 export type OrderCommand = { key: string; kind: "save"; orderId?: string; input: OrderDraftInput } | { key: string; kind: "action"; orderId: string; input: OrderActionInput };
+export function purchaseSeedFromOrder(order: PurchaseOrder): ShortbookDraftSeed {
+  validatePurchaseOrder(order, order.locationId);
+  return { supplierId: order.supplierId, purchaseOrderId: order.id, notes: `Purchase draft prefilled from PO ${order.reference}`,
+    lines: order.comparison.filter(line => line.pendingInvoice > 0).map(line => {
+      const source = order.lines.find(row => row.lineId === line.lineId)!;
+      return { quantity: line.pendingInvoice, product: { id: source.medicineId, name: source.medicineSnapshot.name, genericName: source.medicineSnapshot.genericName, manufacturer: source.medicineSnapshot.manufacturer, strength: source.medicineSnapshot.strength, price: 0, unitDefinition: source.unitSnapshot } };
+    }) };
+}
 const whole = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 const states = ["draft", "submitted", "accepted", "partially_accepted", "rejected", "dispatched", "cancelled", "closed"];
 const statuses = [...states, "billed", "partially_received", "received"];

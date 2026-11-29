@@ -25,8 +25,18 @@ export interface PharmacyFinanceProps {
 
 export type FinanceCommand = ReturnType<typeof usePharmacyFinanceCommand>;
 
+const customerFinanceKinds = [
+  "customer_refund",
+  "customer_receipt",
+  "customer_advance",
+  "customer_advance_adjustment",
+  "customer_credit_allocation",
+  "customer_pdc",
+  "customer_cheque_bounce",
+];
+
 const modeFor = (kind: string) =>
-  kind === "opening_balance" ? "opening" : kind === "customer_refund" ? "customer" : "supplier";
+  kind === "opening_balance" ? "opening" : customerFinanceKinds.includes(kind) ? "customer" : "supplier";
 
 const titles = {
   supplier_return: "Supplier return recorded",
@@ -34,6 +44,12 @@ const titles = {
   supplier_payment: "Supplier payment recorded",
   supplier_refund: "Supplier refund received",
   customer_refund: "Customer refund recorded",
+  customer_receipt: "Customer receipt recorded",
+  customer_advance: "Customer advance recorded",
+  customer_advance_adjustment: "Customer advance applied",
+  customer_credit_allocation: "Credit note allocated",
+  customer_pdc: "Post-dated cheque recorded",
+  customer_cheque_bounce: "PDC bounce recorded",
   opening_balance: "Opening balance recorded",
 };
 
@@ -62,7 +78,9 @@ function FinanceSession(props: PharmacyFinanceProps) {
       ? props.canOpening
       : kind === "supplier_return"
         ? props.canReturn && props.canViewSuppliers
-        : props.canSettle && (kind === "customer_refund" || props.canViewSuppliers);
+        : customerFinanceKinds.includes(kind)
+          ? props.canSettle || (kind === "customer_receipt" && props.canCollect)
+          : props.canSettle && props.canViewSuppliers;
 
   function acknowledge() {
     if (command.acknowledge()) setRefresh(value => value + 1);

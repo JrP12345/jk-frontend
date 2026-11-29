@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PharmacyReports } from "@/components/pharmacy/PharmacyReports";
 import { ToastProvider } from "@/components/ui";
 import { useAuthStore } from "@/store/authStore";
-import { readPharmacyReport, downloadReport } from "@/lib/pharmacyReports";
+import { readPharmacyReport, downloadReport, readReportChoices, tallyExportKinds } from "@/lib/pharmacyReports";
 import { reportFixture, stockReportRow } from "./fixtures/pharmacyReport";
 const api = vi.hoisted(() => ({ get: vi.fn() }));
 vi.mock("@/lib/api", () => ({ default: api }));
@@ -18,6 +18,12 @@ beforeEach(() => {
   vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:reviewed-report"), revokeObjectURL: vi.fn() })); vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {}); Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+it("accepts CMP-08 and delivery-challan report choices and enables purchase and challan Tally exports", async () => {
+  api.get.mockResolvedValueOnce(response({ locationId: "branch", items: [{ kind: "cmp08_summary", label: "CMP-08" }, { kind: "delivery_challans", label: "Rule 55 challans" }] }));
+  expect((await readReportChoices("branch")).map(row => row.kind)).toEqual(["cmp08_summary", "delivery_challans"]);
+  expect(tallyExportKinds.has("purchases")).toBe(true);
+  expect(tallyExportKinds.has("delivery_challans")).toBe(true);
+});
 it("opens a permitted source report for the overview day without automatically reading financial rows", async () => {
   render(<ToastProvider><PharmacyReports locationId="branch" initial={{ kind: "movements", date: "2026-11-21" }} /></ToastProvider>);
   await screen.findByLabelText("Operational report");
@@ -80,4 +86,71 @@ it("loads a complete result through its distinct endpoint and refuses a partial 
   expect(api.get.mock.calls.at(-1)?.[0]).toBe("/pharmacy/reports/stock/complete"); expect(screen.getByRole("button", { name: "Export complete reviewed CSV" })).toBeInTheDocument();
   api.get.mockResolvedValueOnce(response(reportFixture("stock", "branch", [stockReportRow], { totalScope: "complete", nextCursor: "b".repeat(24) })));
   await expect(readPharmacyReport("stock", filters, undefined, true)).rejects.toThrow(/unreviewed source/);
+});
+
+it("filters GSTR-1 HSN summary by wholesale channel and GST rate and omits dates on receivables_ageing", async () => {
+  api.get.mockImplementation(async (url: string, config: any) => {
+    if (url === "/pharmacy/reports") {
+      return response({
+        locationId: "branch",
+        items: [
+          { kind: "gstr1_hsn", label: "GSTR-1 Table 12 HSN summary (B2B / B2C)" },
+          { kind: "receivables_ageing", label: "Wholesale receivables ageing" },
+        ],
+      });
+    }
+    if (url.endsWith("gstr1_hsn")) {
+      return response(
+        reportFixture(
+          "gstr1_hsn",
+          "branch",
+          [{ id: "B2B:3004:TBS:1200", segment: "B2B", hsnCode: "3004", uqc: "TBS", gstRate: "12%", taxablePaise: 15600 }],
+          {
+            ...config.params,
+            scanned: 120,
+            cursor: null,
+            columns: [
+              { key: "segment", label: "Segment", format: "text" },
+              { key: "hsnCode", label: "HSN", format: "text" },
+              { key: "uqc", label: "UQC", format: "text" },
+              { key: "gstRate", label: "GST %", format: "text" },
+              { key: "taxablePaise", label: "Net taxable (INR)", format: "paise" },
+            ],
+            totals: { taxablePaise: 15600 },
+          }
+        )
+      );
+    }
+    return response(
+      reportFixture(
+        "receivables_ageing",
+        "branch",
+        [{ id: "cust-1", customer: "Deccan Distributors", duePaise: 3820 }],
+        {
+          ...config.params,
+          cursor: null,
+          columns: [
+            { key: "customer", label: "Customer", format: "text" },
+            { key: "duePaise", label: "Total due (INR)", format: "paise" },
+          ],
+          totals: { duePaise: 3820 },
+        }
+      )
+    );
+  });
+
+  mount();
+  await screen.findByLabelText("Sales channel");
+  select("Sales channel", "wholesale");
+  select("GST rate filter", "12");
+  const region = await load();
+  expect(api.get.mock.calls.at(-1)?.[0]).toBe("/pharmacy/reports/gstr1_hsn");
+  expect(api.get.mock.calls.at(-1)?.[1].params).toMatchObject({ channel: "wholesale", gstRate: 12 });
+  expect(within(region).getByText("3004")).toBeInTheDocument();
+
+  select("Operational report", "receivables_ageing");
+  expect(screen.queryByLabelText("Report dates")).not.toBeInTheDocument();
+  await load();
+  expect(api.get.mock.calls.at(-1)?.[0]).toBe("/pharmacy/reports/receivables_ageing");
+  expect(api.get.mock.calls.at(-1)?.[1].params.startDate).toBeUndefined();
 });

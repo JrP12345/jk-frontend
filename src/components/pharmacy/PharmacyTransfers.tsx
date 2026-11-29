@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeftRight, Camera, RotateCw, Search } from "lucide-react";
 import { PharmacyBarcodeScanDialog } from "./PharmacyBarcodeScanDialog";
+import { PharmacyTransferCompliance } from "./PharmacyTransferCompliance";
 import { PharmacyDetailLoadingState } from "./PharmacyDetailLoader";
 import { Alert, Badge, Button, Card, Input, Modal, Select, Spinner, cn } from "@/components/ui";
 import { useLatestRead } from "@/hooks/useLatestRead";
@@ -10,8 +11,10 @@ import { useMobileViewport } from "@/hooks/useMobileViewport";
 import { authScopeKey, referenceOwnerKey } from "@/lib/authScope";
 import { useAuthStore } from "@/store/authStore";
 import { hasAnyPermission } from "@/lib/permissions";
+import { triggerBlobDownload } from "@/lib/pharmacyWholesaleInvoice";
 import {
   listTransfers,
+  downloadTransferDocument,
   readTransfer,
   readTransferLots,
   searchTransferProducts,
@@ -84,6 +87,8 @@ function TransferSession({ locationId, locations, canStart }: Props) {
   const [detailError, setDetailError] = useState("");
   const [loading, setLoading] = useState(true);
   const [reading, setReading] = useState(false);
+  const [documentBusy, setDocumentBusy] = useState(false);
+  const [documentError, setDocumentError] = useState("");
   const mobile = useMobileViewport();
   const detailRead = useLatestRead();
   const [destination, setDestination] = useState("");
@@ -459,6 +464,44 @@ function TransferSession({ locationId, locations, canStart }: Props) {
             Each partial lot retains this exact fraction.
           </p>
 
+          {(selected.challanNumber || selected.interBranchInvoiceNumber || selected.transferTaxKind) && (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border/70 bg-surface-alt/40 px-3 py-2 text-xs">
+              <Badge variant={selected.transferTaxKind === "inter_branch_igst_invoice" ? "warning" : "info"}>
+                {selected.transferTaxKind === "inter_branch_igst_invoice"
+                  ? "Inter-State IGST Transfer"
+                  : selected.transferTaxKind === "inter_branch_same_state_invoice"
+                    ? "Distinct-GSTIN Tax Invoice"
+                    : "Same-GSTIN Rule 55 Challan"}
+              </Badge>
+              {selected.challanNumber && (
+                <span className="font-mono text-[11px] font-semibold text-text">
+                  Challan {selected.challanNumber}
+                </span>
+              )}
+              {selected.interBranchInvoiceNumber && (
+                <span className="font-mono text-[11px] font-semibold text-text">
+                  B2B Invoice {selected.interBranchInvoiceNumber}
+                </span>
+              )}
+              {selected.destinationPurchaseInvoiceNumber && (
+                <span className="text-[11px] text-text-secondary">
+                  · Dest Purchase Draft {selected.destinationPurchaseInvoiceNumber}
+                </span>
+              )}
+              {(selected.challanNumber || selected.interBranchInvoiceNumber) && <Button size="xs" variant="outline" loading={documentBusy} onClick={async () => {
+                if (documentBusy) return;
+                setDocumentBusy(true); setDocumentError("");
+                try {
+                  const blob = await downloadTransferDocument(locationId, selected.id);
+                  if (current()) triggerBlobDownload(blob, `${(selected.challanNumber || selected.interBranchInvoiceNumber)!.replace(/[^a-zA-Z0-9_-]/g, "-")}.pdf`);
+                } catch { if (current()) setDocumentError("Could not download the issued transfer document. Try again."); }
+                finally { if (current()) setDocumentBusy(false); }
+              }}>{selected.challanNumber ? "Download challan" : "Download invoice"}</Button>}
+              {documentError && <Alert variant="error">{documentError}</Alert>}
+            </div>
+          )}
+
+          {sourceBranch && (selected.challanId || selected.interBranchInvoiceId) && <PharmacyTransferCompliance key={`${selected.id}:${selected.revision}`} locationId={locationId} transferId={selected.id} canEdit={selected.status === "approved" && !locked && canStart} />}
           {selected.events && (
             <div className="space-y-2">
               <p className="text-xs font-semibold text-text">Custody stages</p>
@@ -511,10 +554,11 @@ function TransferSession({ locationId, locations, canStart }: Props) {
                 >
                   {selected.status === "draft" ? "Approve both branches" : "Dispatch approved batch"}
                 </Button>
+                {selected.status === "approved" && !selected.challanId && !selected.interBranchInvoiceId && <Button size="xs" variant="outline" disabled={!canStart || stageReview.trim().length < 10} onClick={() => stage("prepare_documents")}>Prepare documents</Button>}
                 <Button
                   size="xs"
                   variant="outline"
-                  disabled={stageReview.trim().length < 10}
+                  disabled={stageReview.trim().length < 10 || Boolean(selected.challanId || selected.interBranchInvoiceId)}
                   onClick={() => stage("cancel")}
                 >
                   Cancel unshipped transfer
@@ -581,8 +625,7 @@ function TransferSession({ locationId, locations, canStart }: Props) {
           <div className="min-w-0 flex-1">
             <h2 className="text-sm font-semibold text-text md:text-base">Stock transfers</h2>
             <p className="mt-0.5 text-xs text-text-secondary">
-              Move an approved source batch between reviewed branches of the same legal issuer, state and GST registration. Use the actual
-              delivery document reference. Separate GST registrations and interstate transfers need their own tax-document workflow.
+              Move an approved source batch between reviewed branches: same-GSTIN intra-state transfers auto-issue a CGST Rule 55 Delivery Challan; distinct-GSTIN or inter-state branches auto-issue a B2B IGST/Tax Invoice and destination purchase draft.
             </p>
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-2">

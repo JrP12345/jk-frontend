@@ -3,7 +3,7 @@ import { PharmacyPackQuantity } from "./PharmacyPackQuantity";
 import { packDescription } from "@/lib/pharmacyUnits";
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Alert, Badge, Button, Card, CardDescription, CardTitle, ConfirmDialog, EmptyState, Input, Modal, QuantityInput, Tabs } from "@/components/ui";
+import { Alert, Badge, Button, Card, CardTitle, Checkbox, ConfirmDialog, EmptyState, Input, Modal, QuantityInput, Tabs } from "@/components/ui";
 import { Barcode, Camera, Search, ShoppingBasket, Plus, X, SlidersHorizontal, FileText, RotateCw, History } from "lucide-react";
 import { useAuthStore } from "@/store/authStore";
 import { authScopeKey, referenceOwnerKey } from "@/lib/authScope";
@@ -38,6 +38,7 @@ import { pendingCollectionReference, type CollectionReceipt, type CounterInvoice
 import { createPharmacyCatalogue, estimateDraft } from "@/lib/pharmacyCatalogue";
 import { createSaleJournal } from "@/lib/pharmacyCommandJournal";
 import { pharmacyConnectionFailure, usePharmacyReconnect } from "@/hooks/usePharmacyReconnect";
+import { quotePharmacyInsuranceSplit, submitPharmacyInsuranceClaim, type InsuranceSplitQuote } from "@/lib/pharmacyIpdInsurance";
 import { measurePharmacyStep } from "@/lib/pharmacySavePerformance";
 import { usePharmacyCatalogueSync } from "@/hooks/usePharmacyCatalogueSync";
 import { PharmacyOfflineCounterGate } from "./PharmacyOfflineCounterGate";
@@ -113,6 +114,8 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
   const [paymentMethod, setPaymentMethod] = useState<CounterPaymentPreference["method"]>("cash"), [cashPreview, setCashPreview] = useState<string | null>(null);
   const [issuedPreference, setIssuedPreference] = useState<CounterPaymentPreference>();
   const [editingLineId, setEditingLineId] = useState<string | null>(null), [quoteDetailsOpen, setQuoteDetailsOpen] = useState(false), [closingHeld, setClosingHeld] = useState<number | null>(null);
+  const [insuranceOpen, setInsuranceOpen] = useState(false), [tpaName, setTpaName] = useState("CGHS"), [policyNumber, setPolicyNumber] = useState(""), [preAuthCode, setPreAuthCode] = useState(""), [copayPct, setCopayPct] = useState("10"), [ceilingRupees, setCeilingRupees] = useState(""), [insuranceSplit, setInsuranceSplit] = useState<InsuranceSplitQuote | null>(null);
+  const [sxVaultVerified, setSxVaultVerified] = useState(false), [sxRxCopyRef, setSxRxCopyRef] = useState(""), [sxPrescriberName, setSxPrescriberName] = useState(""), [sxPrescriberRegNo, setSxPrescriberRegNo] = useState("");
   const initialBrowse = useRef(false);
   const customerPanel = useRef<HTMLElement>(null), discountInput = useRef<HTMLInputElement>(null), paymentPanel = useRef<HTMLDivElement>(null);
   const checkoutLock = useRef(false);
@@ -303,13 +306,23 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
   const intent = useCallback((): CounterIntent => {
     const invoiceDiscountPaise = parseReceiptPaise(discount);
     if (invoiceDiscountPaise === null || !lines.length) throw new Error("Add products and enter valid discounts before requesting a quote.");
-    return { locationId, ...(pickup ? { pickup: { id: pickup.id, revision: pickup.revision } } : {}), expectedInventoryMode: inventoryMode, ...(customer ? { customerId: customer.id } : {}), invoiceDiscountPaise, roundOffPaise: 0, lines: lines.map(line => {
+    const controlledPresent = lines.some(line => ["schedule_x", "narcotic"].includes(line.product.scheduleType || ""));
+    return { locationId, ...(pickup ? { pickup: { id: pickup.id, revision: pickup.revision } } : {}), expectedInventoryMode: inventoryMode, ...(customer ? { customerId: customer.id } : {}), invoiceDiscountPaise, roundOffPaise: 0,
+      ...(controlledPresent ? {
+        scheduleXControl: {
+          vaultCustodyVerified: sxVaultVerified,
+          ...(sxRxCopyRef.trim() ? { prescriptionCopyRef: sxRxCopyRef.trim() } : {}),
+          ...(sxPrescriberName.trim() ? { prescriberName: sxPrescriberName.trim() } : {}),
+          ...(sxPrescriberRegNo.trim() ? { prescriberRegNo: sxPrescriberRegNo.trim() } : {}),
+        },
+      } : {}),
+      lines: lines.map(line => {
       if (!/^\d+$/.test(line.packs) || !/^\d+$/.test(line.loose) || !line.product.unitDefinition) throw new Error("Enter whole pack and loose quantities.");
       const total = BigInt(line.packs) * BigInt(line.product.unitDefinition.unitsPerPack) + BigInt(line.loose), discountPaise = parseReceiptPaise(line.discount);
       if (total <= BigInt(0) || total > BigInt(Number.MAX_SAFE_INTEGER) || discountPaise === null) throw new Error("Use positive safe quantities and valid line discounts.");
       return { lineId: line.lineId, medicineId: line.product.id, quantity: Number(total), expectedUnitVersion: line.product.unitDefinition.version, discountPaise };
     }) };
-  }, [customer, discount, lines, locationId, inventoryMode, pickup]);
+  }, [customer, discount, lines, locationId, inventoryMode, pickup, sxVaultVerified, sxRxCopyRef, sxPrescriberName, sxPrescriberRegNo]);
   const refreshQuote = useCallback(async () => {
     let payload: CounterIntent;
     try { payload = intent(); } catch (failure) { setQuoteError(message(failure)); setQuoteConflict(true); setQuote(null); return; }
@@ -337,6 +350,7 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
     setPaymentReference(""); setDrawerReady(false);
     setBillNumber(nextBillNumber.current++);
     setOnAccount(false); setAdvancedPayment(null); setPaymentMethod("cash"); setCashPreview(null); setMobilePanel("products");
+    setSxVaultVerified(false); setSxRxCopyRef(""); setSxPrescriberName(""); setSxPrescriberRegNo("");
     sessionStorage.removeItem(storageKey); void journal.save(null).catch(() => {});
     frozen.current = null; setPending(null); setSubmitted(false); setOutcome(null); setCollectionPending(false); setLines([]); setQuote(null); setDiscount("0"); setCustomer(null); setCustomerMode("walk-in"); setAddedMessage(""); setError("");
     setSearch(""); setSearchError(""); setProductResultsSnapshot(null); setCustomerSearch(""); setCustomers([]); setNextCustomer(null); setCustomerLookupEmpty(false);
@@ -399,6 +413,18 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
       setPending(key); frozen.current = pinned; setSubmitted(true);
       revision.current++;
       const result = await measurePharmacyStep("save_request", () => issueCounter(pinned.input, pinned.key));
+      if (insuranceOpen && customer?.id && tpaName.trim() && policyNumber.trim() && result?.invoiceId) {
+        await submitPharmacyInsuranceClaim({
+          locationId,
+          invoiceId: result.invoiceId,
+          patientId: customer.id,
+          payerName: tpaName.trim(),
+          policyNumber: policyNumber.trim(),
+          preAuthCode: preAuthCode.trim() || undefined,
+          preAuthCeilingPaise: ceilingRupees.trim() ? (parseReceiptPaise(ceilingRupees) ?? undefined) : undefined,
+          defaultCopayPercent: Number(copayPct || 0),
+        }).catch(() => {});
+      }
       if (current()) await acceptSale(result);
     } catch (failure) { if (current()) {
       const response = (failure as { response?: { status?: number; data?: { details?: { code?: string } } } })?.response;
@@ -510,8 +536,10 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
   const cashAmounts = [20, 50, 100, 200, 500, 2000, 5000, 10000].filter(value => payable !== undefined && value * 100 > payable).slice(0, 3);
   const allocatedPayment = advancedPayment && advancedPayment.totalPaise === payable && advancedPayment.customerId === (customer?.id || null) ? prepareCounterCollection({ locationId, paymentRevision: 0, balanceDue: payable / 100, customerSnapshot: { anonymous: !customer } }, advancedPayment.parts, advancedPayment.tender, !customer) : null;
   const allocationChanged = Boolean(advancedPayment && !allocatedPayment);
+  const hasControlled = lines.some(line => ["schedule_x", "narcotic"].includes(line.product.scheduleType || ""));
+  const scheduleXReady = !hasControlled || (sxVaultVerified && sxRxCopyRef.trim().length >= 2);
   const paymentReady = pickup ? true : advancedPayment ? drawerReady && Boolean(allocatedPayment?.input) : !canCollect || onAccount || payable === 0 || payable === undefined || (drawerReady && (paymentMethod === "cash" ? tenderPaise !== null && tenderPaise >= payable : paymentReference.trim().length >= 3));
-  const canCheckout = !availability.blocked && paymentReady && editable && !priorPayment && lines.length > 0 && network !== "offline" && !preparingBill && !quoteError && (customerMode !== "recorded" || Boolean(customer)) && (!onAccount || Boolean(customer));
+  const canCheckout = scheduleXReady && !availability.blocked && paymentReady && editable && !priorPayment && lines.length > 0 && network !== "offline" && !preparingBill && !quoteError && (customerMode !== "recorded" || Boolean(customer)) && (!onAccount || Boolean(customer));
   function showPanel(panel: string, focus = false) {
     setMobilePanel(panel);
     if (focus) requestAnimationFrame(() => panel === "products" ? scanner.current?.focus() : customerPanel.current?.querySelector<HTMLElement>("button, input")?.focus());
@@ -590,6 +618,15 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
                 {product.eligible && !product.saleBlocked && product.unitDefinition ? <Button variant="ghost" disabled={!editable || inventoryMode === "tracked" && product.stockQuantity === 0} className={pos.productPick} aria-label={`Add ${productLabel(product)}`} onClick={event => add(product, event.detail === 0 || Boolean(window.matchMedia?.("(hover: hover) and (pointer: fine)").matches))}><span className={pos.productBody}>
                   <span className={pos.productHeading}><strong>{product.name}{product.strength && !product.name.toLowerCase().includes(product.strength.toLowerCase()) && <span className={pos.strength}> {product.strength}</span>}</strong><strong className={pos.productRate} title={observedRate === null ? "Catalogue retail price; batch price is checked at billing" : "Last checked unit price; revalidated when saving"}>{cachedRate === null ? "—" : money(cachedRate / 100)}</strong></span>
                   <span className={pos.productMeta}><span title={[product.rackLocation ? `Rack ${product.rackLocation}` : "", product.manufacturer, snapshot?.batches[0] ? `Batch ${snapshot.batches[0].batchNumber} · Exp ${snapshot.batches[0].expiryValue}` : "Batch checked at billing", inventoryMode === "billing_only" ? "Stock not tracked" : `${product.stockQuantity} ${product.unitDefinition.baseUnit} in stock (snapshot)`].filter(Boolean).join(" · ")}>{product.rackLocation && <>Rack {product.rackLocation} · </>}{inventoryMode === "billing_only" ? "Stock not tracked" : product.stockQuantity === 0 ? "Out of stock" : `${product.stockQuantity} in stock`}{product.manufacturer && <> · {product.manufacturer}</>}{snapshot?.batches[0] && <> · {snapshot.batches[0].batchNumber} · {snapshot.batches[0].expiryValue}</>}</span><span>{cachedRate === null ? "Price at billing" : `/${product.unitDefinition.baseUnit}`} · {product.unitDefinition.packUnit} {product.unitDefinition.unitsPerPack}</span></span>
+                  {(["schedule_x", "narcotic"].includes(product.scheduleType || "") || (product.specialtyProfile?.mode && product.specialtyProfile.mode !== "standard")) && (
+                    <span className="mt-1 flex flex-wrap gap-1">
+                      {["schedule_x", "narcotic"].includes(product.scheduleType || "") && <Badge variant="danger" size="sm">{product.scheduleType === "narcotic" ? "NDPS" : "Sch X"}</Badge>}
+                      {product.specialtyProfile?.mode === "veterinary" && <Badge variant="warning" size="sm">Vet{product.specialtyProfile.withdrawalPeriodDays ? ` · Withdrawal ${product.specialtyProfile.withdrawalPeriodDays}d` : ""}</Badge>}
+                      {product.specialtyProfile?.mode === "ayush" && <Badge variant="info" size="sm">AYUSH{product.specialtyProfile.ayushSystem ? ` · ${product.specialtyProfile.ayushSystem}` : ""}</Badge>}
+                      {product.specialtyProfile?.mode === "ltc_blister" && <Badge variant="info" size="sm">LTC {product.specialtyProfile.blisterCycleDays || 28}d</Badge>}
+                      {product.specialtyProfile?.mode === "radiopharmacy" && <Badge variant={product.specialtyProfile.professionalValidation?.validated ? "info" : "warning"} size="sm">Radiopharmacy</Badge>}
+                    </span>
+                  )}
                 </span></Button>
                 : <div className={pos.blocked}><strong>{product.name}</strong>{product.saleBlocked ? <><p>{product.saleBlockReason || "This product is on a sale hold."} Ask your administrator to review Product / batch sale holds in Inventory.</p><Badge variant="warning">Sale hold</Badge></> : <><p>{!product.unitDefinition ? "Product units must be configured in Inventory." : "A sale classification review or authorized supply workflow is required."}{!canReview && " Ask your organization administrator to review this product."}</p>{canReview ? <Button size="sm" variant="outline" disabled={!editable} aria-label={`Review product ${product.name}`} onClick={() => reviewProduct(product.id)}>Review product</Button> : <Badge variant="warning">Product review required</Badge>}</>}</div>}
               </article>; })}
@@ -610,7 +647,7 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
               {!lines.length && <EmptyState icon={<ShoppingBasket aria-hidden="true" />} title="Your cart is empty" description="Scan or select a medicine to begin." className={pos.emptyCart} />}
               {lines.map((line, index) => { const priced = quote?.lines.find(row => row.lineId === line.lineId), calculated = quote?.calculation.lines.find(row => row.lineId === line.lineId), estimated = estimate?.lines.find(row => row.lineId === line.lineId), gstRate = calculated?.gstRateBps ?? catalogue.price(line.product.id)?.gstRateBps, total = /^\d+$/.test(line.packs) && /^\d+$/.test(line.loose) ? String(BigInt(line.packs) * BigInt(line.product.unitDefinition!.unitsPerPack) + BigInt(line.loose)) : line.loose; return <fieldset className={pos.cartLine} data-added={addedProduct?.id === line.product.id || undefined} key={line.lineId} aria-label={`Cart ${productLabel(line.product)}`}>
                 <span className={pos.lineNumber} aria-label="Item number">{index + 1}</span>
-                <div className={pos.lineIdentity}><strong>{line.product.name}{line.product.strength && !line.product.name.toLowerCase().includes(line.product.strength.toLowerCase()) && <span className={pos.strength}> {line.product.strength}</span>}</strong><small className={pos.lineBatch} title={[line.product.rackLocation ? `Rack ${line.product.rackLocation}` : "", line.product.manufacturer, priced?.batches.map(lot => `Batch ${lot.batchNumber} · Exp ${lot.expiryValue}`).join("; ")].filter(Boolean).join(" · ")}>{line.product.rackLocation && <>Rack {line.product.rackLocation} · </>}{line.product.manufacturer && <>{line.product.manufacturer} · </>}{priced ? <>Batch {priced.batches[0]?.batchNumber} · Exp {priced.batches[0]?.expiryValue}{priced.batches.length > 1 ? ` · +${priced.batches.length - 1} more` : ""}</> : packDescription(line.product.unitDefinition!)}</small></div>
+                <div className={pos.lineIdentity}><strong>{line.product.name}{line.product.strength && !line.product.name.toLowerCase().includes(line.product.strength.toLowerCase()) && <span className={pos.strength}> {line.product.strength}</span>}</strong><small className={pos.lineBatch} title={[line.product.rackLocation ? `Rack ${line.product.rackLocation}` : "", line.product.manufacturer, priced?.batches.map(lot => `Batch ${lot.batchNumber} · Exp ${lot.expiryValue}`).join("; ")].filter(Boolean).join(" · ")}>{line.product.rackLocation && <>Rack {line.product.rackLocation} · </>}{line.product.manufacturer && <>{line.product.manufacturer} · </>}{priced ? <>Batch {priced.batches[0]?.batchNumber} · Exp {priced.batches[0]?.expiryValue}{priced.batches.length > 1 ? ` · +${priced.batches.length - 1} more` : ""}</> : packDescription(line.product.unitDefinition!)}</small>{line.product.specialtyProfile?.mode === "veterinary" && <small className="block text-[11px] font-medium text-warning">Vet withdrawal advisory{line.product.specialtyProfile.withdrawalPeriodDays ? `: ${line.product.specialtyProfile.withdrawalPeriodDays} days` : ""}{line.product.specialtyProfile.species ? ` (${line.product.specialtyProfile.species})` : ""}</small>}{line.product.specialtyProfile?.mode === "ayush" && <small className="block text-[11px] text-text-secondary">AYUSH ({line.product.specialtyProfile.ayushSystem || "herbal"})</small>}{line.product.specialtyProfile?.mode === "radiopharmacy" && <small className="block text-[11px] font-medium text-warning">Nuclear / half-life {line.product.specialtyProfile.isotopeHalfLifeHours || "—"}h</small>}</div>
                 <div className={pos.quantity}>
                   <QuantityInput variant="compact" ref={element => { if (element) quantityInputs.current.set(line.lineId, element); else quantityInputs.current.delete(line.lineId); }} label={`Quantity ${productLabel(line.product)}`} decreaseLabel={`Decrease quantity ${productLabel(line.product)}`} increaseLabel={`Increase quantity ${productLabel(line.product)}`} min={1} value={total} disabled={!editable || pickupLocked} onValueChange={value => changeQuantity(line.lineId, value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); showPanel("products", true); } }} />
                 <div className={pos.units}><span>{line.product.unitDefinition?.baseUnit}</span><Button size="sm" variant="ghost" onClick={() => addPacks(line.lineId, 1)}>+1 {line.product.unitDefinition?.packUnit} ({line.product.unitDefinition?.unitsPerPack})</Button>{line.product.unitDefinition?.outerPackUnit && <Button size="sm" variant="ghost" onClick={() => addPacks(line.lineId, line.product.unitDefinition!.packsPerOuter!)}>+1 {line.product.unitDefinition.outerPackUnit} ({line.product.unitDefinition.packsPerOuter! * line.product.unitDefinition.unitsPerPack})</Button>}</div></div>
@@ -636,7 +673,7 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
               <div className={pos.customerScroll}>
             <Tabs variant="pills" activeTab={customerMode} scrollActiveIntoView={false} onChange={mode => { setOnAccount(false); beginCustomer(); setCustomerMode(mode); invalidate(); setCustomer(null); setCustomers([]); setNextCustomer(null); setCustomerLookupEmpty(false); setCustomerError(""); setCustomerLoading(false); }} tabs={[{ id: "walk-in", label: "Walk-in" }, { id: "recorded", label: "Recorded", disabled: Boolean(pickup) }]} />
             <p className={`${pos.customerHint} text-xs leading-relaxed text-text-secondary`}>{customerMode === "walk-in" ? "Paid in full at the counter." : "Link this bill to an existing customer. Choose Credit to leave the balance due."}</p>
-            {customer && hasAnyPermission(user, "MANAGE_ORGANIZATION") && <details><summary className="text-xs">Owner credit exception</summary><Input label="Owner credit-policy override reference (optional)" value={creditOverride} minLength={3} maxLength={200} onChange={event => setCreditOverride(event.target.value)} hint="Use only after reviewing customer credit. The exception and your identity are audited." /></details>}
+            {customer && hasAnyPermission(user, "PHARMACY_OVERRIDE_CREDIT_LIMIT", "MANAGE_ORGANIZATION") && <details><summary className="text-xs">Credit exception</summary><Input label="Credit-policy override reference (optional)" value={creditOverride} minLength={3} maxLength={200} onChange={event => setCreditOverride(event.target.value)} hint="Use only after reviewing customer credit. The exception and your identity are audited." /></details>}
             {customer && <div className="rounded-xl bg-surface-alt p-3"><p className="break-words text-sm font-medium">{quote?.customer?.name || customer.name}</p><p className="mt-1 text-xs text-text-secondary">{customer.address}{customer.phone && <> · {customer.phone}</>}</p>{hasAnyPermission(user, "PHARMACY_SELL", "PHARMACY_COLLECT_PAYMENT", "MANAGE_ORGANIZATION") && <Button size="sm" variant="ghost" onClick={() => setHistoryCustomer(quote?.customer || customer)}>Customer history</Button>}<Button size="sm" variant="ghost" className="mt-2" onClick={() => { invalidate(); setCustomer(null); }}>Change customer</Button></div>}
             {customerMode === "recorded" && !customer && <form onSubmit={event => { event.preventDefault(); void lookupCustomer(); }} className={pos.customerLookup}><Input containerClassName={pos.customerLookupInput} aria-label="Find recorded customer" placeholder="Search by name or phone" value={customerSearch} maxLength={100} onChange={event => { beginCustomer(); setCustomerSearch(event.target.value); setCustomers([]); setNextCustomer(null); setCustomerLookupEmpty(false); setCustomerError(""); setCustomerLoading(false); }} /><Button size="sm" type="submit" variant="outline" aria-label="Search customers" title="Search customers" loading={customerLoading}><Search size={16} aria-hidden="true" /></Button>{hasAnyPermission(user, "PHARMACY_MANAGE_CUSTOMERS", "MANAGE_ORGANIZATION") && <Button size="sm" variant="outline" aria-label="Add customer" title="Add customer" disabled={!editable} onClick={() => setAddingCustomer(true)}><Plus size={16} aria-hidden="true" /></Button>}</form>}
 
@@ -653,6 +690,17 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
               invalidate(); setDiscount(`${paise / BigInt(100)}.${String(paise % BigInt(100)).padStart(2, "0")}`);
             }}>Apply {quote.customer.memberDiscountBps! / 100}% member discount</Button>}
 
+              {hasControlled && (
+                <div className="space-y-2 rounded-lg border border-error/40 bg-error/5 p-2.5 text-xs">
+                  <p className="font-semibold text-error">Schedule X / NDPS Vault Custody (Rule 65(9))</p>
+                  <Checkbox label="Double-lock vault custody verified" checked={sxVaultVerified} onChange={e => setSxVaultVerified(e.target.checked)} />
+                  <Input size="sm" label="Duplicate Rx copy reference *" required minLength={2} maxLength={120} value={sxRxCopyRef} placeholder="e.g. RX-DUP-2026-01 (2-yr custody)" onChange={e => setSxRxCopyRef(e.target.value)} />
+                  <div className="grid grid-cols-2 gap-2">
+                    <Input size="sm" label="Prescriber name" value={sxPrescriberName} maxLength={120} onChange={e => setSxPrescriberName(e.target.value)} />
+                    <Input size="sm" label="Prescriber reg #" value={sxPrescriberRegNo} maxLength={100} onChange={e => setSxPrescriberRegNo(e.target.value)} />
+                  </div>
+                </div>
+              )}
               {pickup ? <p className={pos.accountNote}>This saves an unpaid parcel bill and marks the request ready. Collect the actual payment at handover.</p> : canCollect ? <div className={pos.paymentPreview} ref={paymentPanel}>
                 <h3 className="text-xs font-medium">Payment <kbd>F8</kbd></h3>
                 <div className={pos.paymentMethods} role="group" aria-label="Preferred payment method">{(["cash", "upi", "card"] as const).map(method => <Button key={method} size="sm" variant={!advancedPayment && !onAccount && paymentMethod === method ? "primary" : "outline"} aria-pressed={!advancedPayment && !onAccount && paymentMethod === method} onClick={() => { setOnAccount(false); setAdvancedPayment(null); setPaymentMethod(method); setCashPreview(null); setPaymentReference(""); }}>{method === "cash" ? "Cash" : method === "upi" ? "UPI" : "Card"}</Button>)}<Button size="sm" variant={onAccount ? "primary" : "outline"} aria-pressed={onAccount} disabled={!customer} title={customer ? "Save this bill as an unpaid amount on the customer account" : "Select a recorded customer to use Credit"} onClick={() => setOnAccount(true)}>Credit</Button></div>
@@ -660,6 +708,45 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
                 {!advancedPayment && !onAccount && paymentMethod !== "cash" && <Input label="Payment reference" aria-label="Verified payment reference" size="sm" required minLength={3} maxLength={200} value={paymentReference} onChange={event => setPaymentReference(event.target.value)} hint={`Verify ${paymentMethod === "upi" ? "UPI receipt" : "card approval"} before saving ${payable === undefined ? "" : money(payable / 100)}.`} />}
                 {!onAccount && lines.length > 0 && payable !== 0 && <PharmacyDrawerGate key={drawerRevision} quietReady compact locationId={locationId} canOpen={canOpenTill} onReady={setDrawerReady} />}
                 <Button size="sm" variant={advancedPayment ? "primary" : "outline"} disabled={!editable || payable === undefined || payable <= 0} onClick={() => setPaymentEditor(true)}>Split / part payment</Button>
+                {customer?.id && (
+                  <Button
+                    size="sm"
+                    variant={insuranceOpen ? "primary" : "outline"}
+                    disabled={!editable || payable === undefined || payable <= 0}
+                    onClick={() => {
+                      const next = !insuranceOpen;
+                      setInsuranceOpen(next);
+                      if (next && payable) {
+                        void quotePharmacyInsuranceSplit({
+                          locationId,
+                          tpaName: tpaName.trim() || "TPA",
+                          defaultCopayPercent: Number(copayPct || 0),
+                          preAuthCeilingPaise: ceilingRupees.trim() ? (parseReceiptPaise(ceilingRupees) ?? undefined) : undefined,
+                          lines: [{ totalPaise: payable }],
+                        }).then(setInsuranceSplit).catch(() => {});
+                      }
+                    }}
+                  >
+                    Insurance / TPA split
+                  </Button>
+                )}
+                {insuranceOpen && customer?.id && (
+                  <div className="space-y-2 rounded-lg border border-border/70 bg-surface-alt/40 p-2.5 text-xs">
+                    <div className="grid grid-cols-2 gap-2">
+                      <Input size="sm" label="TPA / Insurer" value={tpaName} onChange={e => setTpaName(e.target.value)} />
+                      <Input size="sm" label="Policy #" value={policyNumber} onChange={e => setPolicyNumber(e.target.value)} />
+                      <Input size="sm" label="Co-pay %" type="number" min={0} max={100} value={copayPct} onChange={e => setCopayPct(e.target.value)} />
+                      <Input size="sm" label="Pre-auth cap (₹)" value={ceilingRupees} onChange={e => setCeilingRupees(e.target.value)} />
+                      <Input size="sm" label="Pre-auth code" value={preAuthCode} onChange={e => setPreAuthCode(e.target.value)} />
+                    </div>
+                    {insuranceSplit && (
+                      <div className="flex flex-wrap justify-between gap-2 text-[11px] text-text-secondary">
+                        <span>Payer: <strong>{money(insuranceSplit.payerSharePaise / 100)}</strong></span>
+                        <span>Patient co-pay: <strong>{money(insuranceSplit.patientCopayPaise / 100)}</strong></span>
+                      </div>
+                    )}
+                  </div>
+                )}
                 {advancedPayment && <p role="status" className={pos.accountNote}>{allocationChanged ? "Bill total or customer changed. Review the split payment before saving." : allocatedPayment?.problem || `${money((allocatedPayment?.total || 0) / 100)} received ? ${money((allocatedPayment?.remaining || 0) / 100)} due${allocatedPayment?.change ? ` ? Change ${money(allocatedPayment.change / 100)}` : ""}`}</p>}
                 {onAccount && <p className={pos.accountNote}>This bill will remain due on {customer?.name || "the customer"}&apos;s account. No payment is recorded.</p>}
 
@@ -690,20 +777,20 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
     {historyCustomer && <PharmacyCounterCustomerHistory key={historyCustomer.id} customer={historyCustomer} locationId={locationId} onClose={() => setHistoryCustomer(null)} />}
     {paymentEditor && payable !== undefined && <PharmacyCounterPaymentEditor locationId={locationId} totalPaise={payable} customerId={customer?.id || null} initial={advancedPayment} onClose={() => setPaymentEditor(false)} onApply={value => { setAdvancedPayment(value); setOnAccount(false); setPaymentEditor(false); }} />}
     {addingCustomer && <PharmacyCounterCustomerForm locationId={locationId} onClose={() => setAddingCustomer(false)} onSelected={value => { invalidate(); setCustomer(value); setCustomerMode("recorded"); setAddingCustomer(false); setCustomers([]); }} />}
-    {editingLine && <Modal open title="Edit item" description={editingLine.product.name} onClose={() => setEditingLineId(null)} size="md" footer={<Button size="sm" onClick={() => { setEditingLineId(null); requestAnimationFrame(() => scanner.current?.focus()); }}>Done</Button>}><fieldset disabled={!editable || pickupLocked} className={pos.itemEditor}><p>{packDescription(editingLine.product.unitDefinition!)}</p><div className="grid min-w-0 grid-cols-2 gap-3 sm:grid-cols-3">
+    {editingLine && <Modal open presentation="sheet" title="Edit item" description={editingLine.product.name} onClose={() => setEditingLineId(null)} size="md" footer={<Button size="sm" type="submit" form="counter-item-editor">Done</Button>}><form id="counter-item-editor" onSubmit={event => { event.preventDefault(); setEditingLineId(null); requestAnimationFrame(() => scanner.current?.focus()); }}><fieldset disabled={!editable || pickupLocked} className={pos.itemEditor}><p className="text-xs text-text-secondary">{packDescription(editingLine.product.unitDefinition!)}</p><div className="grid min-w-0 grid-cols-2 gap-3 sm:grid-cols-3">
                   <PharmacyPackQuantity ariaLabel={`Packs ${editingLine.product.name}`} label="Full packs" unit={editingLine.product.unitDefinition!} value={editingLine.packs} onChange={value => { invalidate(); setLines(previous => previous.map(row => row.lineId === editingLine.lineId ? { ...row, packs: value } : row)); }} onError={setError} />
-                  <Input aria-label={`Loose units ${editingLine.product.name}`} label="Loose units" type="number" min="0" step="1" value={editingLine.loose} onChange={event => { invalidate(); setLines(previous => previous.map(row => row.lineId === editingLine.lineId ? { ...row, loose: event.target.value } : row)); }} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); setEditingLineId(null); showPanel("products", true); } }} />
+                  <Input aria-label={`Loose units ${editingLine.product.name}`} label="Loose units" type="number" min="0" step="1" value={editingLine.loose} onChange={event => { invalidate(); setLines(previous => previous.map(row => row.lineId === editingLine.lineId ? { ...row, loose: event.target.value } : row)); }} />
                   <Input containerClassName="col-span-2 sm:col-span-1" aria-label={`Discount ${editingLine.product.name} (INR)`} label="Discount (INR)" type="number" min="0" step="0.01" value={editingLine.discount} onChange={event => { invalidate(); setLines(previous => previous.map(row => row.lineId === editingLine.lineId ? { ...row, discount: event.target.value } : row)); }} />
-                </div>{editingPrice && <p className={pos.batchDetails}>{editingPrice.batches.map(lot => `Batch ${lot.batchNumber} · Exp ${lot.expiryValue} · ${lot.quantity} ${editingPrice.unitSnapshot.baseUnit}`).join("; ")}</p>}</fieldset></Modal>}
-    {quoteDetailsOpen && quote && <Modal open title="Batch and tax details" size="lg" onClose={() => setQuoteDetailsOpen(false)}><Card contentClassName="gap-4">
-          <CardDescription className="my-3">{quote.customer?.name || "Walk-in customer"}. {inventoryMode === "billing_only" ? "Prices and supply details are checked again when issuing the bill. Stock is not tracked." : "Prices are current; stock is checked again when issuing the bill."}</CardDescription>
-          <div className="space-y-3">{quote.lines.map(line => <article key={line.lineId} className="space-y-1 break-words border-b border-border pb-3"><strong className="text-sm">{line.description} · {line.quantity} {line.unitSnapshot.baseUnit}</strong>{line.batches.map((lot, index) => <p key={index} className="text-xs leading-relaxed text-text-secondary">Batch {lot.batchNumber} · {lot.quantity} · Expiry {lot.expiryValue} · Unit price {money(lot.sellingPricePaise / 100)} · MRP {money(lot.mrpPaise / 100)}</p>)}</article>)}</div>
-          <dl className="space-y-2 text-sm"><div className="flex justify-between gap-3"><dt className="text-text-secondary">Taxable value</dt><dd>{money(quote.calculation.totals.baseAmountPaise / 100)}</dd></div><div className="flex justify-between gap-3"><dt className="text-text-secondary">CGST</dt><dd>{money(quote.calculation.totals.cgstPaise / 100)}</dd></div><div className="flex justify-between gap-3"><dt className="text-text-secondary">SGST</dt><dd>{money(quote.calculation.totals.sgstPaise / 100)}</dd></div><div className="flex justify-between gap-3 border-t border-border pt-3 text-lg font-semibold"><dt>Total</dt><dd>{money(quote.calculation.totals.payablePaise / 100)}</dd></div></dl>
-        </Card></Modal>}
+                </div>{editingPrice && <div className="rounded-lg border border-border/70 bg-surface-alt/40 px-3 py-2 text-xs text-text-secondary">{editingPrice.batches.map(lot => `Batch ${lot.batchNumber} · Exp ${lot.expiryValue} · ${lot.quantity} ${editingPrice.unitSnapshot.baseUnit}`).join("; ")}</div>}</fieldset></form></Modal>}
+    {quoteDetailsOpen && quote && <Modal open presentation="sheet" title="Batch and tax details" size="lg" onClose={() => setQuoteDetailsOpen(false)}><div className="space-y-4">
+          <p className="rounded-xl border border-border/70 bg-surface-alt/40 px-3 py-2 text-xs text-text-secondary">{quote.customer?.name || "Walk-in customer"}. {inventoryMode === "billing_only" ? "Prices and supply details are checked again when issuing the bill. Stock is not tracked." : "Prices are current; stock is checked again when issuing the bill."}</p>
+          <div className="divide-y divide-border/70 rounded-xl border border-border/70">{quote.lines.map(line => <article key={line.lineId} className="space-y-1 break-words p-3"><div className="flex flex-wrap items-baseline justify-between gap-2"><strong className="text-xs font-semibold text-text">{line.description}</strong><span className="text-xs font-medium tabular-nums text-text-secondary">{line.quantity} {line.unitSnapshot.baseUnit}</span></div>{line.batches.map((lot, index) => <p key={index} className="text-xs leading-relaxed text-text-secondary tabular-nums">Batch {lot.batchNumber} · {lot.quantity} · Exp {lot.expiryValue} · Rate {money(lot.sellingPricePaise / 100)} · MRP {money(lot.mrpPaise / 100)}</p>)}</article>)}</div>
+          <dl className="space-y-2 rounded-xl border border-border/70 bg-surface-alt/40 p-3 text-xs tabular-nums"><div className="flex justify-between gap-3"><dt className="text-text-secondary">Taxable value</dt><dd>{money(quote.calculation.totals.baseAmountPaise / 100)}</dd></div><div className="flex justify-between gap-3"><dt className="text-text-secondary">CGST</dt><dd>{money(quote.calculation.totals.cgstPaise / 100)}</dd></div><div className="flex justify-between gap-3"><dt className="text-text-secondary">SGST</dt><dd>{money(quote.calculation.totals.sgstPaise / 100)}</dd></div><div className="flex justify-between gap-3 border-t border-border pt-2 text-sm font-semibold"><dt>Total</dt><dd>{money(quote.calculation.totals.payablePaise / 100)}</dd></div></dl>
+        </div></Modal>}
     <ConfirmDialog open={closingHeld !== null} title="Close held bill?" description="Remove this held draft? The current bill will stay saved." confirmLabel="Close held bill" onClose={() => setClosingHeld(null)} onConfirm={() => { if (editable && !pending && closingHeld !== null) { setHeld(previous => previous.filter((_, index) => index !== closingHeld)); setClosingHeld(null); } }} />
     <ConfirmDialog open={clearOpen} loading={clearingCart} onClose={() => setClearOpen(false)} title="Clear this cart?" description={pickup ? "Remove this parcel from the cart. The medicine request stays in the pickup queue. Held carts stay saved." : "Remove the current items, customer and payment choices. Held carts stay saved."} confirmLabel="Clear cart" variant="danger" onConfirm={() => { void clearCart(); }} />
     {reminderCustomer && <PharmacyCustomerReminders key={`${scope}:${locationId}:${reminderCustomer}`} partyId={reminderCustomer} locationId={locationId} onClose={() => setReminderCustomer(null)} />}
-    {priorPayment && <Modal open title="Resolve earlier payment" size="lg" onClose={() => setPriorPayment(null)}><PharmacyCollections locationId={locationId} canCollect={canCollect} canOpenTill={canOpenTill} initialInvoiceId={priorPayment} checkoutOnly embeddedCheckout autoAcknowledge onCollected={receipt => { if (receipt.invoiceId === priorPayment) { setPriorPayment(null); setError(""); } }} /></Modal>}
+    {priorPayment && <Modal open presentation="sheet" title="Resolve earlier payment" size="lg" onClose={() => setPriorPayment(null)}><PharmacyCollections locationId={locationId} canCollect={canCollect} canOpenTill={canOpenTill} initialInvoiceId={priorPayment} checkoutOnly embeddedCheckout autoAcknowledge onCollected={receipt => { if (receipt.invoiceId === priorPayment) { setPriorPayment(null); setError(""); } }} /></Modal>}
     {viewRecentInvoice && <PharmacyCollections locationId={locationId} canCollect={false} initialInvoiceId={viewRecentInvoice} focusOnly onInvoiceClose={() => setViewRecentInvoice(null)} />}
     {canReview && reviewing && <PharmacyProductReview medicineId={reviewing} locationId={locationId} onReviewed={invalidate} onClose={() => { setReviewing(null); onProductReviewed?.(); void lookup(exactLookup, undefined, false, true); }} />}
     {canManageCatalog && catalogueOpen && <PharmacyCatalogueDiscovery locationId={locationId} inventoryMode={inventoryMode} initialSearch={search} onClose={() => setCatalogueOpen(false)} onCreateLocal={onCreateLocal ? () => { setCatalogueOpen(false); onCreateLocal(search.trim()); } : undefined} onAdded={product => {

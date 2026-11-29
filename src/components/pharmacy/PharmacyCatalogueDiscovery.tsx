@@ -1,6 +1,6 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Checkbox, DatePicker, Input, Select } from "@/components/ui";
+import { useEffect, useId, useRef, useState } from "react";
+import { Alert, Button, Checkbox, DatePicker, Input, Select, Spinner } from "@/components/ui";
 import Modal from "@/components/queue/QueueDialog";
 import { useLatestRead } from "@/hooks/useLatestRead";
 import { authScopeKey } from "@/lib/authScope";
@@ -54,45 +54,57 @@ function CatalogueSession({ locationId, inventoryMode = "tracked", initialSearch
     } catch (failure) { if (alive.current && scope === authScopeKey(useAuthStore.getState().user)) setError(message(failure)); }
     finally { lock.current = false; if (alive.current) setBusy(false); }
   }
+  const formId = useId();
   const options = (values: string[]) => [{ value: "", label: "Select actual value" }, ...values.map(value => ({ value, label: value }))];
   const showCdciCredit = selected?.provider === "cdci" || (!selected && page?.items.some(item => item.provider === "cdci"));
-  return <Modal open onClose={onClose} busy={busy} title="Find in product catalogue" size="lg" bodyClassName={styles.dialog}>
-    <p className="text-sm">Choose the exact brand, composition, strength, manufacturer and pack. Adding creates an empty branch product; prices, stock, batches and sale approvals are separate.</p>
-    {error && <Alert variant="error" title="Catalogue needs attention">{error}<Button size="sm" variant="outline" disabled={busy} onClick={() => { setSelected(null); setConfirmed(false); setLoading(true); setAttempt(value => value + 1); }}>Retry search</Button></Alert>}
-    {!selected ? <div className="space-y-3">
-      <Input label="Search brand, generic, salt, manufacturer or barcode" value={search} maxLength={100} onChange={event => { beginRead(); setLoading(true); setPage(null); setCursor(undefined); setSearch(event.target.value); }} />
-      {loading ? <p role="status">Searching catalogue…</p> : page?.items.length ? <ul className="space-y-2">{page.items.map(item => <li key={item.id} className={styles.card}>
-        <div className={styles.identity}><strong>{item.name}</strong><small>{[item.genericName || item.composition, item.strength, item.dosageForm, item.manufacturer, item.packSize].filter(Boolean).join(" · ")}</small>{item.supplierName && <small>Source supplier: {item.supplierName}</small>}<small>{item.provider} · {item.sourceId} · {item.release}</small></div>
-        <Button size="sm" variant="outline" onClick={() => { setSelected(item); setConfirmed(false); setError(""); }}>{item.alreadyAdded ? "Use branch product" : "Review & add"}</Button>
-      </li>)}</ul> : !error && <p>No matching shared products. You can create a local product or import your own product list now. External catalogue approval is not needed for your own products.</p>}
-      <div className={styles.actions}>{cursor && <Button variant="outline" size="sm" onClick={() => { setLoading(true); setCursor(undefined); }}>First page</Button>}{page?.nextCursor && <Button variant="outline" size="sm" disabled={loading} onClick={() => { setLoading(true); setCursor(page.nextCursor!); }}>More products</Button>}
-        {onCreateLocal && <Button variant="outline" onClick={onCreateLocal}>Create local medicine instead</Button>}
-        {onImportLocal && <Button variant="outline" onClick={onImportLocal}>Import my product list</Button>}</div>
-      <p className="text-xs text-text-secondary">{page?.sourceNotice || "Sources require verified commercial-use permission before products can be loaded."}</p>
-    </div> : <form onSubmit={add} className="space-y-3"><fieldset disabled={busy} className="space-y-3">
-      <strong>{selected.name}</strong><p>{[selected.genericName || selected.composition, selected.strength, selected.manufacturer, selected.dosageForm, selected.packSize].filter(Boolean).join(" · ")}</p>
-      {selected.supplierName && <p className="text-sm">Source supplier: {selected.supplierName}. Confirm the actual manufacturer from the pack or purchase record.</p>}
-      {selected.provider === "cdci" && <p className="text-sm">CDCI is a medicine reference. Confirm the physical pack and units below; this source supplies no verified pack conversion, barcode, price or stock.</p>}
-      <p className="text-sm">Source: {selected.provider} · {selected.sourceId} · {selected.release}</p>
-      {selected.alreadyAdded ? <p>This reference is already linked. Continuing uses the existing branch product and retains its prices and units.</p> : <>
-        {!selected.genericName && !selected.composition && <Input label="Actual generic / formulation" required maxLength={500} value={form.genericName} onChange={event => change("genericName", event.target.value)} />}
-        <div className={styles.fieldGrid}><Select label="Medicine form" required value={form.category} options={options(["tablet", "capsule", "syrup", "injection", "ointment", "drops", "inhaler", "other"])} onChange={event => change("category", event.target.value)} />
-          <Select label="Base unit" required value={form.baseUnit} options={options(["tablet", "capsule", "ml", "g", "piece", "dose"])} onChange={event => change("baseUnit", event.target.value)} />
-          <Select label="Pack unit" required value={form.packUnit} options={options(["strip", "box", "bottle", "vial", "tube", "ampoule", "sachet", "pack", "piece"])} onChange={event => change("packUnit", event.target.value)} />
-          <Input label="Base units per pack" required type="number" min={1} max={1000000} step={1} value={form.unitsPerPack} onChange={event => change("unitsPerPack", event.target.value)} />
-          <Select label="Outer pack (optional)" value={form.outerPackUnit} options={[{ value: "", label: "No outer pack recorded" }, ...["strip", "box", "bottle", "vial", "tube", "ampoule", "sachet", "pack", "piece"].filter(value => value !== form.packUnit && value !== form.baseUnit).map(value => ({ value, label: value }))]} onChange={event => { change("outerPackUnit", event.target.value); if (!event.target.value) change("packsPerOuter", ""); }} />
-          {form.outerPackUnit && <Input label="Inner packs per outer pack" required type="number" min={2} max={1000000} step={1} value={form.packsPerOuter} onChange={event => change("packsPerOuter", event.target.value)} />}
-          <Input label="Branch selling price per base unit (INR)" required inputMode="decimal" value={form.price} onChange={event => change("price", event.target.value)} /></div>
-        {inventoryMode === "billing_only" && <div className={styles.fieldGrid}>
-          <p className="text-sm">Stock is not tracked here. Copy these supply details from the actual pack for billing; no stock will be created.</p>
-          <Input label="Printed batch number" required maxLength={100} value={form.batchNumber} onChange={event => change("batchNumber", event.target.value)} />
-          <DatePicker label="Printed expiry month" required mode="month" value={form.expiry} onChange={value => change("expiry", value)} />
-          <Input label="Printed MRP per base unit (INR)" required inputMode="decimal" value={form.mrp} onChange={event => change("mrp", event.target.value)} />
-        </div>}
-      </>}
-      <Checkbox label="I confirmed the exact medicine identity and actual pack conversion" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
-      <div className={styles.actions}><Button variant="outline" onClick={() => { setSelected(null); setConfirmed(false); }}>Back to results</Button><Button type="submit" loading={busy} disabled={!confirmed}>{selected.alreadyAdded ? "Use existing branch product" : "Add empty product"}</Button></div>
-    </fieldset></form>}
-    {showCdciCredit && <p className="text-xs text-text-secondary">Reference data: <a className="underline" href="https://www.nrces.in/services/national-releases" target="_blank" rel="noopener noreferrer">Common Drug Codes for India, NRCeS / C-DAC Pune</a>. Adapted for catalogue search under <a className="underline" href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>; SNOMED CT content remains subject to its affiliate terms. Source accuracy and completeness are not guaranteed.</p>}
+  return <Modal open presentation="sheet" onClose={onClose} busy={busy} title="Find in product catalogue" size="lg" bodyClassName={styles.dialog}>
+    <div className="space-y-3">
+      <p className="text-xs leading-relaxed text-text-secondary">Choose the exact brand, composition, strength, manufacturer and pack. Adding creates an empty branch product; prices, stock, batches and sale approvals are separate.</p>
+      {error && <Alert variant="error" title="Catalogue needs attention" action={<Button size="sm" variant="outline" disabled={busy} onClick={() => { setSelected(null); setConfirmed(false); setLoading(true); setAttempt(value => value + 1); }}>Retry search</Button>}>{error}</Alert>}
+      {!selected ? <div className="space-y-3">
+        <Input size="sm" label="Search brand, generic, salt, manufacturer or barcode" value={search} maxLength={100} onChange={event => { beginRead(); setLoading(true); setPage(null); setCursor(undefined); setSearch(event.target.value); }} />
+        {loading ? <div role="status" className="flex items-center gap-2 py-4 text-xs text-text-secondary"><Spinner size="sm" /><span>Searching catalogue…</span></div> : page?.items.length ? <ul className="space-y-2">{page.items.map(item => <li key={item.id} className={styles.card}>
+          <div className={styles.identity}><strong>{item.name}</strong><small>{[item.genericName || item.composition, item.strength, item.dosageForm, item.manufacturer, item.packSize].filter(Boolean).join(" · ")}</small>{item.supplierName && <small>Source supplier: {item.supplierName}</small>}<small>{item.provider} · {item.sourceId} · {item.release}</small></div>
+          <Button size="sm" variant="outline" onClick={() => { setSelected(item); setConfirmed(false); setError(""); }}>{item.alreadyAdded ? "Use branch product" : "Review & add"}</Button>
+        </li>)}</ul> : !error && <p className="py-3 text-xs text-text-secondary">No matching shared products. You can create a local product or import your own product list now. External catalogue approval is not needed for your own products.</p>}
+        <div className={styles.actions}>{cursor && <Button variant="outline" size="sm" onClick={() => { setLoading(true); setCursor(undefined); }}>First page</Button>}{page?.nextCursor && <Button variant="outline" size="sm" disabled={loading} onClick={() => { setLoading(true); setCursor(page.nextCursor!); }}>More products</Button>}
+          {onCreateLocal && <Button size="sm" variant="outline" onClick={onCreateLocal}>Create local medicine instead</Button>}
+          {onImportLocal && <Button size="sm" variant="outline" onClick={onImportLocal}>Import my product list</Button>}</div>
+        <p className="text-xs text-text-secondary">{page?.sourceNotice || "Sources require verified commercial-use permission before products can be loaded."}</p>
+      </div> : <form id={formId} onSubmit={add} className="space-y-3"><fieldset disabled={busy} className="space-y-3">
+        <div className="space-y-1 rounded-xl border border-border/70 bg-surface-alt/40 p-3 text-xs">
+          <strong className="text-sm font-semibold text-text">{selected.name}</strong>
+          <p className="text-text-secondary">{[selected.genericName || selected.composition, selected.strength, selected.manufacturer, selected.dosageForm, selected.packSize].filter(Boolean).join(" · ")}</p>
+          {selected.supplierName && <p className="text-text-secondary">Source supplier: {selected.supplierName}. Confirm the actual manufacturer from the pack or purchase record.</p>}
+          {selected.provider === "cdci" && <p className="text-text-secondary">CDCI is a medicine reference. Confirm the physical pack and units below; this source supplies no verified pack conversion, barcode, price or stock.</p>}
+          <p className="text-[11px] text-text-secondary">Source: {selected.provider} · {selected.sourceId} · {selected.release}</p>
+        </div>
+        {selected.alreadyAdded ? <p className="text-xs text-text-secondary">This reference is already linked. Continuing uses the existing branch product and retains its prices and units.</p> : <>
+          {!selected.genericName && !selected.composition && <Input size="sm" label="Actual generic / formulation" required maxLength={500} value={form.genericName} onChange={event => change("genericName", event.target.value)} />}
+          <div className={styles.fieldGrid}><Select size="sm" label="Medicine form" required value={form.category} options={options(["tablet", "capsule", "syrup", "injection", "ointment", "drops", "inhaler", "other"])} onChange={event => change("category", event.target.value)} />
+            <Select size="sm" label="Base unit" required value={form.baseUnit} options={options(["tablet", "capsule", "ml", "g", "piece", "dose"])} onChange={event => change("baseUnit", event.target.value)} />
+            <Select size="sm" label="Pack unit" required value={form.packUnit} options={options(["strip", "box", "bottle", "vial", "tube", "ampoule", "sachet", "pack", "piece"])} onChange={event => change("packUnit", event.target.value)} />
+            <Input size="sm" label="Base units per pack" required type="number" min={1} max={1000000} step={1} value={form.unitsPerPack} onChange={event => change("unitsPerPack", event.target.value)} />
+            <Select size="sm" label="Outer pack (optional)" value={form.outerPackUnit} options={[{ value: "", label: "No outer pack recorded" }, ...["strip", "box", "bottle", "vial", "tube", "ampoule", "sachet", "pack", "piece"].filter(value => value !== form.packUnit && value !== form.baseUnit).map(value => ({ value, label: value }))]} onChange={event => { change("outerPackUnit", event.target.value); if (!event.target.value) change("packsPerOuter", ""); }} />
+            {form.outerPackUnit && <Input size="sm" label="Inner packs per outer pack" required type="number" min={2} max={1000000} step={1} value={form.packsPerOuter} onChange={event => change("packsPerOuter", event.target.value)} />}
+            <Input size="sm" label="Branch selling price per base unit (INR)" required inputMode="decimal" value={form.price} onChange={event => change("price", event.target.value)} /></div>
+          {inventoryMode === "billing_only" && <div className="space-y-3 rounded-xl border border-border/70 p-3">
+            <p className="text-xs text-text-secondary">Stock is not tracked here. Copy these supply details from the actual pack for billing; no stock will be created.</p>
+            <div className={styles.fieldGrid}>
+              <Input size="sm" label="Printed batch number" required maxLength={100} value={form.batchNumber} onChange={event => change("batchNumber", event.target.value)} />
+              <DatePicker size="sm" label="Printed expiry month" required mode="month" value={form.expiry} onChange={value => change("expiry", value)} />
+              <Input size="sm" label="Printed MRP per base unit (INR)" required inputMode="decimal" value={form.mrp} onChange={event => change("mrp", event.target.value)} />
+            </div>
+          </div>}
+        </>}
+        <Checkbox label="I confirmed the exact medicine identity and actual pack conversion" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
+      </fieldset>
+      <div className="sticky -bottom-4 z-10 -mx-4 mt-4 flex flex-wrap justify-end gap-2 border-t border-border/80 bg-surface-elevated px-4 py-3 md:-mx-5 md:-mb-5 md:px-5">
+        <Button size="sm" type="button" variant="outline" disabled={busy} onClick={() => { setSelected(null); setConfirmed(false); }}>Back to results</Button>
+        <Button size="sm" type="submit" loading={busy} disabled={!confirmed}>{selected.alreadyAdded ? "Use existing branch product" : "Add empty product"}</Button>
+      </div>
+      </form>}
+      {showCdciCredit && <p className="text-xs text-text-secondary">Reference data: <a className="underline" href="https://www.nrces.in/services/national-releases" target="_blank" rel="noopener noreferrer">Common Drug Codes for India, NRCeS / C-DAC Pune</a>. Adapted for catalogue search under <a className="underline" href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>; SNOMED CT content remains subject to its affiliate terms. Source accuracy and completeness are not guaranteed.</p>}
+    </div>
   </Modal>;
 }

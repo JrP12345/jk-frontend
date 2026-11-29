@@ -9,9 +9,15 @@ import {
   expiryDraftCsv,
   prepareSupplierExpiryDrafts,
   readExpiryReturnPreparation,
+  submitUnlinkedSupplierReturn,
+  type Circular72Mode,
   type ExpiryReturnPreparation,
+  type ExpiryReturnReviewLot,
 } from "@/lib/pharmacyExpiryReturns";
+import { financeParties, type FinanceParty } from "@/lib/pharmacyFinance";
+import { parseReceiptPaise } from "@/lib/pharmacyStockReceipts";
 import { packDescription } from "@/lib/pharmacyUnits";
+import { money } from "./pharmacyWorkspace";
 
 export function PharmacyExpiryReturnPreparation({
   locationId,
@@ -28,6 +34,16 @@ export function PharmacyExpiryReturnPreparation({
   const [drafts, setDrafts] = useState<ReturnType<typeof prepareSupplierExpiryDrafts> | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [unlinkedLot, setUnlinkedLot] = useState<ExpiryReturnReviewLot | null>(null);
+  const [suppliers, setSuppliers] = useState<FinanceParty[]>([]);
+  const [unlinkedSupplierId, setUnlinkedSupplierId] = useState("");
+  const [unlinkedQty, setUnlinkedQty] = useState("");
+  const [unlinkedCreditInr, setUnlinkedCreditInr] = useState("");
+  const [unlinkedCircularMode, setUnlinkedCircularMode] = useState<Circular72Mode>("circular_72_option_b_challan");
+  const [unlinkedDocNo, setUnlinkedDocNo] = useState("");
+  const [unlinkedReason, setUnlinkedReason] = useState("Time-expired / near-expiry unlinked stock return");
+  const [unlinkedReview, setUnlinkedReview] = useState("");
+  const [unlinkedNotice, setUnlinkedNotice] = useState("");
   const begin = useLatestRead();
 
   async function load() {
@@ -141,11 +157,152 @@ export function PharmacyExpiryReturnPreparation({
               </p>
             )}
 
+            {unlinkedNotice && (
+              <Alert variant="success" title="Unlinked supplier return recorded">
+                {unlinkedNotice}
+              </Alert>
+            )}
+
             {data.review.map(row => (
-              <Alert key={row.batchId} variant="warning" title={`${row.product} · Batch ${row.batch}`}>
-                {row.units} physical base units. {row.reason}
+              <Alert
+                key={row.batchId}
+                variant="warning"
+                title={`${row.product} · Batch ${row.batch}`}
+                action={
+                  row.unlinkedEligible ? (
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={disabled || busy}
+                      onClick={() => {
+                        setUnlinkedLot(row);
+                        setUnlinkedQty(String(row.units));
+                        setUnlinkedCreditInr(((row.estimatedCostPaise ?? 0) / 100).toFixed(2));
+                        setUnlinkedNotice("");
+                        setError("");
+                        if (!suppliers.length) {
+                          void financeParties(locationId, "supplier", "", false)
+                            .then(res => setSuppliers(res.items))
+                            .catch(() => {});
+                        }
+                      }}
+                    >
+                      Return unlinked
+                    </Button>
+                  ) : undefined
+                }
+              >
+                {row.units} physical base units{row.expiryValue ? ` (exp ${row.expiryValue})` : ""}. {row.reason}
               </Alert>
             ))}
+
+            {unlinkedLot && (
+              <div className="space-y-2.5 rounded-xl border border-border bg-surface-alt/35 p-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <strong>
+                    Circular 72 Unlinked Return · {unlinkedLot.product} ({unlinkedLot.batch})
+                  </strong>
+                  <Button size="xs" variant="ghost" onClick={() => setUnlinkedLot(null)}>Cancel</Button>
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <Select
+                    size="sm"
+                    label="Target supplier *"
+                    value={unlinkedSupplierId}
+                    onChange={e => setUnlinkedSupplierId(e.target.value)}
+                    options={[
+                      { value: "", label: "Select supplier" },
+                      ...suppliers.map(s => ({ value: s.id, label: s.name })),
+                    ]}
+                  />
+                  <Select
+                    size="sm"
+                    label="Circular 72/46/2018-GST mode *"
+                    value={unlinkedCircularMode}
+                    onChange={e => setUnlinkedCircularMode(e.target.value as Circular72Mode)}
+                    options={[
+                      { value: "circular_72_option_b_challan", label: "Option B · Rule 55 Challan + Credit Note" },
+                      { value: "circular_72_option_a_tax_invoice", label: "Option A · Outward Tax Return Invoice" },
+                      { value: "standard_return", label: "Standard stock return" },
+                    ]}
+                  />
+                  <Input
+                    size="sm"
+                    label={unlinkedCircularMode === "circular_72_option_a_tax_invoice" ? "Tax return invoice ref" : "Challan ref (auto if blank)"}
+                    value={unlinkedDocNo}
+                    maxLength={60}
+                    onChange={e => setUnlinkedDocNo(e.target.value)}
+                  />
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+                  <Input
+                    size="sm"
+                    label={`Return base units (max ${unlinkedLot.units}) *`}
+                    type="number"
+                    min="1"
+                    max={unlinkedLot.units}
+                    value={unlinkedQty}
+                    onChange={e => setUnlinkedQty(e.target.value)}
+                  />
+                  <Input
+                    size="sm"
+                    label="Expected recovery (INR)"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={unlinkedCreditInr}
+                    onChange={e => setUnlinkedCreditInr(e.target.value)}
+                  />
+                  <Input size="sm" label="Return reason *" value={unlinkedReason} maxLength={500} onChange={e => setUnlinkedReason(e.target.value)} />
+                  <Input size="sm" label="Approval ref *" value={unlinkedReview} maxLength={200} onChange={e => setUnlinkedReview(e.target.value)} />
+                </div>
+                <Button
+                  size="xs"
+                  disabled={busy || !unlinkedSupplierId || unlinkedReason.trim().length < 3 || unlinkedReview.trim().length < 3}
+                  onClick={() => {
+                    const qty = Number(unlinkedQty);
+                    const creditPaise = parseReceiptPaise(unlinkedCreditInr || "0") ?? 0;
+                    if (!Number.isSafeInteger(qty) || qty < 1 || qty > unlinkedLot.units) {
+                      setError(`Return quantity must be between 1 and ${unlinkedLot.units}.`);
+                      return;
+                    }
+                    setBusy(true);
+                    setError("");
+                    void submitUnlinkedSupplierReturn(
+                      {
+                        locationId,
+                        supplierId: unlinkedSupplierId,
+                        lots: [
+                          {
+                            batchId: unlinkedLot.batchId,
+                            quantity: qty,
+                            expectedStockRevision: unlinkedLot.expectedStockRevision ?? 0,
+                            expectedCreditPaise: creditPaise,
+                          },
+                        ],
+                        expectedCreditPaise: creditPaise,
+                        circularMode: unlinkedCircularMode,
+                        ...(unlinkedDocNo.trim() ? { circularDocumentNumber: unlinkedDocNo.trim() } : {}),
+                        reason: unlinkedReason.trim(),
+                        reviewReference: unlinkedReview.trim(),
+                      },
+                      `pur_unlinked_${crypto.randomUUID()}`,
+                    )
+                      .then(res => {
+                        setUnlinkedNotice(
+                          `Returned ${qty} base units (${res.circularMode.replaceAll("_", " ")})${res.circularDocumentNumber ? ` · Ref ${res.circularDocumentNumber}` : ""} · Expected recovery ${money(res.expectedCreditPaise / 100)}.`,
+                        );
+                        setUnlinkedLot(null);
+                        void load();
+                      })
+                      .catch(err => setError(pharmacyFinanceMessage(err)))
+                      .finally(() => setBusy(false));
+                  }}
+                >
+                  Confirm unlinked expiry return
+                </Button>
+              </div>
+            )}
 
             <div className="space-y-3">
               {data.documents.map(doc => (

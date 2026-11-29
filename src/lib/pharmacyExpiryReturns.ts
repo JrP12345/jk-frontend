@@ -1,8 +1,21 @@
 import api from "./api";
 import type { SupplierReturnSource } from "./pharmacyFinance";
 import { validatePharmacyUnits, type PharmacyUnitDefinition } from "./pharmacyUnits";
+export type Circular72Mode = "standard_return" | "circular_72_option_a_tax_invoice" | "circular_72_option_b_challan";
+export interface ExpiryReturnReviewLot {
+  batchId: string;
+  medicineId?: string;
+  product: string;
+  batch: string;
+  expiryValue?: string;
+  units: number;
+  expectedStockRevision?: number;
+  estimatedCostPaise?: number;
+  unlinkedEligible?: boolean;
+  reason: string;
+}
 export interface ExpiryReturnDocument extends Omit<SupplierReturnSource, "lines"> { lines: Array<SupplierReturnSource["lines"][number] & { unitSnapshot: PharmacyUnitDefinition }> }
-export interface ExpiryReturnPreparation { locationId: string; asOf: string; cutoff: string; days: number; note: string; documents: ExpiryReturnDocument[]; review: Array<{ batchId: string; product: string; batch: string; units: number; reason: string }> }
+export interface ExpiryReturnPreparation { locationId: string; asOf: string; cutoff: string; days: number; note: string; documents: ExpiryReturnDocument[]; review: ExpiryReturnReviewLot[] }
 const whole = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 const id = (value: unknown) => typeof value === "string" && /^[a-f\d]{24}$/i.test(value);
 const text = (value: unknown): value is string => typeof value === "string" && Boolean(value.trim()) && value.length <= 2000;
@@ -20,6 +33,32 @@ export async function readExpiryReturnPreparation(locationId: string, days: numb
   }
   for (const row of value.review) { if (!id(row.batchId) || batches.has(row.batchId) || !text(row.product) || !text(row.batch) || !text(row.reason) || !whole(row.units)) return invalid(); batches.add(row.batchId); }
   if (batches.size > 200) return invalid(); return value;
+}
+
+export async function submitUnlinkedSupplierReturn(
+  payload: {
+    locationId: string;
+    supplierId: string;
+    lots: Array<{ batchId: string; quantity: number; expectedStockRevision: number; expectedCreditPaise: number }>;
+    expectedCreditPaise: number;
+    circularMode: Circular72Mode;
+    circularDocumentNumber?: string;
+    reason: string;
+    reviewReference: string;
+  },
+  idempotencyKey: string,
+) {
+  const response = await api.post("/pharmacy/purchases/unlinked-returns", payload, {
+    headers: { "Idempotency-Key": idempotencyKey },
+  });
+  return response.data?.data as {
+    returnId: string;
+    returnKind: "unlinked_expiry";
+    circularMode: Circular72Mode;
+    circularDocumentNumber?: string;
+    expectedCreditPaise: number;
+    replayed?: boolean;
+  };
 }
 export function prepareSupplierExpiryDrafts(value: ExpiryReturnPreparation, selected: Record<string, string>) {
   const groups = new Map<string, { supplierId: string; supplierName: string; documents: Array<{ source: ExpiryReturnDocument; quantities: Record<string, string> }> }>();

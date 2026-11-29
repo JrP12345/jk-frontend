@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Alert, Button, Spinner } from "@/components/ui";
+import { Alert, Badge, Button, Spinner } from "@/components/ui";
 import Modal from "@/components/queue/QueueDialog";
 import { useLatestRead } from "@/hooks/useLatestRead";
 import api from "@/lib/api";
@@ -19,8 +19,33 @@ export function PharmacyAlternatives({ medicineId, locationId, onClose }: { medi
       if (request.isCurrent()) setPage(result);
     }).catch(failure => { if (request.isCurrent()) setError(failure?.response?.data?.message || failure.message || "Comparison is unavailable"); }).finally(() => { if (request.isCurrent()) setBusy(false); });
   }, [begin, medicineId, locationId, cursor, retry]);
-  return <Modal open title="Compare medicine brands" size="lg" onClose={onClose}><section className={styles.list} aria-label="Medicine comparison">
-    {busy && <div role="status" className="flex items-center gap-2 py-2 text-xs text-text-secondary"><Spinner size="sm" /><span>Checking matching medicines...</span></div>}{error && <Alert variant="error" title="Comparison unavailable" action={<Button size="sm" onClick={() => setRetry(value => value + 1)}>Retry comparison</Button>}>{error}</Alert>}
-    {page && <><h3>{page.source.name} · {page.source.genericName} · {page.source.strength} · {page.source.dosageForm}</h3><p>{page.basis}</p>{!page.items.length && <p>No exact matches on this candidate page.</p>}{page.items.map(product => <article className={styles.card} key={product.id}><strong>{product.name}</strong><p>{product.manufacturer || "Manufacturer not recorded"} · {product.strength} · {product.dosageForm}</p><p>{product.retailPricePaise === undefined ? "Price checked at billing" : `${money(product.retailPricePaise / 100)} per ${product.unitDefinition?.baseUnit}`} · Recorded stock {product.stockQuantity} · {product.rackLocation ? `Rack ${product.rackLocation}` : "Rack not recorded"}</p>{product.saleBlocked && <p>Sale hold: {product.saleBlockReason}</p>}</article>)}<div className={styles.actions}>{cursor && <Button size="sm" variant="outline" onClick={() => setCursor(undefined)}>First comparison page</Button>}{page.nextCursor && <Button size="sm" onClick={() => setCursor(page.nextCursor!)}>Next comparison page</Button>}</div></>}
+  return <Modal open presentation="sheet" title="Compare medicine brands" size="lg" onClose={onClose} footer={page && (cursor || page.nextCursor) ? <>{cursor && <Button size="sm" variant="outline" onClick={() => setCursor(undefined)}>First comparison page</Button>}{page.nextCursor && <Button size="sm" onClick={() => setCursor(page.nextCursor!)}>Next comparison page</Button>}</> : undefined}><section className={styles.list} aria-label="Medicine comparison">
+    {busy && <div role="status" className="flex items-center gap-2 py-4 text-xs text-text-secondary"><Spinner size="sm" /><span>Checking matching medicines...</span></div>}
+    {error && <Alert variant="error" title="Comparison unavailable" action={<Button size="sm" variant="outline" onClick={() => setRetry(value => value + 1)}>Retry comparison</Button>}>{error}</Alert>}
+    {page && <>
+      <div className="space-y-1 rounded-xl border border-border/70 bg-surface-alt/40 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-text">{page.source.name}</h3>
+          <Badge variant="neutral" size="sm">{page.source.strength} · {page.source.dosageForm}</Badge>
+        </div>
+        <p className="text-xs text-text-secondary">{page.source.genericName} · {page.basis}</p>
+      </div>
+      {!page.items.length && <p className="py-4 text-center text-xs text-text-secondary">No exact matches on this candidate page.</p>}
+      <div className="space-y-2">{page.items.map(product => <article className="space-y-1.5 rounded-xl border border-border bg-surface p-3" key={product.id}>
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="min-w-0">
+            <strong className="text-xs font-semibold text-text">{product.name}</strong>
+            <p className="text-[11px] text-text-secondary">{product.manufacturer || "Manufacturer not recorded"} · {product.strength} · {product.dosageForm}</p>
+          </div>
+          <Badge variant={product.stockQuantity > 0 ? "success" : "warning"} size="sm">Stock {product.stockQuantity}</Badge>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-secondary tabular-nums">
+          <span>{product.retailPricePaise === undefined ? "Price checked at billing" : `${money(product.retailPricePaise / 100)} per ${product.unitDefinition?.baseUnit}`}</span>
+          <span>·</span>
+          <span>{product.rackLocation ? `Rack ${product.rackLocation}` : "Rack not recorded"}</span>
+        </div>
+        {product.saleBlocked && <p className="rounded-md bg-warning-subtle px-2 py-1 text-[11px] font-medium text-text">Sale hold: {product.saleBlockReason}</p>}
+      </article>)}</div>
+    </>}
   </section></Modal>;
 }

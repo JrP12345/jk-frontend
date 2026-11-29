@@ -195,6 +195,7 @@ export function PharmacyBarcodeStickersModal({
     <>
       <Modal
         open={open}
+        presentation="sheet"
         onClose={onClose}
         busy={busy}
         title="Barcodes & sticker printing"

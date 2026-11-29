@@ -32,6 +32,7 @@ import { PharmacyPackQuantity } from "./PharmacyPackQuantity";
 import { PharmacyPurchaseOrderDocument } from "./PharmacyPurchaseOrderDocument";
 import { PharmacySupplierCollaboration } from "./PharmacySupplierCollaboration";
 import { PharmacySupplierResponseFile } from "./PharmacySupplierResponseFile";
+import { pushOrderToPartner } from "@/lib/pharmacyPartnerOrders";
 
 interface Props {
   locationId: string;
@@ -40,6 +41,7 @@ interface Props {
   initialOrderId?: string;
   onSeedClosed: () => void;
   onOpenInvoice: (id: string) => void;
+  onCreatePurchaseDraft?: (order: PurchaseOrder) => void;
 }
 
 const orderStatusVariant = (status: string) =>
@@ -56,7 +58,7 @@ export function PharmacyPurchaseOrders(props: Props) {
   return <OrderSession key={`${scope}:${props.locationId}`} {...props} />;
 }
 
-function OrderSession({ locationId, canManage, seed, initialOrderId, onSeedClosed, onOpenInvoice }: Props) {
+function OrderSession({ locationId, canManage, seed, initialOrderId, onSeedClosed, onOpenInvoice, onCreatePurchaseDraft }: Props) {
   const scope = authScopeKey(useAuthStore(state => state.user));
   const [journal] = useState(() => createOrderJournal(scope, locationId));
   const [pending, setPending] = useState<OrderCommand | null>(null);
@@ -509,6 +511,7 @@ function OrderSession({ locationId, canManage, seed, initialOrderId, onSeedClose
       {selected && !editing && !document && !collaboration && (
         <OrderDetail
           key={`${selected.id}:${selected.revision}`}
+          locationId={locationId}
           order={selected}
           canManage={canManage}
           disabled={disabled}
@@ -521,6 +524,7 @@ function OrderSession({ locationId, canManage, seed, initialOrderId, onSeedClose
           onDocument={() => setDocument(selected)}
           onCollaboration={() => setCollaboration(selected)}
           onEdit={() => setEditing(selected)}
+          onCreatePurchaseDraft={onCreatePurchaseDraft ? () => onCreatePurchaseDraft(selected) : undefined}
           onReorder={() => {
             setCopySeed({
               lines: selected.lines.map(line => ({
@@ -721,6 +725,7 @@ function OrderForm({
   return (
     <Modal
       open
+      presentation="sheet"
       title={order ? "Edit purchase order" : "New purchase order"}
       onClose={onClose}
       busy={busy}
@@ -903,6 +908,7 @@ function OrderForm({
 }
 
 function OrderDetail({
+  locationId,
   order,
   canManage,
   disabled,
@@ -915,8 +921,10 @@ function OrderDetail({
   onEdit,
   onReorder,
   onOpenInvoice,
+  onCreatePurchaseDraft,
   onAction,
 }: {
+  locationId: string;
   order: PurchaseOrder;
   canManage: boolean;
   disabled: boolean;
@@ -929,6 +937,7 @@ function OrderDetail({
   onEdit: () => void;
   onReorder: () => void;
   onOpenInvoice: (id: string) => void;
+  onCreatePurchaseDraft?: () => void;
   onAction: (input: OrderActionInput) => void;
 }) {
   const [responseFile, setResponseFile] = useState("");
@@ -1079,7 +1088,7 @@ function OrderDetail({
   ];
 
   return (
-    <Modal open title={`Purchase order ${order.reference}`} description={order.supplierSnapshot.name} onClose={onClose} busy={busy} size="xl">
+    <Modal open presentation="sheet" title={`Purchase order ${order.reference}`} description={order.supplierSnapshot.name} onClose={onClose} busy={busy} size="xl">
       <div className="space-y-4 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-surface-alt/50 p-3">
           <div className="flex flex-wrap items-center gap-2">
@@ -1098,6 +1107,18 @@ function OrderDetail({
             >
               Supplier link and documents
             </Button>
+            {canManage && !["draft", "cancelled", "rejected"].includes(order.state) && (
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={disabled || busy}
+                onClick={() => {
+                  void pushOrderToPartner(order.id, locationId).catch(() => {});
+                }}
+              >
+                Push to partner
+              </Button>
+            )}
             <Button
               size="xs"
               variant="outline"
@@ -1113,6 +1134,11 @@ function OrderDetail({
             {canManage && order.state === "draft" && (
               <Button size="xs" disabled={disabled} onClick={onEdit}>
                 Edit order draft
+              </Button>
+            )}
+            {canManage && onCreatePurchaseDraft && !["draft", "cancelled", "rejected", "closed"].includes(order.state) && order.comparison.some(c => c.pendingInvoice > 0) && (
+              <Button size="xs" variant="outline" disabled={disabled} onClick={onCreatePurchaseDraft}>
+                Create Purchase Draft
               </Button>
             )}
             {canManage && (

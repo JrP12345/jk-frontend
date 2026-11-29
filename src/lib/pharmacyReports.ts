@@ -1,14 +1,53 @@
 import api from "./api";
-export const pharmacyReportKinds = ["stock", "low_stock", "expiry", "valuation", "dead_stock", "stock_velocity", "movements", "purchases", "sales", "collections", "sales_returns", "purchase_returns", "supplier_dues", "customer_dues", "tax", "cash_events", "gross_margin", "stock_losses", "expiry_value"] as const;
+export const pharmacyReportKinds = [
+  "stock",
+  "low_stock",
+  "expiry",
+  "valuation",
+  "dead_stock",
+  "stock_velocity",
+  "movements",
+  "purchases",
+  "sales",
+  "collections",
+  "sales_returns",
+  "purchase_returns",
+  "supplier_dues",
+  "customer_dues",
+  "receivables_ageing",
+  "tax",
+  "cash_events",
+  "gross_margin",
+  "stock_losses",
+  "expiry_value",
+  "gstr1_b2b",
+  "gstr1_cdn",
+  "gstr1_hsn",
+  "tax_rate_summary",
+  "wholesale_customers",
+  "wholesale_products",
+  "wholesale_batches",
+  "cmp08_summary",
+  "delivery_challans",
+] as const;
 export type PharmacyReportKind = typeof pharmacyReportKinds[number];
-export interface ReportFilters { locationId: string; startDate?: string; endDate?: string; limit: number; days: number; cursor?: string }
+export const pharmacyReportChannels = ["all", "wholesale", "retail"] as const;
+export type PharmacyReportChannel = typeof pharmacyReportChannels[number];
+export const summaryReportKinds = new Set<PharmacyReportKind>(["gstr1_hsn", "tax_rate_summary", "cmp08_summary", "wholesale_customers", "wholesale_products", "wholesale_batches"]);
+export const channelFilterReportKinds = new Set<PharmacyReportKind>(["sales", "tax", "collections", "sales_returns", "customer_dues", "receivables_ageing", "cash_events", "gross_margin", "gstr1_hsn", "tax_rate_summary"]);
+export const gstRateFilterReportKinds = new Set<PharmacyReportKind>(["gstr1_hsn", "tax_rate_summary", "tax", "wholesale_products"]);
+export const customerFilterReportKinds = new Set<PharmacyReportKind>(["sales", "tax", "collections", "sales_returns", "customer_dues", "receivables_ageing", "cash_events", "gross_margin", "gstr1_b2b", "gstr1_cdn", "gstr1_hsn", "tax_rate_summary", "wholesale_customers"]);
+export const gstr1JsonExportKinds = new Set<PharmacyReportKind>(["gstr1_b2b", "gstr1_cdn", "gstr1_hsn", "tax_rate_summary", "tax"]);
+export const tallyExportKinds = new Set<PharmacyReportKind>(["tax", "gstr1_b2b", "sales_returns", "gstr1_cdn", "collections", "cash_events", "purchases", "delivery_challans"]);
+export interface ReportFilters { locationId: string; startDate?: string; endDate?: string; limit: number; days: number; cursor?: string; channel?: PharmacyReportChannel; customerId?: string; gstRate?: number | string }
 export interface ReportColumn { key: string; label: string; format: "text" | "integer" | "paise" | "date" }
 export type ReportRow = Record<string, string | number | null> & { id: string };
 export interface PharmacyReportPage { kind: PharmacyReportKind; label: string; locationId: string; currency: "INR"; timezone: string; asOf: string; startDate: string; endDate: string; days: number; limit: number; cursor: string | null; digest: string; totalScope: "page" | "complete"; totals: Record<string, number | null>; rows: ReportRow[]; columns: ReportColumn[]; nextCursor: string | null; scanned: number; basis: string }
 export interface ReportChoice { kind: PharmacyReportKind; label: string }
 function parsePage(value: unknown, kind: PharmacyReportKind, filters: ReportFilters, complete = false): PharmacyReportPage {
   const page = value as PharmacyReportPage;
-  if (!page || page.kind !== kind || page.locationId !== filters.locationId || page.currency !== "INR" || page.totalScope !== (complete ? "complete" : "page") || page.limit !== filters.limit || page.days !== filters.days || page.cursor !== (filters.cursor || null) || typeof page.basis !== "string" || typeof page.label !== "string" || !/^[a-f\d]{64}$/.test(page.digest) || !Number.isFinite(Date.parse(page.asOf)) || !/^\d{4}-\d{2}-\d{2}$/.test(page.startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(page.endDate) || !Number.isSafeInteger(page.scanned) || page.scanned < 0 || page.scanned > (complete ? 2000 : filters.limit) || !Array.isArray(page.rows) || page.rows.length > (complete ? 2000 : 500) || !Array.isArray(page.columns) || !page.columns.length || page.columns.length > 25 || page.nextCursor !== null && (typeof page.nextCursor !== "string" || !/^(?:[a-f\d]{24}|[po]:[a-f\d]{24}|o:start)$/i.test(page.nextCursor))) throw new Error("Report is incomplete or does not match this branch and page");
+  const maxBounded = complete || summaryReportKinds.has(kind);
+  if (!page || page.kind !== kind || page.locationId !== filters.locationId || page.currency !== "INR" || page.totalScope !== (complete ? "complete" : "page") || page.limit !== filters.limit || page.days !== filters.days || page.cursor !== (filters.cursor || null) || typeof page.basis !== "string" || typeof page.label !== "string" || !/^[a-f\d]{64}$/.test(page.digest) || !Number.isFinite(Date.parse(page.asOf)) || !/^\d{4}-\d{2}-\d{2}$/.test(page.startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(page.endDate) || !Number.isSafeInteger(page.scanned) || page.scanned < 0 || page.scanned > (maxBounded ? 2000 : filters.limit) || !Array.isArray(page.rows) || page.rows.length > (maxBounded ? 2000 : 500) || !Array.isArray(page.columns) || !page.columns.length || page.columns.length > 25 || page.nextCursor !== null && (typeof page.nextCursor !== "string" || !/^(?:[a-f\d]{24}|[po]:[a-f\d]{24}|o:start)$/i.test(page.nextCursor))) throw new Error("Report is incomplete or does not match this branch and page");
   if (complete && (page.nextCursor || page.cursor)) throw Error("Complete report has unreviewed source pages");
   try { new Intl.DateTimeFormat("en-IN", { timeZone: page.timezone }).format(new Date(page.asOf)); } catch { throw new Error("Report timezone needs review"); }
   if (filters.startDate && page.startDate !== filters.startDate || filters.endDate && page.endDate !== filters.endDate || page.rows.some(row => !row || typeof row.id !== "string" || !row.id || Object.values(row).some(value => value !== null && (typeof value !== "string" && typeof value !== "number" || typeof value === "number" && !Number.isSafeInteger(value))))) throw new Error("Report source scope or cell types need review");
@@ -37,6 +76,14 @@ export async function downloadReport(page: PharmacyReportPage, filters: ReportFi
   const response = await api.get(`/pharmacy/reports/${page.kind}/${page.totalScope === "complete" ? "export-complete" : "export"}`, { params: { ...filters, expectedDigest: page.digest }, responseType: "blob" });
   if (!(response.data instanceof Blob) || !String(response.headers["content-type"] || "").startsWith("text/csv") || response.headers["x-report-digest"] !== page.digest) throw new Error("Export does not match the reviewed report page");
   return response.data as Blob;
+}
+export async function downloadGstr1Json(kind: PharmacyReportKind, filters: ReportFilters, expectedDigest: string): Promise<{ blob: Blob; filename: string }> {
+  const response = await api.post("/pharmacy/reports/gstr1/json-export", { kind, filters: { ...filters, expectedDigest } }, { responseType: "blob" });
+  if (!(response.data instanceof Blob) || !String(response.headers["content-type"] || "").startsWith("application/json") || response.headers["x-report-digest"] !== expectedDigest) {
+    throw new Error("GSTR-1 JSON export does not match the reviewed report");
+  }
+  const match = /filename="([^"]+)"/i.exec(String(response.headers["content-disposition"] || ""));
+  return { blob: response.data as Blob, filename: match?.[1] || `GSTR1_${kind}_${filters.endDate || "period"}.json` };
 }
 export async function reportError(failure: unknown) {
   const error = failure as { response?: { data?: unknown }; message?: string }, data = error.response?.data;

@@ -8,28 +8,28 @@ export function pendingCollectionReference(storageKey: string): { key: string; i
   return result;
 }
 
-export type CollectionMethod = "cash" | "upi" | "card";
-export interface CollectionEntry { componentId: string; amountPaise: number; paymentMethod: CollectionMethod; referenceNumber?: string }
+export type CollectionMethod = "cash" | "upi" | "card" | "bank" | "neft_rtgs" | "cheque";
+export interface CollectionEntry { componentId: string; amountPaise: number; paymentMethod: CollectionMethod; referenceNumber?: string; chequeDate?: string; bankName?: string }
 export interface CollectionInput {
   locationId: string; expectedPaymentRevision: number; expectedBalancePaise: number;
   manualConfirmed: true; cashTenderedPaise: number; entries: CollectionEntry[];
 }
 export interface CounterInvoice extends Omit<IssuedPharmacyInvoice, "taxDocument"> {
   taxDocument?: IssuedPharmacyInvoice["taxDocument"];
-  id: string; locationId: string; paymentRevision: number; amountPaid: number; balanceDue: number;
-  creditedPaise?: number; refundedPaise?: number; returnRevision?: number;
+  id: string; locationId: string; invoiceType?: "B2C" | "B2B" | "SEZ" | "EXPORT"; paymentRevision: number; amountPaid: number; balanceDue: number;
+  creditedPaise?: number; refundedPaise?: number; returnRevision?: number; creditAdjustedInPaise?: number; creditAdjustedOutPaise?: number; creditDueAt?: string;
   openingBalanceId?: string;
   openingBalanceSnapshot?: { amountPaise: number; sourceDate: string; sourceReference: string; reviewReference: string; issuer: { legalName: string; address: string; drugLicenceNumbers: string[] } };
 }
 export interface CollectionReceipt {
   receiptId: string; invoiceId: string; invoiceNumber: string; locationId: string; currency: "INR";
-  actorId: string; shiftId: string; drawerCode: string; paidAt: string; collectedPaise: number; paidPaise: number; balancePaise: number; creditedPaise: number;
+  actorId: string; shiftId?: string; drawerCode?: string; paidAt: string; collectedPaise: number; paidPaise: number; balancePaise: number; creditedPaise: number;
   revision: number; cashTenderedPaise: number; cashChangePaise: number;
   status: "paid" | "partially_paid"; evidenceMode: "staff_confirmed_manual" | "provider_verified"; entries: CollectionEntry[];
   providerEvidence?: { intentId: string; paymentId: string; capturedAt: string };
   requestKey?: string;
 }
-export interface InvoiceSummary { id: string; invoiceNumber: string; status: string; totalAmount: number; currency: string; documentVersion?: number; customerSnapshot?: { anonymous: boolean; name?: string } }
+export interface InvoiceSummary { id: string; invoiceNumber: string; status: string; totalAmount: number; currency: string; documentVersion?: number; invoiceType?: "B2C" | "B2B" | "SEZ" | "EXPORT"; placeOfSupply?: string; isInterstate?: boolean; customerSnapshot?: { anonymous: boolean; name?: string } }
 export interface CustomerSale extends InvoiceSummary { issuedAt: string; amountPaid: number; balanceDue: number }
 export async function counterCustomerHistory(customerId: string, locationId: string, cursor?: string, signal?: AbortSignal): Promise<{ items: CustomerSale[]; nextCursor: string | null }> {
   const params = new URLSearchParams({ locationId, customerId });
@@ -43,12 +43,14 @@ export async function counterCustomerHistory(customerId: string, locationId: str
 }
 export function validateCollectionReceipt(value: unknown): CollectionReceipt {
   const result = value as CollectionReceipt | null;
+  const bankOnly = Boolean(result && Array.isArray(result.entries) && result.entries.length > 0 && result.entries.every(entry => ["bank", "neft_rtgs", "cheque"].includes(entry.paymentMethod)));
+  const validDrawer = result && (!result.shiftId && !result.drawerCode ? bankOnly : Boolean(/^[a-f\d]{24}$/i.test(result.shiftId || "") && /^[A-Z0-9][A-Z0-9_-]{0,39}$/.test(result.drawerCode || "")));
   if (!result || [result.receiptId, result.invoiceId, result.invoiceNumber, result.locationId, result.actorId].some(value => typeof value !== "string" || !value) || result.currency !== "INR" ||
-      !/^[a-f\d]{24}$/i.test(result.shiftId || "") || !/^[A-Z0-9][A-Z0-9_-]{0,39}$/.test(result.drawerCode || "") ||
+      !validDrawer ||
       !["paid", "partially_paid"].includes(result.status) || !["staff_confirmed_manual", "provider_verified"].includes(result.evidenceMode) || result.evidenceMode === "provider_verified" && (!result.providerEvidence || !/^pay_[a-zA-Z0-9]+$/.test(result.providerEvidence.paymentId) || !Number.isFinite(Date.parse(result.providerEvidence.capturedAt))) || typeof result.paidAt !== "string" || !Number.isFinite(new Date(result.paidAt).getTime()) ||
       [result.collectedPaise, result.paidPaise, result.balancePaise, result.creditedPaise, result.revision, result.cashTenderedPaise, result.cashChangePaise].some(value => !Number.isSafeInteger(value) || value < 0) ||
       result.collectedPaise <= 0 || result.collectedPaise > result.paidPaise || !Array.isArray(result.entries) || !result.entries.length || result.entries.length > 10 ||
-      result.entries.some(entry => !entry.componentId || !["cash", "upi", "card"].includes(entry.paymentMethod) || !Number.isSafeInteger(entry.amountPaise) || entry.amountPaise <= 0 || entry.paymentMethod !== "cash" && !entry.referenceNumber) ||
+      result.entries.some(entry => !entry.componentId || !["cash", "upi", "card", "bank", "neft_rtgs", "cheque"].includes(entry.paymentMethod) || !Number.isSafeInteger(entry.amountPaise) || entry.amountPaise <= 0 || entry.paymentMethod !== "cash" && !entry.referenceNumber) ||
       new Set(result.entries.map(entry => entry.componentId)).size !== result.entries.length ||
       result.entries.reduce((sum, entry) => sum + entry.amountPaise, 0) !== result.collectedPaise ||
       result.cashTenderedPaise - result.entries.filter(entry => entry.paymentMethod === "cash").reduce((sum, entry) => sum + entry.amountPaise, 0) !== result.cashChangePaise ||

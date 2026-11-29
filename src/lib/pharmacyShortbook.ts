@@ -3,7 +3,7 @@ import type { PurchaseProduct } from "@/services/pharmacyPurchase.service";
 
 export type ShortbookEntry = { id: string; medicineId: string; quantity: number; unitVersion: number; note: string; status: "open" | "resolved"; revision: number; updatedAt: string;
   product: (PurchaseProduct & { stockQuantity: number; rackLocation?: string }) | null };
-export type ShortbookDraftSeed = { lines: Array<{ product: PurchaseProduct; quantity: number }>; notes: string };
+export type ShortbookDraftSeed = { supplierId?: string; purchaseOrderId?: string; lines: Array<{ product: PurchaseProduct; quantity: number }>; notes: string };
 export async function readShortbook(locationId: string, options: { status?: string; cursor?: string; medicineId?: string }, signal: AbortSignal) {
   const response = await api.get(`/pharmacy/shortbook?${new URLSearchParams({ locationId, ...options })}`, { signal }), page = response.data?.data as { items: ShortbookEntry[]; nextCursor: string | null };
   if (!page || !Array.isArray(page.items) || page.items.length > 25 || page.nextCursor !== null && typeof page.nextCursor !== "string" || page.items.some(row => !row || typeof row.id !== "string" || !row.id || typeof row.medicineId !== "string" || !row.medicineId || !Number.isSafeInteger(row.quantity) || row.quantity < 1 || row.quantity > 1_000_000 || !Number.isSafeInteger(row.unitVersion) || row.unitVersion < 1 || !Number.isSafeInteger(row.revision) || row.revision < 1 || !["open", "resolved"].includes(row.status) || typeof row.note !== "string" || row.note.length > 300 || typeof row.updatedAt !== "string" || !Number.isFinite(Date.parse(row.updatedAt)) ||

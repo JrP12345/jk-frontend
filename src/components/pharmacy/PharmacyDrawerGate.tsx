@@ -29,5 +29,5 @@ export function PharmacyDrawerGate({ locationId, onReady, canOpen = false, compa
   return <><Alert variant={error ? "error" : "warning"} title={error ? "Payment drawer could not be checked" : "Open your cash drawer first"}>
     <p>{error || (canOpen ? "Count the cash already in your drawer before recording payments." : "Ask your administrator for drawer access, or open your drawer from Cash drawer and recheck here.")}</p>
     <div className="mt-3 flex flex-wrap gap-2">{canOpen && <Button size="sm" disabled={busy} onClick={() => setOpening(true)}>Open drawer</Button>}<Button size="sm" variant="outline" disabled={busy} onClick={() => { void load(); }}>{busy ? "Checking drawer..." : "Recheck open drawer"}</Button></div>
-  </Alert>{opening && canOpen && <Modal open title="Cash drawer" size="md" onClose={() => { setOpening(false); void load(); }}><PharmacyTill compact locationId={locationId} canOpen={canOpen} canClose={false} canMove={false} /></Modal>}</>;
+  </Alert>{opening && canOpen && <Modal open presentation="sheet" title="Cash drawer" size="md" onClose={() => { setOpening(false); void load(); }}><PharmacyTill compact locationId={locationId} canOpen={canOpen} canClose={false} canMove={false} /></Modal>}</>;
 }

@@ -18,7 +18,7 @@ import { validSingleChoice } from "@/lib/locationWorkflow";
 import { useLatestRead } from "@/hooks/useLatestRead";
 import { useAuthStore } from "@/store/authStore";
 import { useLocationStore, type LocationInfo } from "@/store/locationStore";
-import { Alert, Table, Tabs, Button, Input, Select, useToast, Badge, ConfirmDialog, ChartContainer, DonutChart, DatePicker, Dropdown } from "@/components/ui";
+import { Alert, Table, Tabs, Button, Checkbox, Input, Select, useToast, Badge, ConfirmDialog, ChartContainer, DonutChart, DatePicker, Dropdown } from "@/components/ui";
 import Modal from "@/components/queue/QueueDialog";
 import { PharmacyAlertsCenter } from "@/components/pharmacy/PharmacyAlertsCenter";
 import { PharmacyStockReceipts } from "@/components/pharmacy/PharmacyStockReceipts";
@@ -31,6 +31,7 @@ import { PharmacyPrescriptionRecords } from "@/components/pharmacy/PharmacyPresc
 import { PharmacyCollections } from "@/components/pharmacy/PharmacyCollections";
 import { PharmacyReturns } from "@/components/pharmacy/PharmacyReturns";
 import { PharmacyCounter } from "@/components/pharmacy/PharmacyCounter";
+import { PharmacyWholesaleSale } from "@/components/pharmacy/PharmacyWholesaleSale";
 import { PharmacyProductReview } from "@/components/pharmacy/PharmacyProductReview";
 import { PharmacySaleControls } from "@/components/pharmacy/PharmacySaleControls";
 import { PharmacyDocumentButton } from "@/components/pharmacy/PharmacyDocumentButton";
@@ -45,7 +46,7 @@ import { PharmacyTill } from "@/components/pharmacy/PharmacyTill";
 import { PharmacySkeleton } from "@/components/pharmacy/PharmacySkeleton";
 import { PharmacyFinance } from "@/components/pharmacy/PharmacyFinance";
 import { stockReceiptScope, readStockReceiptReference, subscribeStockReceiptReferences } from "@/lib/pharmacyStockReceipts";
-import { dateLabel, lowStock, money, prepareDispense, readMedicinePage, type Medicine, type PendingPrescription, type DispenseItem } from "@/components/pharmacy/pharmacyWorkspace";
+import { dateLabel, lowStock, money, prepareDispense, readMedicinePage, type Medicine, type PendingPrescription, type DispenseItem, type WholesaleSchemeDefinition } from "@/components/pharmacy/pharmacyWorkspace";
 import styles from "@/components/pharmacy/PharmacyWorkspace.module.css";
 import { playChimeSound } from "@/utils/audioChimes";
 import { parseReceiptPaise } from "@/lib/pharmacyStockReceipts";
@@ -53,11 +54,19 @@ import { RotateCw, Plus, Edit3, Trash2, Phone, Search, Building2, Upload, Clipbo
 import { PharmacyBarcodeScanDialog } from "@/components/pharmacy/PharmacyBarcodeScanDialog";
 import { PharmacyBarcodeStickersModal, type BatchStickerSeed } from "@/components/pharmacy/PharmacyBarcodeStickersModal";
 
-const blankMedicine = () => ({ name: "", genericName: "", batchNumber: "", expiryDate: "", stockQuantity: "0", costPrice: "", price: "", manufacturer: "", strength: "", rackLocation: "", category: "tablet", scheduleType: "general",
+interface SchemeDraft {
+  label: string;
+  buyQuantity: string;
+  freeQuantity: string;
+  unit: "base" | "pack";
+  active: boolean;
+}
+
+const blankMedicine = () => ({ name: "", genericName: "", batchNumber: "", expiryDate: "", stockQuantity: "0", costPrice: "", price: "", wholesaleDefault: "", wholesalePtr: "", wholesalePts: "", wholesaleSchemes: [] as SchemeDraft[], manufacturer: "", strength: "", rackLocation: "", category: "tablet", scheduleType: "general",
   barcodes: "", reorderLevel: "20", hsnCode: "", gstRate: "", baseUnit: "", packUnit: "", unitsPerPack: "", outerPackUnit: "", packsPerOuter: "", supplyBatch: "", supplyExpiry: "", supplyPrecision: "month", supplyMrp: "" });
 const medicineForms = ["tablet", "capsule", "syrup", "injection", "ointment", "drops", "inhaler", "other"];
 const baseUnits = ["tablet", "capsule", "ml", "g", "piece", "dose"], packUnits = ["strip", "box", "bottle", "vial", "tube", "ampoule", "sachet", "pack", "piece"];
-const blankBatch = () => ({ unlinkedInwardReason: "", batchNumber: "", expiryDate: "", quantity: "", purchaseCost: "", sellingPrice: "" });
+const blankBatch = () => ({ unlinkedInwardReason: "", batchNumber: "", expiryDate: "", quantity: "", purchaseCost: "", sellingPrice: "", mrp: "" });
 const message = (error: unknown, fallback: string) => (error as { response?: { data?: { message?: string } } })?.response?.data?.message || fallback;
 
 export default function PharmacyPage() {
@@ -280,6 +289,16 @@ function PharmacyWorkspace({ locationId, locations, onLocationChange, locationEr
   function openMedicine(medicine?: Medicine, initialName = "") {
     setEditingMedicine(medicine || null); setMedicineTab("medicine"); setErrors({});
     setMedicineForm(medicine ? { ...blankMedicine(), name: medicine.name, genericName: medicine.genericName, batchNumber: medicine.batchNumber || "", expiryDate: medicine.expiryDate?.slice(0, 10) || "", stockQuantity: String(medicine.stockQuantity), costPrice: medicine.costPrice === undefined ? "" : String(medicine.costPrice), price: String(medicine.price),
+      wholesaleDefault: medicine.wholesalePricing?.defaultRatePaise === undefined ? "" : String(medicine.wholesalePricing.defaultRatePaise / 100),
+      wholesalePtr: medicine.wholesalePricing?.ptrPaise === undefined ? "" : String(medicine.wholesalePricing.ptrPaise / 100),
+      wholesalePts: medicine.wholesalePricing?.ptsPaise === undefined ? "" : String(medicine.wholesalePricing.ptsPaise / 100),
+      wholesaleSchemes: (medicine.wholesalePricing?.schemes || []).map(scheme => ({
+        label: scheme.label,
+        buyQuantity: String(scheme.buyQuantity),
+        freeQuantity: String(scheme.freeQuantity),
+        unit: scheme.unit || "base",
+        active: scheme.active !== false,
+      })),
       manufacturer: medicine.manufacturer || "", strength: medicine.strength || "", rackLocation: medicine.rackLocation || "", category: medicine.category || "tablet", scheduleType: medicine.scheduleType || "general", barcodes: (medicine.barcodes || []).join(", "), reorderLevel: String(medicine.reorderLevel ?? 20), hsnCode: medicine.hsnCode || "", gstRate: medicine.gstRate === undefined ? "" : String(medicine.gstRate),
       supplyBatch: medicine.billingSupply?.batchNumber || "", supplyExpiry: medicine.billingSupply?.expiry.value || "", supplyPrecision: medicine.billingSupply?.expiry.precision || "month", supplyMrp: medicine.billingSupply ? String(medicine.billingSupply.mrpPaise / 100) : "",
       baseUnit: medicine.unitDefinition?.baseUnit || "", packUnit: medicine.unitDefinition?.packUnit || "", unitsPerPack: medicine.unitDefinition ? String(medicine.unitDefinition.unitsPerPack) : "", outerPackUnit: medicine.unitDefinition?.outerPackUnit || "", packsPerOuter: medicine.unitDefinition?.packsPerOuter ? String(medicine.unitDefinition.packsPerOuter) : "" } : { ...blankMedicine(), name: initialName.slice(0, 200) });
@@ -288,7 +307,7 @@ function PharmacyWorkspace({ locationId, locations, onLocationChange, locationEr
   function openBatch(medicine: Medicine) {
     if (medicine.unitDefinition) { setReceiptTarget(medicine); return; }
     if (pendingStockReceipt) { toast({ title: "Resolve the pending stock receipt before receiving more stock.", variant: "warning" }); return; }
-    setBatchTarget(medicine); setBatchError(""); setBatchForm({ ...blankBatch(), purchaseCost: !canViewCost || medicine.costPrice === undefined ? "" : String(medicine.costPrice), sellingPrice: String(medicine.price) });
+    setBatchTarget(medicine); setBatchError(""); setBatchForm({ ...blankBatch(), purchaseCost: !canViewCost || medicine.costPrice === undefined ? "" : String(medicine.costPrice), sellingPrice: String(medicine.price), mrp: String(medicine.price) });
   }
   function saveMedicine(event: React.FormEvent) {
     event.preventDefault();
@@ -312,10 +331,47 @@ function PharmacyWorkspace({ locationId, locations, onLocationChange, locationEr
     const hasSupply = capabilities?.inventoryMode === "billing_only" || Boolean(medicineForm.supplyBatch || medicineForm.supplyExpiry || medicineForm.supplyMrp);
     const mrpPaise = parseReceiptPaise(medicineForm.supplyMrp);
     if (hasSupply && (!medicineForm.supplyBatch.trim() || !medicineForm.supplyExpiry || mrpPaise === null || mrpPaise < Math.round(retail * 100))) next.supplyMrp = "Record the actual batch, printed expiry and MRP per base unit, at least the selling price.";
+    const wDefault = medicineForm.wholesaleDefault.trim() ? parseReceiptPaise(medicineForm.wholesaleDefault) : undefined;
+    const wPtr = medicineForm.wholesalePtr.trim() ? parseReceiptPaise(medicineForm.wholesalePtr) : undefined;
+    const wPts = medicineForm.wholesalePts.trim() ? parseReceiptPaise(medicineForm.wholesalePts) : undefined;
+    if (wDefault === null || wPtr === null || wPts === null) next.wholesaleDefault = "Wholesale, PTR and PTS rates must be non-negative INR amounts with at most 2 decimals.";
+    const parsedSchemes: WholesaleSchemeDefinition[] = [];
+    const seenSchemeLabels = new Set<string>();
+    for (const draft of medicineForm.wholesaleSchemes) {
+      const label = draft.label.trim();
+      const buyQuantity = Number(draft.buyQuantity);
+      const freeQuantity = Number(draft.freeQuantity);
+      if (
+        !label ||
+        label.length > 40 ||
+        seenSchemeLabels.has(label.toLowerCase()) ||
+        !Number.isSafeInteger(buyQuantity) ||
+        buyQuantity < 1 ||
+        buyQuantity > 1_000_000 ||
+        !Number.isSafeInteger(freeQuantity) ||
+        freeQuantity < 1 ||
+        freeQuantity > 1_000_000 ||
+        !["base", "pack"].includes(draft.unit)
+      ) {
+        next.wholesaleSchemes = "Each scheme needs a unique label (1-40 chars) and whole Buy & Free quantities (1 to 1,000,000).";
+        break;
+      }
+      seenSchemeLabels.add(label.toLowerCase());
+      parsedSchemes.push({ label, buyQuantity, freeQuantity, unit: draft.unit, active: draft.active });
+    }
+    const hadPreviousSchemes = Boolean(editingMedicine?.wholesalePricing?.schemes?.length);
+    const wholesalePricing = (wDefault !== undefined || wPtr !== undefined || wPts !== undefined || parsedSchemes.length > 0 || hadPreviousSchemes)
+      ? {
+          ...(wDefault !== undefined ? { defaultRatePaise: wDefault } : {}),
+          ...(wPtr !== undefined ? { ptrPaise: wPtr } : {}),
+          ...(wPts !== undefined ? { ptsPaise: wPts } : {}),
+          ...(parsedSchemes.length > 0 || hadPreviousSchemes ? { schemes: parsedSchemes } : {}),
+        }
+      : undefined;
     setErrors(next);
     if (Object.keys(next).length) { setMedicineTab(next.name || next.genericName || next.batchNumber || next.expiryDate ? "medicine" : next.unitsPerPack || next.barcodes || next.hsnCode || next.gstRate ? "units" : "stock"); return; }
     const payload = { name: medicineForm.name.trim(), genericName: medicineForm.genericName.trim(), ...(medicineForm.batchNumber ? { batchNumber: medicineForm.batchNumber.trim() } : {}), ...(medicineForm.expiryDate ? { expiryDate: medicineForm.expiryDate } : {}),
-      stockQuantity: quantity, ...(canViewCost && medicineForm.costPrice.trim() ? { costPrice: cost } : {}), price: retail, locationId: editingMedicine?.locationId || locationId,
+      stockQuantity: quantity, ...(canViewCost && medicineForm.costPrice.trim() ? { costPrice: cost } : {}), price: retail, ...(wholesalePricing ? { wholesalePricing } : {}), locationId: editingMedicine?.locationId || locationId,
       manufacturer: medicineForm.manufacturer.trim(), strength: medicineForm.strength.trim(), rackLocation: medicineForm.rackLocation.trim(), category: medicineForm.category, scheduleType: medicineForm.scheduleType, reorderLevel, barcodes,
       ...(hasSupply ? { billingSupply: { batchNumber: medicineForm.supplyBatch.trim(), expiry: { precision: medicineForm.supplyPrecision, value: medicineForm.supplyExpiry }, mrpPaise } } : {}),
       ...(medicineForm.hsnCode ? { hsnCode: medicineForm.hsnCode } : {}), ...(medicineForm.gstRate.trim() ? { gstRate: Number(medicineForm.gstRate) } : {}),
@@ -325,8 +381,10 @@ function PharmacyWorkspace({ locationId, locations, onLocationChange, locationEr
   function saveBatch(event: React.FormEvent) {
     event.preventDefault(); if (!batchTarget || pendingStockReceipt) return;
     const quantity = Number(batchForm.quantity), cost = Number(batchForm.purchaseCost), price = Number(batchForm.sellingPrice);
-    if (batchForm.unlinkedInwardReason.trim().length < 3 || !batchForm.batchNumber.trim() || !Number.isFinite(new Date(batchForm.expiryDate).getTime()) || !Number.isSafeInteger(quantity) || quantity <= 0 || !batchForm.purchaseCost || !batchForm.sellingPrice || !Number.isFinite(cost) || !Number.isFinite(price) || cost < 0 || price < 0) { setBatchError("Enter a batch number, valid expiry date, whole quantity, non-negative prices and an unlinked inward reason."); return; }
-    void commit("batch", () => api.post("/pharmacy/batches", { medicineId: batchTarget.id, locationId: batchTarget.locationId, unlinkedInwardReason: batchForm.unlinkedInwardReason.trim(), batchNumber: batchForm.batchNumber.trim(), expiryDate: batchForm.expiryDate, quantity, purchaseCost: cost, sellingPrice: price }), "Batch stock added", () => setBatchTarget(null));
+    const hasMrp = batchForm.mrp.trim().length > 0;
+    const mrp = hasMrp ? Number(batchForm.mrp) : undefined;
+    if (batchForm.unlinkedInwardReason.trim().length < 3 || !batchForm.batchNumber.trim() || !Number.isFinite(new Date(batchForm.expiryDate).getTime()) || !Number.isSafeInteger(quantity) || quantity <= 0 || !batchForm.purchaseCost || !batchForm.sellingPrice || !Number.isFinite(cost) || !Number.isFinite(price) || cost < 0 || price < 0 || (hasMrp && (!Number.isFinite(mrp) || mrp! < price))) { setBatchError("Enter a batch number, valid expiry date, whole quantity, non-negative prices (MRP >= selling price) and an unlinked inward reason."); return; }
+    void commit("batch", () => api.post("/pharmacy/batches", { medicineId: batchTarget.id, locationId: batchTarget.locationId, unlinkedInwardReason: batchForm.unlinkedInwardReason.trim(), batchNumber: batchForm.batchNumber.trim(), expiryDate: batchForm.expiryDate, quantity, purchaseCost: cost, sellingPrice: price, ...(mrp !== undefined ? { mrp } : {}) }), "Batch stock added", () => setBatchTarget(null));
   }
   async function openDispense(group: PendingPrescription) {
     if (readDispenseReference(referenceScope)) return;
@@ -414,11 +472,12 @@ function PharmacyWorkspace({ locationId, locations, onLocationChange, locationEr
     ...((canCatalog || canReceive || Boolean(medicine.barcodes?.length)) ? [{ label: "Print barcode stickers", icon: <Barcode size={16} />, onClick: () => setStickerSeeds([{ medicineId: medicine.id }]) }] : []),
     ...(canCatalog ? [{ label: "Archive medicine", icon: <Trash2 size={16} />, variant: "danger" as const, onClick: () => setDeleting(medicine) }] : []),
   ];
-  const canFinance = Boolean(capabilities?.actions.viewSettlements || capabilities?.actions.viewPurchases && capabilities.actions.processReturn);
+  const canFinance = Boolean(capabilities?.actions.viewSettlements || capabilities?.actions.viewWholesale || capabilities?.actions.sellWholesale || capabilities?.actions.viewPurchases && capabilities.actions.processReturn);
   const canRecords = Boolean(capabilities?.actions.readRegister || capabilities?.actions.readFiles);
   const requestedRecordsSubTab = activeTab === "files" ? "files" : "register";
   const resolvedRecordsTab = capabilities?.actions.readRegister && capabilities?.actions.readFiles ? "Prescription records" : capabilities?.actions.readRegister ? "Prescription registers" : "Prescription files";
-  const activeView = (activeTab === "staff-guide" ? true : activeTab === "alerts" && capabilities?.inventoryMode === "billing_only" ? false : activeTab === "files" || activeTab === "register" ? canRecords : activeTab === "external-prescriptions" ? capabilities?.actions.viewExternalPrescriptions : activeTab === "transfers" ? capabilities?.actions.transferStock && capabilities?.actions.viewCost : ["reports", "daily"].includes(activeTab) ? capabilities?.actions.viewReports : activeTab === "till" ? capabilities?.actions.viewTill : activeTab === "finance" ? canFinance : activeTab === "returns" ? capabilities?.actions.viewReturns : activeTab === "counter" ? capabilities?.actions.sell : activeTab === "pickups" || activeTab === "sales" ? capabilities?.actions.viewSales : activeTab === "purchases" ? capabilities?.actions.viewPurchases : activeTab === "dispensing" ? capabilities?.actions.viewRxQueue : capabilities?.actions.viewStock) ? (activeTab === "files" ? "register" : activeTab) : capabilities?.actions.viewStock ? "inventory" : capabilities?.actions.viewExternalPrescriptions ? "external-prescriptions" : capabilities?.actions.viewRxQueue ? "dispensing" : capabilities?.actions.viewPurchases ? "purchases" : capabilities?.actions.sell ? "counter" : capabilities?.actions.viewSales ? "sales" : capabilities?.actions.viewReturns ? "returns" : canFinance ? "finance" : capabilities?.actions.viewTill ? "till" : capabilities?.actions.viewReports ? "reports" : canRecords ? "register" : "transfers";
+  const canWholesale = Boolean(capabilities?.wholesaleEnabled && (capabilities?.actions.viewWholesale || capabilities?.actions.sellWholesale));
+  const activeView = (activeTab === "staff-guide" ? true : activeTab === "wholesale-sale" ? canWholesale : activeTab === "alerts" && capabilities?.inventoryMode === "billing_only" ? false : activeTab === "files" || activeTab === "register" ? canRecords : activeTab === "external-prescriptions" ? capabilities?.actions.viewExternalPrescriptions : activeTab === "transfers" ? capabilities?.actions.transferStock && capabilities?.actions.viewCost : ["reports", "daily"].includes(activeTab) ? capabilities?.actions.viewReports : activeTab === "till" ? capabilities?.actions.viewTill : activeTab === "finance" ? canFinance : activeTab === "returns" ? capabilities?.actions.viewReturns : activeTab === "counter" ? capabilities?.actions.sell : activeTab === "pickups" || activeTab === "sales" ? capabilities?.actions.viewSales : activeTab === "purchases" ? capabilities?.actions.viewPurchases : activeTab === "dispensing" ? capabilities?.actions.viewRxQueue : capabilities?.actions.viewStock) ? (activeTab === "files" ? "register" : activeTab) : capabilities?.actions.viewStock ? "inventory" : capabilities?.actions.viewExternalPrescriptions ? "external-prescriptions" : capabilities?.actions.viewRxQueue ? "dispensing" : capabilities?.actions.viewPurchases ? "purchases" : capabilities?.actions.sell ? "counter" : canWholesale ? "wholesale-sale" : capabilities?.actions.viewSales ? "sales" : capabilities?.actions.viewReturns ? "returns" : canFinance ? "finance" : capabilities?.actions.viewTill ? "till" : capabilities?.actions.viewReports ? "reports" : canRecords ? "register" : "transfers";
   const workspaceNav = useWorkspacePageNavigation();
   const compactWorkspace = user?.workspaceProfile === "pharmacy" || counterOnly;
   const suppressGlobalHeading = compactWorkspace || Boolean(workspaceNav);
@@ -457,7 +516,7 @@ function PharmacyWorkspace({ locationId, locations, onLocationChange, locationEr
     </header>
     {locationContext}
     </div>}
-    <Modal open={importOpen && Boolean(capabilities?.importKinds?.length)} onClose={() => setImportOpen(false)} title="Reviewed pharmacy import" size="lg" bodyClassName={styles.dialog}>
+    <Modal open={importOpen && Boolean(capabilities?.importKinds?.length)} presentation="sheet" onClose={() => setImportOpen(false)} title="Reviewed pharmacy import" size="lg" bodyClassName={styles.dialog}>
       {importOpen && capabilities?.importKinds?.length && <PharmacyImports locationId={locationId} allowedKinds={capabilities.importKinds} onCommitted={() => { void fetchData(); }} />}
     </Modal>
     {catalogueOpen && canCreate && locationId && <PharmacyCatalogueDiscovery inventoryMode={capabilities?.inventoryMode || "tracked"} locationId={locationId} onClose={() => setCatalogueOpen(false)} onAdded={() => { setCatalogueOpen(false); void fetchData(); }} onCreateLocal={() => { setCatalogueOpen(false); openMedicine(); }} onImportLocal={capabilities?.importKinds?.includes("catalogue") ? () => { setCatalogueOpen(false); setImportOpen(true); } : undefined} />}
@@ -465,6 +524,9 @@ function PharmacyWorkspace({ locationId, locations, onLocationChange, locationEr
     {capabilityError && <Alert variant="error" title="Pharmacy access unavailable" action={<Button size="sm" variant="outline" onClick={fetchData}>Retry access check</Button>}>{capabilityError}</Alert>}
     {capabilities && user?.workspaceProfile === "pharmacy" && user.role === "pharmacist" && !hasAnyPermission(user, "PHARMACY_SELL", "MANAGE_ORGANIZATION") && <Alert variant="info" title="Counter sales access is not assigned">Your current role provides inventory access. Ask the owner to assign a counter sales role in Roles & permissions if you work at the sales counter.</Alert>}
     {capabilities && !capabilities.enabled && <Alert variant="warning" title="Pharmacy is disabled here">Authorized stock and history remain available. New stock changes and prescription supply are disabled.</Alert>}
+    {capabilities && capabilities.enabled && capabilities.retailEnabled === false && (
+      <Alert variant="info" title="Distributor-only mode">Retail POS counter and clinical prescription dispensing are disabled for this branch. B2B wholesale billing, procurement and stock transfers remain active.</Alert>
+    )}
     {capabilities && !capabilities.moduleEnabled && <Alert variant="warning" title="Pharmacy module disabled">Contact your organization administrator about module availability.</Alert>}
     {capabilities?.commercialEntitlement === "unavailable" && <Alert variant="warning" title="Pharmacy product unavailable">An active pharmacy product at this branch is required for new sales and stock receipts. Authorized records, recovery, collections, returns and reports remain available. Contact your organization administrator to review the subscription.</Alert>}
     <PharmacyStockReceipts medicine={receiptTarget} locationId={locationId} canReceive={canReceive} canRecover={Boolean(capabilities?.actions.readMovements)} onClose={() => setReceiptTarget(null)} onCommitted={() => { void fetchData(); }} onPrintStickers={seed => setStickerSeeds([seed])} />
@@ -482,7 +544,7 @@ function PharmacyWorkspace({ locationId, locations, onLocationChange, locationEr
     </div>}><p>{recoveryMessage || "Checking the existing dispense before allowing another bill."}</p><p className={styles.reference}>Reference: {pendingDispenseKey}</p></Alert>)}
     {catalogError && activeTab === "dispensing" && <Alert variant="error" title="Inventory unavailable" action={<Button size="sm" variant="outline" onClick={fetchData}>Retry inventory</Button>}>{catalogError}</Alert>}
 
-    {locationId && capabilities && <PharmacyNavigation toolbarContext={suppressGlobalHeading && activeView !== "counter" && (!["sales", "inventory", "pickups", "alerts", "returns", "daily", "reports", "purchases", "till", "finance", "transfers", "register", "files", "external-prescriptions"].includes(activeView) || locations.length > 1) ? locationContext : undefined} toolbarActions={suppressGlobalHeading && !["counter", "sales", "inventory", "pickups", "alerts", "returns", "daily", "reports", "purchases", "till", "finance", "transfers", "register", "files", "external-prescriptions"].includes(activeView) ? <>{stockTools}{refreshAction}</> : undefined} compact={compactWorkspace} className={styles.tabs} variant="pills" activeTab={activeView} onChange={setActiveTab} scrollActiveIntoView={false} tabs={[
+    {locationId && capabilities && <PharmacyNavigation toolbarContext={suppressGlobalHeading && activeView !== "counter" && (!["sales", "inventory", "wholesale-sale", "pickups", "alerts", "returns", "daily", "reports", "purchases", "till", "finance", "transfers", "register", "files", "external-prescriptions"].includes(activeView) || locations.length > 1) ? locationContext : undefined} toolbarActions={suppressGlobalHeading && !["counter", "wholesale-sale", "sales", "inventory", "pickups", "alerts", "returns", "daily", "reports", "purchases", "till", "finance", "transfers", "register", "files", "external-prescriptions"].includes(activeView) ? <>{stockTools}{refreshAction}</> : undefined} compact={compactWorkspace} className={styles.tabs} variant="pills" activeTab={activeView} onChange={setActiveTab} scrollActiveIntoView={false} tabs={[
       { id: "inventory", label: capabilities.inventoryMode === "billing_only" ? "Catalogue" : "Inventory", badge: catalogLoaded ? catalogTotal ?? medicines.length : undefined, content: inventory },
       { id: "dispensing", label: "Dispense", badge: locationId && pendingLoaded ? pending.length : undefined, content: dispensing },
       { id: "alerts", label: "Alerts", content: <PharmacyAlertsCenter toolbarActions={suppressGlobalHeading ? <><div className="hidden items-center gap-2 md:flex">{stockTools}{refreshAction}</div><div className="md:hidden"><Dropdown align="right" trigger={<Button size="xs" variant="ghost" aria-label="Stock and expiry actions"><Plus size={16} aria-hidden="true" /></Button>} items={[
@@ -496,16 +558,17 @@ function PharmacyWorkspace({ locationId, locations, onLocationChange, locationEr
       { id: "daily", label: "Daily overview", content: <PharmacyDailyOverview locationId={locationId} canViewStock={Boolean(capabilities?.actions.viewStock && capabilities?.inventoryMode !== "billing_only")} canViewDrawer={Boolean(capabilities?.actions.viewTill)} onStock={() => setActiveTab("alerts")} onDrawer={() => setActiveTab("till")} onReport={(kind, date) => { setReportSeed({ kind, date }); setActiveTab("reports"); }} /> },
       { id: "reports", label: "Reports & exports", content: <PharmacyReports locationId={locationId} initial={reportSeed} /> },
       { id: "till", label: "Cash drawer", content: <PharmacyTill locationId={locationId} canOpen={Boolean(capabilities?.actions.openTill)} canClose={Boolean(capabilities?.actions.closeTill)} canMove={Boolean(capabilities?.actions.moveTillCash)} compact={user?.workspaceProfile === "pharmacy" || counterOnly} /> },
-      { id: "finance", label: "Finance & dues", content: <PharmacyFinance initialReturn={supplierReturnTarget} locationId={locationId} canViewSuppliers={Boolean(capabilities?.actions.viewPurchases)} canViewCustomers={Boolean(capabilities?.actions.viewReturns)} canSettle={Boolean(capabilities?.actions.settle)} canReturn={Boolean(capabilities?.actions.processReturn)} canCollect={Boolean(capabilities?.actions.collect)} canViewSales={Boolean(capabilities?.actions.viewSales)} canOpening={Boolean(capabilities?.actions.openingBalances)} /> },
+      { id: "finance", label: "Finance & dues", content: <PharmacyFinance initialReturn={supplierReturnTarget} locationId={locationId} canViewSuppliers={Boolean(capabilities?.actions.viewPurchases)} canViewCustomers={Boolean(capabilities?.actions.viewReturns || capabilities?.actions.viewSettlements || capabilities?.actions.viewWholesale || capabilities?.actions.sellWholesale)} canSettle={Boolean(capabilities?.actions.settle)} canReturn={Boolean(capabilities?.actions.processReturn)} canCollect={Boolean(capabilities?.actions.collect)} canViewSales={Boolean(capabilities?.actions.viewSales)} canOpening={Boolean(capabilities?.actions.openingBalances)} /> },
       { id: "transfers", label: "Stock transfers", content: <PharmacyTransfers locationId={locationId} locations={locations} canStart={Boolean(capabilities?.enabled && capabilities.commercialEntitlement !== "unavailable")} /> },
       { id: "register", label: resolvedRecordsTab, content: <PharmacyPrescriptionRecords locationId={locationId} canReadRegister={Boolean(capabilities?.actions.readRegister)} canExportRegister={Boolean(capabilities.actions.exportRegister)} canReadFiles={Boolean(capabilities?.actions.readFiles)} canManageFiles={Boolean(capabilities.actions.manageRecords)} initialTab={requestedRecordsSubTab} /> },
       { id: "external-prescriptions", label: "Outside prescriptions", content: <PharmacyExternalPrescriptions locationId={locationId} inventoryMode={capabilities.inventoryMode || "tracked"} canSupply={Boolean(capabilities.actions.externalDispense)} canSell={Boolean(capabilities.actions.sell)} canCollect={Boolean(capabilities.actions.collect)} canOpenTill={Boolean(capabilities.actions.openTill)} canViewSales={Boolean(capabilities.actions.viewSales)} /> },
       { id: "pickups", label: "Medicine pickups", content: <PharmacyPickups onPrepare={row => { setPickupDraft(row); setActiveTab("counter"); }} onResolveBill={capabilities?.actions.viewReturns ? id => { setReturnInvoice(id); setActiveTab("returns"); } : undefined} locationId={locationId} canPrepare={Boolean(capabilities?.actions.sell)} canCollect={Boolean(capabilities?.actions.collect)} canOpenTill={Boolean(capabilities?.actions.openTill)} /> },
       { id: "sales", label: "Sales & collections", content: <PharmacyCollections locationId={locationId} canCollect={Boolean(capabilities?.actions.collect)} canOpenTill={Boolean(capabilities?.actions.openTill)} onNewSale={capabilities?.actions.sell ? () => setActiveTab("counter") : undefined} /> },
+      { id: "wholesale-sale", label: "Wholesale sale", content: <PharmacyWholesaleSale key={`${scope}:${locationId}:${capabilities.inventoryMode || "tracked"}`} locationId={locationId} organizationId={capabilities.organizationId || user?.organization_id} inventoryMode={capabilities.inventoryMode || "tracked"} canViewCost={Boolean(capabilities?.actions.viewCost)} canOverridePrice={Boolean(capabilities?.actions.overrideWholesalePrice)} canSellWholesale={Boolean(capabilities?.actions.sellWholesale)} canManageParties={Boolean(capabilities?.actions.manageWholesaleParties)} canCollect={Boolean(capabilities?.actions.collect)} canOpenTill={Boolean(capabilities?.actions.openTill)} canViewSales={Boolean(capabilities?.actions.viewSales)} canOverrideCredit={Boolean(capabilities?.actions.overrideCreditPolicy || hasAnyPermission(user, "MANAGE_ORGANIZATION"))} /> },
       { id: "staff-guide", label: "Staff guide", content: <PharmacyStaffGuide capabilities={capabilities} onNavigate={setActiveTab} /> },
-    ].filter(tab => tab.id === "staff-guide" ? true : tab.id === "alerts" && capabilities?.inventoryMode === "billing_only" ? false : tab.id === "register" ? canRecords : tab.id === "external-prescriptions" ? capabilities?.actions.viewExternalPrescriptions : tab.id === "transfers" ? capabilities?.actions.transferStock && capabilities?.actions.viewCost : ["reports", "daily"].includes(tab.id) ? capabilities?.actions.viewReports : tab.id === "till" ? capabilities?.actions.viewTill : tab.id === "finance" ? canFinance : tab.id === "returns" ? capabilities?.actions.viewReturns : tab.id === "counter" ? capabilities?.actions.sell : tab.id === "pickups" || tab.id === "sales" ? capabilities?.actions.viewSales : tab.id === "purchases" ? capabilities?.actions.viewPurchases : tab.id === "dispensing" ? capabilities?.actions.viewRxQueue : capabilities?.actions.viewStock)} />}
+    ].filter(tab => tab.id === "staff-guide" ? true : tab.id === "wholesale-sale" ? canWholesale : tab.id === "alerts" && capabilities?.inventoryMode === "billing_only" ? false : tab.id === "register" ? canRecords : tab.id === "external-prescriptions" ? capabilities?.actions.viewExternalPrescriptions : tab.id === "transfers" ? capabilities?.actions.transferStock && capabilities?.actions.viewCost : ["reports", "daily"].includes(tab.id) ? capabilities?.actions.viewReports : tab.id === "till" ? capabilities?.actions.viewTill : tab.id === "finance" ? canFinance : tab.id === "returns" ? capabilities?.actions.viewReturns : tab.id === "counter" ? capabilities?.actions.sell : tab.id === "pickups" || tab.id === "sales" ? capabilities?.actions.viewSales : tab.id === "purchases" ? capabilities?.actions.viewPurchases : tab.id === "dispensing" ? capabilities?.actions.viewRxQueue : capabilities?.actions.viewStock)} />}
 
-    <Modal open={medicineOpen} onClose={() => setMedicineOpen(false)} busy={busy === "medicine"} title={editingMedicine ? "Edit medicine" : "Add medicine"} description={editingMedicine?.name || selectedLocation?.name} size="lg" bodyClassName={styles.dialog} footer={<><Button variant="outline" size="sm" disabled={Boolean(busy)} onClick={() => setMedicineOpen(false)}>Cancel</Button><Button size="sm" type="submit" form="medicine-form" loading={busy === "medicine"}>Save medicine</Button></>}>
+    <Modal open={medicineOpen} presentation="sheet" onClose={() => setMedicineOpen(false)} busy={busy === "medicine"} title={editingMedicine ? "Edit medicine" : "Add medicine"} description={editingMedicine?.name || selectedLocation?.name} size="lg" bodyClassName={styles.dialog} footer={<><Button variant="outline" size="sm" disabled={Boolean(busy)} onClick={() => setMedicineOpen(false)}>Cancel</Button><Button size="sm" type="submit" form="medicine-form" loading={busy === "medicine"}>Save medicine</Button></>}>
       <form id="medicine-form" onSubmit={saveMedicine} noValidate>
         <Tabs variant="pills" activeTab={medicineTab} onChange={setMedicineTab} scrollActiveIntoView={false} tabs={[{ id: "medicine", label: "Medicine" }, { id: "stock", label: "Stock & pricing" }, { id: "units", label: "Units & codes" }]} />
         <fieldset disabled={Boolean(busy)} className={styles.form} hidden={medicineTab !== "medicine"}>
@@ -519,6 +582,140 @@ function PharmacyWorkspace({ locationId, locations, onLocationChange, locationEr
         </fieldset>
         <fieldset disabled={Boolean(busy)} className={styles.form} hidden={medicineTab !== "stock"}>
           <div className={styles.fieldGrid}>{editingMedicine && canViewCost && <Input label="Purchase cost *" type="number" inputMode="decimal" step="0.01" value={medicineForm.costPrice} onChange={event => setMedicineForm({ ...medicineForm, costPrice: event.target.value })} error={errors.costPrice} />}<Input label="Retail price *" type="number" min="0" inputMode="decimal" step="0.01" value={medicineForm.price} onChange={event => setMedicineForm({ ...medicineForm, price: event.target.value })} error={errors.price} required /></div>
+          {(capabilities?.wholesaleEnabled || editingMedicine?.wholesalePricing) && (<>
+          {(() => {
+            const baseLabel = medicineForm.baseUnit || "base unit";
+            const rateUnitSuffix = `INR / ${baseLabel}`;
+            const packCount = Number(medicineForm.unitsPerPack);
+            const showPackPreview = Boolean(medicineForm.packUnit && medicineForm.baseUnit && Number.isSafeInteger(packCount) && packCount > 1);
+            const gstPct = Number(medicineForm.gstRate);
+            const gstMultiplier = Number.isFinite(gstPct) && gstPct > 0 ? 1 + gstPct / 100 : 1;
+            const rawRates: Array<[string, number | null]> = [
+              ["Default", parseReceiptPaise(medicineForm.wholesaleDefault)],
+              ["PTR", parseReceiptPaise(medicineForm.wholesalePtr)],
+              ["PTS", parseReceiptPaise(medicineForm.wholesalePts)],
+            ];
+            const rateEntries = rawRates.filter((entry): entry is [string, number] => entry[1] !== null && entry[1] > 0);
+            const supplyMrpPaise = parseReceiptPaise(medicineForm.supplyMrp);
+            const mrpCheck = supplyMrpPaise ?? parseReceiptPaise(medicineForm.price);
+            const mrpCheckLabel = supplyMrpPaise !== null ? "captured MRP" : "retail price";
+            const highRateEntry = mrpCheck && mrpCheck > 0
+              ? rateEntries.find(([, paise]) => Math.round(paise * gstMultiplier) > mrpCheck)
+              : undefined;
+            return (
+              <div className="space-y-2">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <Input label={`Default wholesale rate (${rateUnitSuffix})`} type="number" min="0" inputMode="decimal" step="0.01" value={medicineForm.wholesaleDefault} error={errors.wholesaleDefault} onChange={event => setMedicineForm({ ...medicineForm, wholesaleDefault: event.target.value })} />
+                  <Input label={`PTR rate (${rateUnitSuffix})`} type="number" min="0" inputMode="decimal" step="0.01" value={medicineForm.wholesalePtr} onChange={event => setMedicineForm({ ...medicineForm, wholesalePtr: event.target.value })} />
+                  <Input label={`PTS rate (${rateUnitSuffix})`} type="number" min="0" inputMode="decimal" step="0.01" value={medicineForm.wholesalePts} onChange={event => setMedicineForm({ ...medicineForm, wholesalePts: event.target.value })} />
+                </div>
+                <p className="text-[11px] leading-relaxed text-text-secondary">
+                  Wholesale rates are exclusive of GST per {baseLabel}.
+                  {showPackPreview && rateEntries.length > 0 && (
+                    <>
+                      {" "}1 {medicineForm.packUnit} ({packCount} {baseLabel}):{" "}
+                      {rateEntries.map(([name, paise]) => `${name} ${money((paise * packCount) / 100)}${gstMultiplier > 1 ? ` (${money((paise * packCount * gstMultiplier) / 100)} incl. ${gstPct}% GST)` : ""}`).join(" · ")}.
+                    </>
+                  )}
+                </p>
+                {highRateEntry && (
+                  <p role="alert" className="text-[11px] font-medium text-warning-text">
+                    {highRateEntry[0]} incl. GST ({money((highRateEntry[1] * gstMultiplier) / 100)}/{baseLabel}) exceeds {mrpCheckLabel} ({money(mrpCheck! / 100)}/{baseLabel}); verify batch MRP allows this rate.
+                  </p>
+                )}
+              </div>
+            );
+          })()}
+              <div className="space-y-2 rounded-lg border border-border/70 p-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <strong className="text-xs font-semibold text-text">Wholesale trade schemes</strong>
+                    <p className="text-[11px] text-text-secondary">Same-product free goods schemes (e.g. 10+2).</p>
+                  </div>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={medicineForm.wholesaleSchemes.length >= 10}
+                    onClick={() => setMedicineForm({
+                      ...medicineForm,
+                      wholesaleSchemes: [...medicineForm.wholesaleSchemes, { label: "", buyQuantity: "10", freeQuantity: "1", unit: "base", active: true }],
+                    })}
+                  >
+                    + Add scheme
+                  </Button>
+                </div>
+                {medicineForm.wholesaleSchemes.map((scheme, index) => (
+                  <div key={index} className="grid grid-cols-2 gap-2 border-t border-border/50 pt-2 sm:grid-cols-6 sm:items-end">
+                    <Input
+                      size="sm"
+                      label="Label"
+                      maxLength={40}
+                      placeholder="e.g. 10+2"
+                      value={scheme.label}
+                      onChange={event => setMedicineForm({
+                        ...medicineForm,
+                        wholesaleSchemes: medicineForm.wholesaleSchemes.map((item, idx) => idx === index ? { ...item, label: event.target.value } : item),
+                      })}
+                    />
+                    <Input
+                      size="sm"
+                      label="Buy qty"
+                      type="number"
+                      min="1"
+                      step="1"
+                      value={scheme.buyQuantity}
+                      onChange={event => setMedicineForm({
+                        ...medicineForm,
+                        wholesaleSchemes: medicineForm.wholesaleSchemes.map((item, idx) => idx === index ? { ...item, buyQuantity: event.target.value } : item),
+                      })}
+                    />
+                    <Input
+                      size="sm"
+                      label="Free qty"
+                      type="number"
+                      min="1"
+                      step="1"
+                      value={scheme.freeQuantity}
+                      onChange={event => setMedicineForm({
+                        ...medicineForm,
+                        wholesaleSchemes: medicineForm.wholesaleSchemes.map((item, idx) => idx === index ? { ...item, freeQuantity: event.target.value } : item),
+                      })}
+                    />
+                    <Select
+                      size="sm"
+                      label="Scheme unit"
+                      value={scheme.unit}
+                      onChange={event => setMedicineForm({
+                        ...medicineForm,
+                        wholesaleSchemes: medicineForm.wholesaleSchemes.map((item, idx) => idx === index ? { ...item, unit: event.target.value as "base" | "pack" } : item),
+                      })}
+                      options={[{ value: "base", label: medicineForm.baseUnit || "base" }, { value: "pack", label: medicineForm.packUnit || "pack" }]}
+                    />
+                    <Checkbox
+                      label="Active"
+                      checked={scheme.active}
+                      onChange={event => setMedicineForm({
+                        ...medicineForm,
+                        wholesaleSchemes: medicineForm.wholesaleSchemes.map((item, idx) => idx === index ? { ...item, active: event.target.checked } : item),
+                      })}
+                    />
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => setMedicineForm({
+                        ...medicineForm,
+                        wholesaleSchemes: medicineForm.wholesaleSchemes.filter((_, idx) => idx !== index),
+                      })}
+                    >
+                      Remove
+                    </Button>
+                  </div>
+                ))}
+                {errors.wholesaleSchemes && <p className="text-xs text-danger-text">{errors.wholesaleSchemes}</p>}
+              </div>
+          </>)}
           {capabilities?.inventoryMode !== "billing_only" && <div className={styles.fieldGrid}><Input label="Stock quantity" type="number" value={medicineForm.stockQuantity} readOnly /><Input label="Reorder level *" type="number" min="0" step="1" value={medicineForm.reorderLevel} onChange={event => setMedicineForm({ ...medicineForm, reorderLevel: event.target.value })} error={errors.reorderLevel} /></div>}
           {(capabilities?.inventoryMode === "billing_only" || editingMedicine?.billingSupply) && <fieldset className={styles.form}><legend>Billing-only supply details</legend><p className={styles.meta}>Record the batch on the goods being supplied. Update these details when the supplied batch changes. This creates no stock receipt.</p><Input label="Supply batch number" maxLength={100} value={medicineForm.supplyBatch} onChange={event => setMedicineForm({ ...medicineForm, supplyBatch: event.target.value })} /><Select label="Printed expiry precision" value={medicineForm.supplyPrecision} onChange={event => setMedicineForm({ ...medicineForm, supplyPrecision: event.target.value, supplyExpiry: "" })} options={[{ value: "month", label: "Month" }, { value: "day", label: "Day" }]} /><DatePicker label="Printed supply expiry" mode={medicineForm.supplyPrecision === "month" ? "month" : "date"} value={medicineForm.supplyExpiry} onChange={value => setMedicineForm({ ...medicineForm, supplyExpiry: value })} /><Input label="MRP per base unit (INR)" inputMode="decimal" value={medicineForm.supplyMrp} error={errors.supplyMrp} onChange={event => setMedicineForm({ ...medicineForm, supplyMrp: event.target.value })} /></fieldset>}
           <Input label="Rack / shelf (optional)" maxLength={60} value={medicineForm.rackLocation} onChange={event => setMedicineForm({ ...medicineForm, rackLocation: event.target.value })} placeholder="e.g. A3 / Shelf 2" />
@@ -546,10 +743,10 @@ function PharmacyWorkspace({ locationId, locations, onLocationChange, locationEr
         </fieldset>
       </form>
     </Modal>
-    <Modal open={Boolean(batchTarget)} onClose={() => setBatchTarget(null)} busy={busy === "batch"} title="Add batch" description={batchTarget?.name} size="md" bodyClassName={styles.dialog} footer={<><Button size="sm" variant="outline" disabled={Boolean(busy)} onClick={() => setBatchTarget(null)}>Cancel</Button><Button size="sm" form="batch-form" type="submit" loading={busy === "batch"}>Save batch</Button></>}>
-      <form id="batch-form" onSubmit={saveBatch} noValidate className={styles.form}>{batchError && <Alert variant="error" title="Check batch details">{batchError}</Alert>}<fieldset disabled={Boolean(busy)} className={styles.form}><div className={styles.fieldGrid}><Input label="Batch number *" value={batchForm.batchNumber} onChange={event => setBatchForm({ ...batchForm, batchNumber: event.target.value })} required /><DatePicker label="Expiry date *"  value={batchForm.expiryDate} onChange={value => setBatchForm({ ...batchForm, expiryDate: value })} required /></div><Input label="Unlinked inward reason *" maxLength={200} value={batchForm.unlinkedInwardReason} onChange={event => setBatchForm({ ...batchForm, unlinkedInwardReason: event.target.value })} required /><Input label="Quantity received *" type="number" min="1" step="1" inputMode="numeric" value={batchForm.quantity} onChange={event => setBatchForm({ ...batchForm, quantity: event.target.value })} required /><div className={styles.fieldGrid}><Input label="Purchase cost *" type="number" min="0" step="0.01" value={batchForm.purchaseCost} onChange={event => setBatchForm({ ...batchForm, purchaseCost: event.target.value })} required /><Input label="Selling price *" type="number" min="0" step="0.01" value={batchForm.sellingPrice} onChange={event => setBatchForm({ ...batchForm, sellingPrice: event.target.value })} required /></div></fieldset></form>
+    <Modal open={Boolean(batchTarget)} presentation="sheet" onClose={() => setBatchTarget(null)} busy={busy === "batch"} title="Add batch" description={batchTarget?.name} size="md" bodyClassName={styles.dialog} footer={<><Button size="sm" variant="outline" disabled={Boolean(busy)} onClick={() => setBatchTarget(null)}>Cancel</Button><Button size="sm" form="batch-form" type="submit" loading={busy === "batch"}>Save batch</Button></>}>
+      <form id="batch-form" onSubmit={saveBatch} noValidate className={styles.form}>{batchError && <Alert variant="error" title="Check batch details">{batchError}</Alert>}<fieldset disabled={Boolean(busy)} className={styles.form}><div className={styles.fieldGrid}><Input autoFocus label="Batch number *" value={batchForm.batchNumber} onChange={event => setBatchForm({ ...batchForm, batchNumber: event.target.value })} required /><DatePicker label="Expiry date *"  value={batchForm.expiryDate} onChange={value => setBatchForm({ ...batchForm, expiryDate: value })} required /></div><Input label="Unlinked inward reason *" maxLength={200} value={batchForm.unlinkedInwardReason} onChange={event => setBatchForm({ ...batchForm, unlinkedInwardReason: event.target.value })} required /><Input label="Quantity received *" type="number" min="1" step="1" inputMode="numeric" value={batchForm.quantity} onChange={event => setBatchForm({ ...batchForm, quantity: event.target.value })} required /><div className={styles.fieldGrid}><Input label="Purchase cost *" type="number" min="0" step="0.01" value={batchForm.purchaseCost} onChange={event => setBatchForm({ ...batchForm, purchaseCost: event.target.value })} required /><Input label="Selling price *" type="number" min="0" step="0.01" value={batchForm.sellingPrice} onChange={event => setBatchForm({ ...batchForm, sellingPrice: event.target.value })} required /><Input label="MRP (INR)" type="number" min="0" step="0.01" value={batchForm.mrp} onChange={event => setBatchForm({ ...batchForm, mrp: event.target.value })} /></div></fieldset></form>
     </Modal>
-    <Modal open={Boolean(prescription)} onClose={() => setPrescription(null)} busy={busy === "dispense"} title="Dispense prescription" footerClassName={styles.dispenseFooter} description={prescription?.patientId.name} size="lg" bodyClassName={styles.dialog} footer={<><div className={styles.subtotal}><span>Estimated subtotal</span><strong>{money(estimatedTotal)}</strong></div><Button size="sm" variant="outline" disabled={Boolean(busy)} onClick={() => setPrescription(null)}>Cancel</Button><Button size="sm" type="submit" form="dispense-form" loading={busy === "dispense"} disabled={Boolean(prepared.error || prescriptionChanged || catalogError || pendingError || reading || pendingDispenseKey || stockLookupBusy || stockLookupError || query !== search.trim())}>Dispense & bill</Button></>}>
+    <Modal open={Boolean(prescription)} presentation="sheet" onClose={() => setPrescription(null)} busy={busy === "dispense"} title="Dispense prescription" footerClassName={styles.dispenseFooter} description={prescription?.patientId.name} size="lg" bodyClassName={styles.dialog} footer={<><div className={styles.subtotal}><span>Estimated subtotal</span><strong>{money(estimatedTotal)}</strong></div><Button size="sm" variant="outline" disabled={Boolean(busy)} onClick={() => setPrescription(null)}>Cancel</Button><Button size="sm" type="submit" form="dispense-form" loading={busy === "dispense"} disabled={Boolean(prepared.error || prescriptionChanged || catalogError || pendingError || reading || pendingDispenseKey || stockLookupBusy || stockLookupError || query !== search.trim())}>Dispense & bill</Button></>}>
       <form id="dispense-form" onSubmit={dispense} className={styles.form}><Input type="search" maxLength={100} label="Find stock by name or barcode" value={search} onKeyDown={event => { if (event.key === "Enter") event.preventDefault(); }} onChange={event => { setSearch(event.target.value); setFilter("all"); }} />{stockLookupBusy && <p role="status">Loading prescribed stock...</p>}{stockLookupError && <Alert variant="error" title="Stock lookup unavailable">{stockLookupError}</Alert>}<p className={styles.summary}>Choose stock and quantities. Unselected items stay pending.</p>{prescription?.prescriptions.map((rx, index) => <fieldset key={rx.id} className={styles.rx} disabled={Boolean(busy || pendingDispenseKey || stockLookupBusy)}><div><h3>{rx.name}</h3><p>{[rx.dosage, rx.frequency, rx.duration].filter(Boolean).join(" / ")}</p>{rx.instructions && <p>{rx.instructions}</p>}{rx.fulfillment?.mode === "quantity" ? <p>Authorized: {rx.fulfillment.authorizedQuantity} {rx.fulfillment.baseUnit}. Supplied: {rx.fulfillment.suppliedQuantity}. Remaining: {rx.fulfillment.remainingQuantity}.</p> : <p>No explicit quantity allowance. This row can be supplied once; further supply needs a new prescriber authorization.</p>}</div><div className={styles.mapping}><Select label={`Stock for ${rx.name}`} value={selections[index]?.medicineId || ""} onChange={event => selectStock(index, event.target.value)} options={[{ value: "", label: "Leave pending" }, ...stockOptions.filter(medicine => medicine.locationId === locationId).map(medicine => ({ value: medicine.id, label: `${[medicine.name, medicine.strength, medicine.genericName].filter(Boolean).join(" ? ")} / ${medicine.stockQuantity} ${medicine.unitDefinition?.baseUnit || "units"} / ${money(medicine.price)}`, disabled: medicine.stockQuantity <= 0 }))]} /><Input aria-label={`Quantity for ${rx.name}`} label="Quantity" type="number" inputMode="numeric" min="1" max={rx.fulfillment?.remainingQuantity ?? undefined} step="1" value={selections[index]?.quantity || ""} disabled={!selections[index]?.medicineId} onChange={event => setSelections(previous => previous.map((item, position) => position === index ? { ...item, quantity: Number(event.target.value) } : item))} /></div><details><summary>Original files for {rx.name}</summary><PharmacyPrescriptionAttachments sourceKind="clinic" locationId={locationId} prescriptionId={rx.id} canUpload={Boolean(capabilities?.actions.viewRxQueue && capabilities?.actions.dispense)} /></details></fieldset>)}{prescriptionChanged && <Alert variant="warning" title="Prescription changed">Close and reopen this prescription from the refreshed list before dispensing.</Alert>}{prepared.error && <p role="status" className={styles.meta}>{prepared.error}</p>}{catalogError && <Alert variant="error" title="Inventory unavailable">Close and refresh inventory before dispensing.</Alert>}</form>
     </Modal>
     <ConfirmDialog open={Boolean(deleting)} onClose={() => setDeleting(null)} loading={busy === "delete"} title="Archive medicine?" description={`Remove ${deleting?.name || "this medicine"} from the inventory catalog? Existing bills and movement history are retained. Products with remaining stock or pending receipts/transfers must be resolved first.`} variant="danger" confirmLabel="Archive medicine" onConfirm={() => { if (deleting) void commit("delete", () => api.delete(`/medicines/${deleting.id}`), "Medicine archived", () => setDeleting(null)); }} />

@@ -121,6 +121,7 @@ function Workspace({
   return (
     <Modal
       open
+      presentation="sheet"
       title={`Supplier workspace ${supplier.name}`}
       description={[supplier.address, supplier.phone, supplier.email].filter(Boolean).join(" · ")}
       onClose={onClose}
@@ -284,10 +285,15 @@ function Workspace({
                     >
                       <span className="tabular-nums text-text-secondary">
                         Expected {money(row.expectedCreditPaise / 100)} · Confirmed {money(row.confirmedCreditPaise / 100)}
+                        {row.circularDocumentNumber ? ` · Ref ${row.circularDocumentNumber}` : ""}
                       </span>
-                      <Button size="xs" variant="outline" onClick={() => onInvoice(row.purchaseId)}>
-                        Review returned purchase
-                      </Button>
+                      {row.purchaseId ? (
+                        <Button size="xs" variant="outline" onClick={() => onInvoice(row.purchaseId!)}>
+                          Review returned purchase
+                        </Button>
+                      ) : (
+                        <span className="text-[11px] text-text-secondary">Unlinked expiry return</span>
+                      )}
                     </article>
                   ))}
                   <div className="flex flex-wrap gap-2">

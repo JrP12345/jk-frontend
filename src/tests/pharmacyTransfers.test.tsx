@@ -3,7 +3,10 @@ import { beforeEach, expect, it, vi } from "vitest";
 import api from "@/lib/api";
 import { useAuthStore } from "@/store/authStore";
 import { PharmacyTransfers } from "@/components/pharmacy/PharmacyTransfers";
+import { PharmacyTransferCompliance } from "@/components/pharmacy/PharmacyTransferCompliance";
 import { parseTransfer, parseTransferReference } from "@/lib/pharmacyTransfers";
+import { triggerBlobDownload } from "@/lib/pharmacyWholesaleInvoice";
+vi.mock("@/lib/pharmacyWholesaleInvoice", () => ({ triggerBlobDownload: vi.fn() }));
 const source = "a".repeat(24), destination = "b".repeat(24), transferId = "d".repeat(24);
 vi.mock("@/lib/api", () => ({ default: { get: vi.fn(), post: vi.fn() } }));
 const transfer = (fields: object = {}) => ({ id: transferId, organizationId: "c".repeat(24), sourceLocationId: source, destinationLocationId: destination, sourceMedicineId: "1".repeat(24), destinationMedicineId: "2".repeat(24), sourceBatchId: "3".repeat(24),
@@ -16,6 +19,16 @@ beforeEach(() => {
   Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
   useAuthStore.setState({ user: { id: "operator", name: "Operator", role: "stock_manager", organization_id: "c".repeat(24), email: "operator@example.test", permissions: ["PHARMACY_TRANSFER", "PHARMACY_VIEW_COST"] } });
   vi.mocked(api.get).mockImplementation(async url => response(String(url).startsWith("/pharmacy/transfers?") ? { items: [transfer()], nextCursor: null } : transfer()));
+});
+it("downloads the issued challan from the transfer detail using current branch authority", async () => {
+  const row = transfer({ status: "in_transit", revision: 2, dispatchedQuantity: 3, inTransitQuantity: 3, challanNumber: "DC2627/00001", transferTaxKind: "same_gstin_challan" });
+  const blob = new Blob(["%PDF synthetic"]);
+  vi.mocked(api.get).mockImplementation(async url => String(url).endsWith("/document") ? { data: blob, headers: { "content-type": "application/pdf" } } : response(String(url).startsWith("/pharmacy/transfers?") ? { items: [row], nextCursor: null } : row));
+  render(view()); fireEvent.click(await screen.findByRole("button", { name: /DELIVERY-42/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Download challan" }));
+  await waitFor(() => expect(triggerBlobDownload).toHaveBeenCalledWith(blob, "DC2627-00001.pdf"));
+  expect(api.get).toHaveBeenCalledWith(`/pharmacy/transfers/${transferId}/document`, { params: { locationId: source }, responseType: "blob" });
+  expect(api.post).not.toHaveBeenCalled();
 });
 it("requires reconciled branch quantities and preserves exact fractional cost", () => {
   expect(parseTransfer(transfer(), source).lot.costBasis).toEqual({ totalPaise: 10001, receivedBaseUnits: 10, currency: "INR" });
@@ -30,6 +43,42 @@ it("rejects an opaque reference that loses its stage or source identity", () => 
 it("loads current branch history without silently moving stock", async () => {
   render(view()); await screen.findByRole("button", { name: /DELIVERY-42/ }); expect(api.post).not.toHaveBeenCalled();
   expect(api.get).toHaveBeenCalledWith(`/pharmacy/transfers?locationId=${source}`);
+});
+it("prepares reporting documents as a recorded stage without claiming the batch was dispatched", async () => {
+  vi.mocked(api.get).mockImplementation(async url => response(String(url).startsWith("/pharmacy/transfers?") ? { items: [transfer({ status: "approved", revision: 1 })], nextCursor: null } : transfer({ status: "approved", revision: 1 })));
+  vi.mocked(api.post).mockImplementation(async (_url, _input, config) => response(transfer({ status: "approved", revision: 2, challanId: "5".repeat(24), challanNumber: "DC/26/0001", requestKey: (config!.headers as Record<string, string>)["Idempotency-Key"], eventId: "4".repeat(24) })));
+  render(view()); fireEvent.click(await screen.findByRole("button", { name: /DELIVERY-42/ }));
+  fireEvent.change(await screen.findByLabelText("Transfer stage review reference *"), { target: { value: "Actual clearance preparation" } });
+  fireEvent.click(screen.getByRole("button", { name: "Prepare documents" }));
+  await screen.findByText("Transfer stage recorded");
+  expect(api.post).toHaveBeenCalledWith(`/pharmacy/transfers/${transferId}/prepare_documents`, { locationId: source, expectedRevision: 1, reviewReference: "Actual clearance preparation" }, expect.objectContaining({ headers: expect.objectContaining({ "Idempotency-Key": expect.any(String) }) }));
+});
+it("records an IRN against the owned transfer and refreshes clearance before dispatch", async () => {
+  let cleared = false;
+  vi.mocked(api.get).mockImplementation(async () => response({ transferId, documentNumber: "B2B/26/0001", eInvoice: { applicable: true, status: cleared ? "irn_generated" : "pending_manual", providerMode: "manual_portal" }, dispatch: { mode: "delivery", status: "packed", revision: 1 } }));
+  vi.mocked(api.post).mockImplementation(async () => { cleared = true; return response({}); });
+  render(<PharmacyTransferCompliance locationId={source} transferId={transferId} canEdit />);
+  fireEvent.change(await screen.findByLabelText("Transfer IRN"), { target: { value: "a".repeat(64) } });
+  fireEvent.change(screen.getByLabelText("IRP acknowledgement"), { target: { value: "123456789012345" } });
+  fireEvent.change(screen.getByLabelText("IRP acknowledgement date"), { target: { value: "2026-11-29T12:00:00Z" } });
+  fireEvent.change(screen.getByLabelText("Signed QR payload"), { target: { value: "eyJhbGciOiJSUzI1NiJ9.signed.response" } });
+  fireEvent.click(screen.getByRole("button", { name: "Record IRN" }));
+  await screen.findByText("IRN irn generated");
+  expect(api.post).toHaveBeenCalledWith(`/pharmacy/transfers/${transferId}/compliance/irn_manual`, { locationId: source, irn: "a".repeat(64), ackNo: "123456789012345", ackDt: "2026-11-29T12:00:00Z", signedQrCode: "eyJhbGciOiJSUzI1NiJ9.signed.response" }, expect.objectContaining({ headers: expect.objectContaining({ "Idempotency-Key": expect.any(String) }) }));
+  expect(vi.mocked(api.post).mock.calls.every(([url]) => String(url).startsWith(`/pharmacy/transfers/${transferId}/compliance/`))).toBe(true);
+});
+it("freezes transport input and retries the identical clearance request after a lost response", async () => {
+  vi.mocked(api.get).mockResolvedValue(response({ transferId, documentNumber: "DC/26/0001", dispatch: { mode: "delivery", status: "not_dispatched", revision: 0 } }));
+  vi.mocked(api.post).mockRejectedValueOnce(new Error("Clearance response lost")).mockResolvedValue(response({}));
+  render(<PharmacyTransferCompliance locationId={source} transferId={transferId} canEdit />);
+  fireEvent.change(await screen.findByLabelText("Transfer vehicle"), { target: { value: "GJ01AB1234" } });
+  fireEvent.change(screen.getByLabelText("Distance (km)"), { target: { value: "30" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save transport" }));
+  await screen.findByText("Clearance response lost");
+  expect(screen.getByLabelText("Transfer vehicle")).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Retry clearance" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Retry clearance" })).not.toBeInTheDocument());
+  expect(vi.mocked(api.post).mock.calls[1]).toEqual(vi.mocked(api.post).mock.calls[0]);
 });
 it("prepares one explicitly mapped source batch and destination product without a clinical request", async () => {
   vi.mocked(api.get).mockImplementation(async url => {

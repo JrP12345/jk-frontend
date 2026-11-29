@@ -8,9 +8,26 @@ import { apiErrorKind } from "./apiError";
 export const COUNTER_SAVE_TIMEOUT_MS = 45_000;
 const COUNTER_RECOVERY_TIMEOUT_MS = 15_000;
 
-export interface CounterProduct { id: string; name: string; genericName: string; strength?: string; manufacturer?: string; rackLocation?: string; barcodes?: string[]; retailPricePaise?: number; stockQuantity: number; eligible: boolean; saleBlocked?: boolean; saleBlockReason?: string; unitDefinition?: { version: number; baseUnit: string; packUnit: string; unitsPerPack: number; outerPackUnit?: string; packsPerOuter?: number } }
+export interface CounterSpecialtyProfile {
+  mode?: "standard" | "compounding" | "ltc_blister" | "veterinary" | "ayush" | "radiopharmacy";
+  beyondUseHours?: number;
+  blisterCycleDays?: number;
+  withdrawalPeriodDays?: number;
+  species?: string;
+  ayushSystem?: string;
+  isotopeHalfLifeHours?: number;
+  initialActivityMbq?: number;
+  professionalValidation?: { validated?: boolean; validatedByRef?: string };
+}
+export interface ScheduleXControlInput {
+  vaultCustodyVerified?: boolean;
+  prescriptionCopyRef?: string;
+  prescriberName?: string;
+  prescriberRegNo?: string;
+}
+export interface CounterProduct { id: string; name: string; genericName: string; strength?: string; manufacturer?: string; rackLocation?: string; barcodes?: string[]; retailPricePaise?: number; stockQuantity: number; eligible: boolean; saleBlocked?: boolean; saleBlockReason?: string; scheduleType?: string; specialtyProfile?: CounterSpecialtyProfile; unitDefinition?: { version: number; baseUnit: string; packUnit: string; unitsPerPack: number; outerPackUnit?: string; packsPerOuter?: number } }
 export interface CounterCustomer { id: string; name: string; address: string; phone?: string; revision: number; memberDiscountBps?: number }
-export interface CounterIntent { locationId: string; pickup?: { id: string; revision: number }; expectedInventoryMode?: "tracked" | "billing_only"; externalPrescription?: { id: string; revision: number }; customerId?: string; invoiceDiscountPaise: number; roundOffPaise: number; lines: Array<{ lineId: string; medicineId: string; quantity: number; expectedUnitVersion: number; discountPaise: number }> }
+export interface CounterIntent { locationId: string; pickup?: { id: string; revision: number }; expectedInventoryMode?: "tracked" | "billing_only"; externalPrescription?: { id: string; revision: number }; customerId?: string; invoiceDiscountPaise: number; roundOffPaise: number; scheduleXControl?: ScheduleXControlInput; lines: Array<{ lineId: string; medicineId: string; quantity: number; expectedUnitVersion: number; discountPaise: number }> }
 export interface CounterIssueInput extends CounterIntent { creditOverrideReference?: string; confirmationMode?: "current_total"; includeDocument?: true; expectedProfileRevision?: number; expectedTotalPaise: number; expectedQuoteHash?: string; expectedCustomerRevision?: number; payment?: CollectionInput; lines: Array<CounterIntent["lines"][number] & { expectedStockRevision?: number; expectedLineTotalPaise?: number }> }
 export interface CounterQuote {
   locationId: string; currency: "INR"; quoteHash: string; customer: CounterCustomer | null; issueInput: CounterIssueInput;

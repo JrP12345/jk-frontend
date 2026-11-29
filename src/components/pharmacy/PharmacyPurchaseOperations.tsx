@@ -343,19 +343,40 @@ export function PharmacyPurchaseOperations({
   const postingMode = purchase.status === "draft";
   const disabled = busy || readingManifest || Boolean(confirmed) || Boolean(hasSubmitted && pending);
   const allowed = canManage && (postingMode || canReceive);
+  const showSubmitFooter = Boolean(
+    allowed &&
+      !plan.error &&
+      (postingMode || outstanding.length > 0) &&
+      (!pending || (!hasSubmitted && pending.kind === (postingMode ? "post" : "receipt"))) &&
+      !confirmed
+  );
 
   return (
     <Modal
       open
+      presentation="sheet"
       title={postingMode ? "Post saved supplier invoice" : "Receive purchase delivery"}
       description={`${purchase.supplierInvoiceNumber} · ${purchase.supplierSnapshot.name}`}
       onClose={onClose}
       busy={busy}
       size="xl"
       footer={
-        <Button size="sm" variant="outline" disabled={busy} onClick={onClose}>
-          Close purchase
-        </Button>
+        <>
+          <Button size="sm" variant="outline" disabled={busy} onClick={onClose}>
+            Close purchase
+          </Button>
+          {showSubmitFooter && (
+            <Button
+              size="sm"
+              type="submit"
+              form="purchase-operation-form"
+              loading={busy}
+              disabled={disabled || (postingMode && (!party || Boolean(lookupError)))}
+            >
+              {postingMode ? "Post saved supplier invoice" : "Record purchase delivery"}
+            </Button>
+          )}
+        </>
       }
     >
       <div className="space-y-4 text-xs">
@@ -420,7 +441,7 @@ export function PharmacyPurchaseOperations({
                       : `Supplier payable posted: ${money((confirmed.payablePaise || 0) / 100)}.`}
                   </p>
                   <div className="flex flex-wrap items-center gap-2">
-                    {pending.kind === "post" && canManage && canReceive && (
+                    {pending.kind === "post" && canManage && canReceive && !purchase.linkedTransferId && (
                       <Button
                         size="xs"
                         loading={busy}
@@ -487,7 +508,7 @@ export function PharmacyPurchaseOperations({
 
         {!postingMode && !plan.error && !outstanding.length && (
           <p role="status" className="rounded-xl border border-border/70 bg-surface-alt/50 px-3 py-2.5 text-xs font-medium text-text">
-            All invoice quantities have been received. Recorded deliveries remain available below.
+            {purchase.linkedTransferId ? "Record physical receipt in Transfers. This invoice establishes the branch payable without receiving stock again." : "All invoice quantities have been received. Recorded deliveries remain available below."}
           </p>
         )}
 
@@ -497,7 +518,7 @@ export function PharmacyPurchaseOperations({
           (!pending || (!hasSubmitted && pending.kind === (postingMode ? "post" : "receipt"))) &&
           !confirmed &&
           (postingMode ? (
-            <form onSubmit={post} className="space-y-4" noValidate>
+            <form id="purchase-operation-form" onSubmit={post} className="space-y-4" noValidate>
               <fieldset className="space-y-3 rounded-xl border border-border p-3" disabled={disabled}>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <Input
@@ -544,15 +565,10 @@ export function PharmacyPurchaseOperations({
                   value={posting.review}
                   onChange={event => setPosting({ ...posting, review: event.target.value })}
                 />
-                <div className="pt-1">
-                  <Button size="sm" type="submit" disabled={!party || Boolean(lookupError)} loading={busy}>
-                    Post saved supplier invoice
-                  </Button>
-                </div>
               </fieldset>
             </form>
           ) : (
-            <form onSubmit={receive} className="space-y-4" noValidate>
+            <form id="purchase-operation-form" onSubmit={receive} className="space-y-4" noValidate>
               {!pending && (
                 <PharmacyDeliveryManifest
                   key={`${scope}:${purchase.id}:${purchase.revision}`}
@@ -695,9 +711,6 @@ export function PharmacyPurchaseOperations({
                     onClick={() => setLines(previous => [...previous, addLine()])}
                   >
                     Add delivery lot
-                  </Button>
-                  <Button size="sm" type="submit" loading={busy}>
-                    Record purchase delivery
                   </Button>
                 </div>
               </fieldset>

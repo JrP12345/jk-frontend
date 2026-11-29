@@ -1,18 +1,24 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Download, Info } from "lucide-react";
-import { Alert, Badge, Button, Card, DatePicker, Select, Spinner, cn } from "@/components/ui";
+import { Download, Info, Search, X } from "lucide-react";
+import { Alert, Badge, Button, Card, DatePicker, Input, Select, Spinner, cn } from "@/components/ui";
 import { useAuthStore } from "@/store/authStore";
 import { authScopeKey } from "@/lib/authScope";
 import { useLatestRead } from "@/hooks/useLatestRead";
 import { useMobileViewport } from "@/hooks/useMobileViewport";
 import { hasAnyPermission } from "@/lib/permissions";
+import { financeParties, type FinanceParty } from "@/lib/pharmacyFinance";
 import {
   readReportChoices,
   readPharmacyReport,
   downloadReport,
   reportError,
+  channelFilterReportKinds,
+  gstRateFilterReportKinds,
+  customerFilterReportKinds,
+  pharmacyReportChannels,
+  type PharmacyReportChannel,
   type PharmacyReportKind,
   type PharmacyReportPage,
   type ReportFilters,
@@ -33,6 +39,7 @@ const currentKinds = new Set([
   "expiry_value",
   "supplier_dues",
   "customer_dues",
+  "receivables_ageing",
 ]);
 
 const elapsedDayKinds = new Set(["expiry", "expiry_value", "dead_stock", "stock_velocity"]);
@@ -54,6 +61,7 @@ function ReportSession({ locationId, initial }: { locationId: string; initial?: 
   const mobile = useMobileViewport();
   const alive = useRef(true);
   const beginRead = useLatestRead();
+  const beginCustomerRead = useLatestRead();
   const [choices, setChoices] = useState<ReportChoice[]>([]);
   const [kind, setKind] = useState<PharmacyReportKind | "">("");
   const [catalogueBusy, setCatalogueBusy] = useState(true);
@@ -62,6 +70,13 @@ function ReportSession({ locationId, initial }: { locationId: string; initial?: 
   const [end, setEnd] = useState(initial && !currentKinds.has(initial.kind) ? initial.date : "");
   const [days, setDays] = useState("90");
   const [limit, setLimit] = useState("25");
+  const [channel, setChannel] = useState<PharmacyReportChannel>("all");
+  const [gstRate, setGstRate] = useState("");
+  const [customer, setCustomer] = useState<{ id: string; name: string } | null>(null);
+  const [customerQuery, setCustomerQuery] = useState("");
+  const [customerMatches, setCustomerMatches] = useState<FinanceParty[]>([]);
+  const [customerBusy, setCustomerBusy] = useState(false);
+  const [customerLookupError, setCustomerLookupError] = useState("");
   const [busy, setBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState("");
@@ -101,6 +116,34 @@ function ReportSession({ locationId, initial }: { locationId: string; initial?: 
     action();
   }
 
+  function buildBaseFilters(selectedKind: PharmacyReportKind): ReportFilters {
+    return {
+      locationId,
+      days: Number(days),
+      limit: Number(limit),
+      ...(!currentKinds.has(selectedKind) && (start || end) ? { startDate: start, endDate: end } : {}),
+      ...(channelFilterReportKinds.has(selectedKind) && channel !== "all" ? { channel } : {}),
+      ...(gstRateFilterReportKinds.has(selectedKind) && gstRate !== "" ? { gstRate: Number(gstRate) } : {}),
+      ...(customerFilterReportKinds.has(selectedKind) && customer ? { customerId: customer.id } : {}),
+    };
+  }
+
+  async function findCustomers() {
+    if (customerBusy) return;
+    const request = beginCustomerRead();
+    setCustomerBusy(true);
+    setCustomerLookupError("");
+    try {
+      const result = await financeParties(locationId, "customer", customerQuery.trim(), false, undefined, request.signal);
+      if (request.isCurrent()) setCustomerMatches(result.items);
+    } catch (failure) {
+      const message = await reportError(failure);
+      if (request.isCurrent()) setCustomerLookupError(message);
+    } finally {
+      if (request.isCurrent()) setCustomerBusy(false);
+    }
+  }
+
   async function load(cursor?: string, complete = false) {
     if (!kind || exporting) return;
     const request = beginRead();
@@ -108,10 +151,7 @@ function ReportSession({ locationId, initial }: { locationId: string; initial?: 
     setLoaded(null);
     setError("");
     const filters: ReportFilters = {
-      locationId,
-      days: Number(days),
-      limit: Number(limit),
-      ...(!currentKinds.has(kind) && (start || end) ? { startDate: start, endDate: end } : {}),
+      ...buildBaseFilters(kind),
       ...(cursor ? { cursor } : {}),
     };
     try {
@@ -154,6 +194,10 @@ function ReportSession({ locationId, initial }: { locationId: string; initial?: 
   const page = loaded?.page;
   const showDates = Boolean(kind) && !currentKinds.has(kind);
   const showElapsed = Boolean(kind) && elapsedDayKinds.has(kind);
+  const showChannel = kind !== "" && channelFilterReportKinds.has(kind);
+  const showGstRate = kind !== "" && gstRateFilterReportKinds.has(kind);
+  const showCustomer = kind !== "" && customerFilterReportKinds.has(kind);
+  const crossMonthGstr1 = Boolean(kind && kind.startsWith("gstr1_") && start && end && start.slice(0, 7) !== end.slice(0, 7));
   const canSettlements = hasAnyPermission(
     user,
     "PHARMACY_VIEW_FINANCE",
@@ -277,7 +321,120 @@ function ReportSession({ locationId, initial }: { locationId: string; initial?: 
                       options={[1, 5, 10, 25].map(value => ({ value: String(value), label: `${value} source records` }))}
                     />
                   </div>
+
+                  {showChannel && (
+                    <div className="col-span-1 md:col-span-3">
+                      <Select
+                        size="sm"
+                        label="Sales channel"
+                        value={channel}
+                        onChange={event => change(() => setChannel(event.target.value as PharmacyReportChannel))}
+                        options={pharmacyReportChannels.map(value => ({
+                          value,
+                          label: value === "all" ? "All channels" : value === "wholesale" ? "B2B Wholesale" : "B2C Retail",
+                        }))}
+                      />
+                    </div>
+                  )}
+
+                  {showGstRate && (
+                    <div className="col-span-1 md:col-span-3">
+                      <Select
+                        size="sm"
+                        label="GST rate filter"
+                        value={gstRate}
+                        onChange={event => change(() => setGstRate(event.target.value))}
+                        options={[
+                          { value: "", label: "All GST rates" },
+                          { value: "0", label: "0%" },
+                          { value: "5", label: "5%" },
+                          { value: "12", label: "12%" },
+                          { value: "18", label: "18%" },
+                          { value: "28", label: "28%" },
+                        ]}
+                      />
+                    </div>
+                  )}
+
+                  {showCustomer && (
+                    <div className="col-span-2 space-y-2 md:col-span-6">
+                      {customer ? (
+                        <div className="flex min-h-9 items-center justify-between gap-2 rounded-lg border border-border/70 bg-surface px-2.5 py-1.5 text-xs">
+                          <span className="min-w-0 truncate">
+                            Customer: <strong className="font-semibold text-text">{customer.name}</strong>
+                          </span>
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="ghost"
+                            icon={<X size={13} aria-hidden="true" />}
+                            onClick={() => change(() => setCustomer(null))}
+                          >
+                            Clear
+                          </Button>
+                        </div>
+                      ) : (
+                        <div className="flex items-end gap-2">
+                          <div className="min-w-0 flex-1">
+                            <Input
+                              size="sm"
+                              icon={<Search size={14} aria-hidden="true" />}
+                              label="Customer filter (optional)"
+                              placeholder="Search business customer name"
+                              value={customerQuery}
+                              maxLength={100}
+                              onChange={event => {
+                                setCustomerQuery(event.target.value);
+                                setCustomerMatches([]);
+                                setCustomerLookupError("");
+                              }}
+                            />
+                          </div>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={customerBusy}
+                            onClick={() => {
+                              void findCustomers();
+                            }}
+                          >
+                            {customerBusy ? "Finding..." : "Find customer"}
+                          </Button>
+                        </div>
+                      )}
+
+                      {customerLookupError && <p className="text-[11px] text-danger">{customerLookupError}</p>}
+
+                      {customerMatches.length > 0 && !customer && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {customerMatches.slice(0, 8).map(match => (
+                            <Button
+                              key={match.id}
+                              type="button"
+                              size="xs"
+                              variant="outline"
+                              onClick={() =>
+                                change(() => {
+                                  setCustomer({ id: match.id, name: match.name });
+                                  setCustomerMatches([]);
+                                })
+                              }
+                            >
+                              {match.name}
+                            </Button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
+
+                {crossMonthGstr1 && (
+                  <Alert variant="warning" title="GSTR-1 period check">
+                    Choose start and end dates within one calendar month before downloading upload-compatible GSTR-1 JSON.
+                  </Alert>
+                )}
 
                 <div className="flex flex-col gap-2.5 border-t border-border/60 pt-3 sm:flex-row sm:items-center sm:justify-between">
                   <p className="flex items-start gap-1.5 text-[11px] leading-relaxed text-text-secondary">
@@ -546,12 +703,7 @@ function ReportSession({ locationId, initial }: { locationId: string; initial?: 
         <PharmacyReportExport
           key={locationId}
           kind={kind}
-          filters={{
-            locationId,
-            days: Number(days),
-            limit: Number(limit),
-            ...(showDates && (start || end) ? { startDate: start, endDate: end } : {}),
-          }}
+          filters={buildBaseFilters(kind)}
         />
       )}
 

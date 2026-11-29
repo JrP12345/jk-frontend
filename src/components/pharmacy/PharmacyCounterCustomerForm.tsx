@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Alert, Button, Checkbox, Input, Modal } from "@/components/ui";
 import api from "@/lib/api";
 import { authScopeKey } from "@/lib/authScope";
@@ -33,18 +33,18 @@ export function PharmacyCounterCustomerForm({ locationId, onClose, onSelected }:
       }
     } finally { lock.current = false; if (current()) setBusy(false); }
   }
-  return <Modal open title="Add customer" onClose={onClose} busy={busy} size="md">
-    <form className="space-y-4" onSubmit={event => { void save(event); }}>
-      <p className="text-sm text-text-secondary">For customer history and credit. Walk-in purchases do not need a customer record.</p>
+  const formId = useId();
+  return <Modal open presentation="sheet" title="Add customer" onClose={onClose} busy={busy} size="md" footer={<><Button type="button" size="sm" variant="outline" disabled={busy} onClick={onClose}>Close</Button><Button size="sm" type="submit" form={formId} loading={busy} disabled={!!matches.length && !separate && !uncertain}>{uncertain ? "Retry same customer" : "Save customer"}</Button></>}>
+    <form id={formId} className="space-y-4" onSubmit={event => { void save(event); }}>
+      <p className="text-xs leading-relaxed text-text-secondary">For customer history and credit. Walk-in purchases do not need a customer record.</p>
       {error && <Alert variant="warning" title="Check customer">{error}</Alert>}
-      {matches.map(customer => <div className="rounded-lg border border-border p-3" key={customer.id}><strong>{customer.name}</strong><p className="text-sm">{customer.phone} · {customer.address}</p><Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => onSelected(customer)}>Use this customer</Button></div>)}
-      <fieldset disabled={busy || uncertain} className="space-y-4">
-        <Input label="Customer name" value={name} onChange={e => setName(e.target.value)} required minLength={2} maxLength={200} />
-        <Input label="Phone number (optional)" type="tel" value={phone} onChange={e => setPhone(e.target.value)} maxLength={30} />
-        <Input label="Customer address" value={address} onChange={e => setAddress(e.target.value)} required minLength={3} maxLength={500} />
+      {matches.map(customer => <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface-alt/40 p-3" key={customer.id}><div className="min-w-0"><strong>{customer.name}</strong><p className="text-xs text-text-secondary">{customer.phone} · {customer.address}</p></div><Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => onSelected(customer)}>Use this customer</Button></div>)}
+      <fieldset disabled={busy || uncertain} className="space-y-3">
+        <Input autoFocus size="sm" label="Customer name" value={name} onChange={e => setName(e.target.value)} required minLength={2} maxLength={200} />
+        <Input size="sm" label="Phone number (optional)" type="tel" value={phone} onChange={e => setPhone(e.target.value)} maxLength={30} />
+        <Input size="sm" label="Customer address" value={address} onChange={e => setAddress(e.target.value)} required minLength={3} maxLength={500} />
         {!!matches.length && <Checkbox label="These are different people; create a separate customer" checked={separate} onChange={e => setSeparate(e.target.checked)} />}
       </fieldset>
-      <div className="flex justify-end gap-2"><Button type="button" variant="outline" disabled={busy} onClick={onClose}>Close</Button><Button type="submit" loading={busy} disabled={!!matches.length && !separate && !uncertain}>{uncertain ? "Retry same customer" : "Save customer"}</Button></div>
     </form>
   </Modal>;
 }

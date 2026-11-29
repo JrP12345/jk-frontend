@@ -13,6 +13,7 @@ type ExtractedRow = {
   description: string;
   productCode: string;
   quantity: string;
+  freeQuantity?: string;
   unit: string;
   unitPrice: string;
   amount: string;
@@ -208,11 +209,12 @@ function ExtractionSession({
   function useText() {
     if (!result?.extracted || !reviewed) return;
     const csv = [
-      ["source", "ocrProductCode", "ocrQuantity", "ocrUnit", "ocrUnitPrice", "ocrAmount", "ocrTaxRate"],
+      ["source", "ocrProductCode", "ocrQuantity", "ocrFreeQuantity", "ocrUnit", "ocrUnitPrice", "ocrAmount", "ocrTaxRate"],
       ...result.extracted.rows.map(row => [
         row.description || row.productCode,
         row.productCode,
         row.quantity,
+        row.freeQuantity || "0",
         row.unit,
         row.unitPrice,
         row.amount,

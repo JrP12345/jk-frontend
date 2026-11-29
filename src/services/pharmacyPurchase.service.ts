@@ -1,10 +1,32 @@
 import api from "@/lib/api";
 
+export type PharmacyCustomerType = "retail" | "distributor" | "stockist" | "chemist" | "institution";
+export type DrugLicenceFormType =
+  | "20"
+  | "21"
+  | "20B"
+  | "21B"
+  | "20A"
+  | "21A"
+  | "20F"
+  | "20G"
+  | "20B_21B"
+  | "20_21"
+  | "institutional"
+  | "other";
+
 export interface PharmacyParty {
   memberDiscountBps?: number;
-  id: string; locationIds: string[]; name: string; kinds: string[]; address: string; phone: string; email: string;
+  id: string; locationIds: string[]; name: string; kinds: string[];
+  customerType?: PharmacyCustomerType;
+  routeBeat?: string;
+  address: string; city?: string; pincode?: string; stateCode?: string;
+  shippingAddress?: string; shippingCity?: string; shippingPincode?: string; shippingStateCode?: string;
+  phone: string; email: string;
   creditPolicy?: { limitPaise?: number; termsDays?: number; blockOverdue: boolean } | null;
-  gstRegistration: "registered" | "unregistered"; gstin?: string; licence?: { number: string; validUntil?: string }; archived: boolean; revision: number;
+  gstRegistration: "registered" | "unregistered"; gstin?: string;
+  licence?: { number: string; validUntil?: string; formType?: DrugLicenceFormType };
+  archived: boolean; revision: number;
 }
 export interface PurchaseLine {
   lineId: string; medicineId: string; expectedUnitVersion: number; packs: number; looseUnits: number; freePacks: number; freeLooseUnits: number;
@@ -16,6 +38,8 @@ export interface PurchaseProduct {
   identityHash?: string;
 }
 export interface PurchaseDraft {
+  purchaseOrderId?: string;
+  linkedTransferId?: string;
   id: string; locationId: string; supplierId: string; supplierSnapshot: { name: string; revision: number; address: string; gstin?: string };
   supplierInvoiceNumber: string; invoiceDate: string; invoiceFY: string; statedTotalPaise: number; revision: number; status: "draft" | "posted"; notes: string;
   lines: Array<PurchaseLine & { billedBaseUnits: number; freeBaseUnits: number; unitSnapshot: { version: number; baseUnit: string; packUnit: string; unitsPerPack: number; outerPackUnit?: string; packsPerOuter?: number }; medicineSnapshot: { name: string; genericName: string; strength?: string } }>;
@@ -37,7 +61,7 @@ function validateCalculation(draft: PurchaseDraft) {
       !value.totals || fields.some(field => !Number.isSafeInteger(value.totals[field]) || value.totals[field] < 0) ||
       !Number.isSafeInteger(value.totals.roundOffPaise) || Math.abs(value.totals.roundOffPaise) > 99) throw new Error("Saved purchase calculation could not be loaded. Reload the record before continuing.");
 }
-export type PurchaseDraftInput = { locationId: string; supplierId: string; expectedSupplierRevision: number; supplierInvoiceNumber: string; invoiceDate: string; statedTotalPaise: number; notes: string; lines: PurchaseLine[] };
+export type PurchaseDraftInput = { locationId: string; supplierId: string; purchaseOrderId?: string; expectedSupplierRevision: number; supplierInvoiceNumber: string; invoiceDate: string; statedTotalPaise: number; notes: string; lines: PurchaseLine[] };
 export type PartyInput = Omit<PharmacyParty, "id" | "revision"> & { locationId: string };
 export interface PurchasePage<T> { items: T[]; nextCursor: string | null }
 export async function purchasePage<T>(kind: "parties" | "purchases" | "purchase-products", locationId: string, options: { search?: string; cursor?: string; archived?: boolean; supplierId?: string; status?: "draft" | "posted"; unlinked?: boolean } = {}, signal?: AbortSignal): Promise<PurchasePage<T>> {
@@ -50,6 +74,12 @@ export async function purchasePage<T>(kind: "parties" | "purchases" | "purchase-
   if (options.unlinked) query.set("unlinked", "true");
   const response = await api.get(`/pharmacy/${kind}?${query}`, { signal }), result = response.data?.data;
   if (!result || !Array.isArray(result.items) || result.items.length > 25 || result.nextCursor !== null && typeof result.nextCursor !== "string") throw new Error("Purchase records could not be loaded completely");
+  return result;
+}
+export async function readParty(id: string, locationId: string, signal?: AbortSignal) {
+  const response = await api.get(`/pharmacy/parties/${encodeURIComponent(id)}?locationId=${encodeURIComponent(locationId)}`, { signal });
+  const result = response.data?.data as PharmacyParty;
+  if (!result?.id || !Number.isSafeInteger(result.revision)) throw new Error("Business party details could not be loaded");
   return result;
 }
 export async function readPurchase(id: string, locationId: string) {

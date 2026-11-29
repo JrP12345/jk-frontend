@@ -1,0 +1,110 @@
+.gridWrap {
+  overflow-x: auto;
+}
+
+.billingGrid {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.75rem;
+}
+
+.billingGrid thead th {
+  border-bottom: 1px solid var(--border);
+  padding: 0.45rem 0.4rem;
+  text-align: left;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.billingGrid tbody tr {
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  vertical-align: top;
+}
+
+.billingGrid tbody td {
+  padding: 0.5rem 0.4rem;
+}
+
+.productCell {
+  min-width: 180px;
+}
+
+.numCell {
+  min-width: 66px;
+}
+
+.basisCell {
+  min-width: 118px;
+}
+
+.amountCell {
+  white-space: nowrap;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.fullSpan {
+  white-space: nowrap;
+  text-align: right;
+}
+
+.overrideRow td,
+.schemeRow td {
+  background: color-mix(in srgb, var(--surface-alt) 50%, transparent);
+  padding: 0.45rem 0.6rem;
+}
+
+@media (max-width: 1024px) {
+  .billingGrid thead {
+    display: none;
+  }
+
+  .billingGrid,
+  .billingGrid tbody,
+  .billingGrid tr {
+    display: block;
+    width: 100%;
+  }
+
+  .billingGrid tbody tr.itemRow {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+    border: 1px solid var(--border);
+    border-radius: 0.75rem;
+    padding: 0.65rem;
+    margin-bottom: 0;
+  }
+
+  .billingGrid tbody tr.schemeRow {
+    margin-bottom: 0.65rem;
+    border-radius: 0 0 0.75rem 0.75rem;
+  }
+
+  .billingGrid tbody td {
+    display: block;
+    padding: 0;
+    min-width: 0;
+  }
+
+  .productCell,
+  .basisCell,
+  .fullSpan {
+    grid-column: 1 / -1;
+  }
+
+  .amountCell {
+    text-align: left;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .amountCell::before {
+    content: attr(data-label);
+    color: var(--text-secondary);
+    font-size: 0.7rem;
+  }
+}

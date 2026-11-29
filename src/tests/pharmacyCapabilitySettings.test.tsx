@@ -30,7 +30,7 @@ it("requires an actual review reference and saves against the existing location 
   expect(api.patch).toHaveBeenCalledWith("/pharmacy/locations/clinic/settings?organizationId=org", { enabled: false, inventoryMode: "tracked", expectedRevision: 0, reviewReference: "Local review 42" });
 });
 it("keeps issuer administration restricted to organization managers and does not load it for branch settings staff", async () => {
-  mount(); await screen.findByRole("checkbox"); expect(screen.queryByRole("button", { name: "Review issuer and licence details" })).not.toBeInTheDocument();
+  mount(); await screen.findByRole("checkbox", { name: "Enable pharmacy at this location" }); expect(screen.queryByRole("button", { name: "Review issuer and licence details" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Designated billing PC" })).not.toBeInTheDocument();
   expect(vi.mocked(api.get).mock.calls.every(([url]) => /\/(settings|storefront)\?organizationId=org$/.test(String(url)))).toBe(true);
   expect(screen.getByRole("heading", { name: "Public medicine list & pickup" })).toBeInTheDocument();
@@ -72,11 +72,11 @@ it("opens invoice numbering in the existing owner settings without nesting forms
 });
 it("requires reload after a conflict and uses the refreshed revision for the next save", async () => {
   vi.mocked(api.patch).mockRejectedValueOnce({ response: { status: 409, data: { message: "Reload newer settings" } } });
-  mount(); await screen.findByRole("checkbox");
+  mount(); await screen.findByRole("checkbox", { name: "Enable pharmacy at this location" });
   fireEvent.change(screen.getByLabelText("Review reference *"), { target: { value: "Review 42" } }); fireEvent.click(screen.getByRole("button", { name: "Save pharmacy settings" }));
   await screen.findByText("Reload newer settings"); expect(screen.getByRole("button", { name: "Save pharmacy settings" })).toBeDisabled();
   vi.mocked(api.get).mockResolvedValue(response(caps(3)));
-  fireEvent.click(screen.getByRole("button", { name: "Reload settings" })); await screen.findByRole("checkbox");
+  fireEvent.click(screen.getByRole("button", { name: "Reload settings" })); await screen.findByRole("checkbox", { name: "Enable pharmacy at this location" });
   fireEvent.change(screen.getByLabelText("Review reference *"), { target: { value: "Review 43" } }); fireEvent.click(screen.getByRole("button", { name: "Save pharmacy settings" }));
   await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(2));
   expect(vi.mocked(api.patch).mock.calls[1][1]).toMatchObject({ expectedRevision: 3 });
@@ -87,7 +87,7 @@ it("disables saving when settings are unavailable or malformed", async () => {
   expect(api.patch).not.toHaveBeenCalled();
 });
 it("does not save after the effective account loses the settings permission", async () => {
-  mount(); await screen.findByRole("checkbox");
+  mount(); await screen.findByRole("checkbox", { name: "Enable pharmacy at this location" });
   fireEvent.change(screen.getByLabelText("Review reference *"), { target: { value: "Review 42" } });
   await act(async () => useAuthStore.setState({ user: { ...useAuthStore.getState().user!, permissions: [] } }));
   fireEvent.click(screen.getByRole("button", { name: "Save pharmacy settings" })); expect(api.patch).not.toHaveBeenCalled();
@@ -108,7 +108,7 @@ it("pauses a billing-only branch through the existing settings command before op
   fireEvent.click(screen.getByRole("button", { name: "Close count" }));
   await screen.findByRole("button", { name: "Count stock & enable tracking" });
   expect(api.patch).toHaveBeenCalledTimes(1);
-  expect(screen.getByRole("checkbox")).not.toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Enable pharmacy at this location" })).not.toBeChecked();
 });
 
 it("keeps recovery accessible after a committed count has already changed the branch to tracked mode", async () => {
@@ -130,4 +130,69 @@ it("opens pharmacist registrations for organization managers inside branch setti
   expect(api.patch).not.toHaveBeenCalled();
   fireEvent.click(within(dialog).getByRole("button", { name: "Close", exact: true }));
   await screen.findByRole("dialog", { name: "Pharmacy settings" });
+});
+
+it("enables outbound wholesale billing and sends wholesaleEnabled when toggled", async () => {
+  const onSaved = vi.fn(), onClose = vi.fn();
+  mount(onSaved, onClose);
+  const wholesaleToggle = await screen.findByRole("checkbox", { name: "Enable outbound wholesale / B2B billing" });
+  expect(wholesaleToggle).not.toBeChecked();
+  fireEvent.click(wholesaleToggle);
+  fireEvent.change(screen.getByLabelText("Review reference *"), { target: { value: "Wholesale 20B/21B check" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save pharmacy settings" }));
+  await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+  expect(api.patch).toHaveBeenCalledWith("/pharmacy/locations/clinic/settings?organizationId=org", {
+    enabled: true,
+    wholesaleEnabled: true,
+    inventoryMode: "tracked",
+    expectedRevision: 0,
+    reviewReference: "Wholesale 20B/21B check",
+  });
+});
+
+it("keeps form controls accessible and offers direct issuer shortcut when saving wholesale fails with 409 GST eligibility error", async () => {
+  useAuthStore.setState({ user: { ...useAuthStore.getState().user!, permissions: ["MANAGE_ORGANIZATION"] } });
+  vi.mocked(api.get).mockImplementation(async url => response(String(url).includes("/tax-profile") ? null : caps()));
+  vi.mocked(api.patch).mockRejectedValueOnce({
+    response: { status: 409, data: { message: "Wholesale B2B GST invoicing requires a Regular GST registration (Composition and Unregistered profiles are ineligible)." } },
+  });
+  mount();
+  const wholesaleToggle = await screen.findByRole("checkbox", { name: "Enable outbound wholesale / B2B billing" });
+  fireEvent.click(wholesaleToggle);
+  fireEvent.change(screen.getByLabelText("Review reference *"), { target: { value: "Enable wholesale" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save pharmacy settings" }));
+  await screen.findByText("Branch issuer update required");
+  expect(screen.getByRole("checkbox", { name: "Enable outbound wholesale / B2B billing" })).toBeChecked();
+  fireEvent.click(screen.getByRole("button", { name: "Open issuer and licence details" }));
+  await waitFor(() => expect(api.get).toHaveBeenCalledWith("/pharmacy/locations/clinic/tax-profile?organizationId=org", expect.anything()));
+  expect(screen.getByRole("form", { name: "Branch issuer and licence details" })).toBeInTheDocument();
+});
+
+it("supports distributor-only branch mode (retailEnabled: false) and blocks disabling both retail and wholesale", async () => {
+  vi.mocked(api.get).mockResolvedValue(response({ ...caps(1), retailEnabled: true, wholesaleEnabled: true }));
+  vi.mocked(api.patch).mockResolvedValue(response({ ...caps(2), retailEnabled: false, wholesaleEnabled: true }));
+  const onSaved = vi.fn();
+  mount(onSaved);
+
+  const retailToggle = await screen.findByRole("checkbox", { name: "Enable retail counter & clinical dispensing (B2C)" });
+  const wholesaleToggle = screen.getByRole("checkbox", { name: "Enable outbound wholesale / B2B billing" });
+  expect(retailToggle).toBeChecked();
+  expect(wholesaleToggle).toBeChecked();
+
+  // Disabling both retail and wholesale is blocked client-side
+  fireEvent.click(retailToggle);
+  fireEvent.click(wholesaleToggle);
+  fireEvent.change(screen.getByLabelText("Review reference *"), { target: { value: "Review block both" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save pharmacy settings" }));
+  expect(await screen.findByText(/Keep either retail counter\/clinical dispensing or outbound wholesale enabled/)).toBeInTheDocument();
+  expect(api.patch).not.toHaveBeenCalled();
+
+  // Re-enable wholesale only -> distributor-only mode saves retailEnabled: false
+  fireEvent.click(wholesaleToggle);
+  fireEvent.click(screen.getByRole("button", { name: "Save pharmacy settings" }));
+  await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+  expect(api.patch).toHaveBeenCalledWith(
+    "/pharmacy/locations/clinic/settings?organizationId=org",
+    expect.objectContaining({ enabled: true, retailEnabled: false, inventoryMode: "tracked" }),
+  );
 });

@@ -6,7 +6,8 @@ import Modal from "@/components/queue/QueueDialog";
 import { apiErrorMessage } from "@/lib/apiError";
 import { authScopeKey } from "@/lib/authScope";
 import { hasAnyPermission } from "@/lib/permissions";
-import { readProductReview, saleClassifications, saveSaleReview, saveTaxReview, type ProductReview, type SaleClassification, type SaleReviewInput, type TaxReviewInput, type TaxTreatment } from "@/lib/pharmacyProductReview";
+import { readProductReview, saleClassifications, saveSaleReview, saveTaxReview, type ProductReview, type SaleClassification, type SaleReviewInput, type SpecialtyMode, type TaxReviewInput, type TaxTreatment } from "@/lib/pharmacyProductReview";
+import { configureMedicineSpecialtyProfile } from "@/lib/pharmacyPhase7";
 import { useAuthStore } from "@/store/authStore";
 
 interface Props { medicineId: string; locationId: string; onClose: () => void; onReviewed: () => void }
@@ -20,7 +21,7 @@ function ReviewSession({ medicineId, locationId, onClose, onReviewed, onReload }
   const user = useAuthStore(state => state.user), scope = authScopeKey(user);
   const canReview = hasAnyPermission(user, "MANAGE_ORGANIZATION");
   const [product, setProduct] = useState<ProductReview | null>(null), [loading, setLoading] = useState(canReview);
-  const [saving, setSaving] = useState<"sale" | "tax" | null>(null), [error, setError] = useState(""), [notice, setNotice] = useState("");
+  const [saving, setSaving] = useState<"sale" | "tax" | "specialty" | null>(null), [error, setError] = useState(""), [notice, setNotice] = useState("");
   const alive = useRef(true), lock = useRef(false), followupRead = useRef<AbortController | null>(null);
   const current = () => alive.current && authScopeKey(useAuthStore.getState().user) === scope && hasAnyPermission(useAuthStore.getState().user, "MANAGE_ORGANIZATION");
   useEffect(() => {
@@ -53,16 +54,18 @@ function ReviewSession({ medicineId, locationId, onClose, onReviewed, onReload }
   }
   const saleReviewed = Boolean(product && product.dispensingRevision > 0 && product.saleReview?.scheduleType === product.scheduleType);
   const taxReviewed = Boolean(product && product.taxRevision > 0 && product.taxReview?.hsnCode === product.hsnCode && product.taxReview?.gstRate === product.gstRate);
-  return <Modal open title="Review product" description={product?.name || "Sale and tax classification"} onClose={onClose} busy={Boolean(saving)} size="lg" footer={<Button variant="outline" disabled={Boolean(saving)} onClick={onClose}>Close product review</Button>}>
+  return <Modal open presentation="sheet" title="Review product" description={product?.name || "Sale and tax classification"} onClose={onClose} busy={Boolean(saving)} size="lg" footer={<Button size="sm" variant="outline" disabled={Boolean(saving)} onClick={onClose}>Close product review</Button>}>
     <div className="space-y-4">
       {!canReview && <Alert variant="warning" title="Administrator review required">An organization administrator must review this product. No changes have been made.</Alert>}
       {loading && <div role="status" className="flex items-center gap-2 py-2 text-sm text-text-secondary"><Spinner size="sm" /><span>Loading product review details...</span></div>}
-      {error && <Alert variant="error" title="Product review needs attention">{error}</Alert>}
+      {error && <Alert variant="error" title="Product review needs attention" action={canReview ? <Button size="xs" variant="outline" disabled={loading || Boolean(saving)} onClick={onReload}>Reload product details</Button> : undefined}>{error}</Alert>}
       {notice && <Alert variant="success" title="Review saved">{notice}</Alert>}
-      {canReview && <Button size="sm" variant="outline" disabled={loading || Boolean(saving)} onClick={onReload}>Reload product details</Button>}
       {product && <>
         {!product.hasUnits && <Alert variant="warning" title="Product units are missing">In Inventory, use Edit medicine → Units & codes to configure units. Classification review does not configure product units.</Alert>}
-        <p className="text-sm leading-relaxed text-text-secondary">Review each classification against your source information. Saving one review does not complete the other or change stock quantities.</p>
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-surface-alt/40 px-3 py-2.5">
+          <p className="min-w-0 flex-1 text-xs leading-relaxed text-text-secondary">Review each classification against your source information. Saving one review does not complete the other or change stock quantities.</p>
+          {canReview && <Button size="xs" variant="outline" disabled={loading || Boolean(saving)} onClick={onReload}>Reload product details</Button>}
+        </div>
         <Card contentClassName="gap-4">
           <div className="flex flex-wrap items-center justify-between gap-2"><CardTitle>Sale classification</CardTitle><Badge variant={saleReviewed ? "success" : "warning"}>{saleReviewed ? "Reviewed" : "Review required"}</Badge></div>
           <CardDescription>Only reviewed General products can use ordinary counter checkout. Restricted classifications require their authorized supply workflow.</CardDescription>
@@ -72,6 +75,28 @@ function ReviewSession({ medicineId, locationId, onClose, onReviewed, onReload }
           <div className="flex flex-wrap items-center justify-between gap-2"><CardTitle>Tax classification</CardTitle><Badge variant={taxReviewed ? "success" : "warning"}>{taxReviewed ? "Reviewed" : "Review required"}</Badge></div>
           <CardDescription>Confirm the HSN, document unit code and tax treatment. Existing batches retain their saved tax details; this review does not rewrite them.</CardDescription>
           <TaxForm key={product.taxRevision} product={product} disabled={Boolean(saving)} saving={saving === "tax"} onSave={input => save("tax", input)} />
+        </Card>
+        <Card contentClassName="gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-2"><CardTitle>Specialty &amp; regulatory mode</CardTitle><Badge variant={product.specialtyProfile?.mode && product.specialtyProfile.mode !== "standard" ? "info" : "neutral"}>{product.specialtyProfile?.mode || "standard"}</Badge></div>
+          <CardDescription>Configure veterinary withdrawal warnings, AYUSH systems, LTC blister cycles, compounding BUD, or nuclear/radiopharmacy validation.</CardDescription>
+          <SpecialtyForm
+            key={product.specialtyProfile?.mode || "standard"}
+            product={product}
+            disabled={Boolean(saving)}
+            saving={saving === "specialty"}
+            onSave={async payload => {
+              if (lock.current || !current()) return;
+              lock.current = true; setSaving("specialty"); setError(""); setNotice("");
+              try {
+                await configureMedicineSpecialtyProfile(product.id, { locationId, ...payload });
+                const controller = new AbortController(); followupRead.current = controller;
+                const updated = await readProductReview(medicineId, locationId, controller.signal);
+                if (current()) { setProduct(updated); setNotice("Specialty profile saved."); onReviewed(); }
+              } catch (failure) {
+                if (current()) setError(apiErrorMessage(failure, "Specialty profile save could not be confirmed."));
+              } finally { lock.current = false; if (current()) setSaving(null); }
+            }}
+          />
         </Card>
         {saleReviewed && product.scheduleType !== "general" && <Alert variant="info" title="Restricted product">The sale review is recorded. This classification remains unavailable in ordinary Counter sale.</Alert>}
         {saleReviewed && taxReviewed && product.scheduleType === "general" && product.hasUnits && <p role="status" className="text-sm text-text-secondary">Both product reviews are recorded. Counter checkout will recheck branch access, issuer settings, batch classification and available stock.</p>}
@@ -119,4 +144,97 @@ function TaxForm({ product, disabled, saving, onSave }: { product: ProductReview
       <Button type="submit" loading={saving} disabled={!confirmed || !treatment || !rate.trim() || reference.trim().length < 3}>Save tax review</Button>
     </fieldset>
   </form>;
+}
+
+function SpecialtyForm({ product, disabled, saving, onSave }: { product: ProductReview; disabled: boolean; saving: boolean; onSave: (payload: Record<string, unknown>) => Promise<void> }) {
+  const existing = product.specialtyProfile;
+  const [mode, setMode] = useState<SpecialtyMode>(existing?.mode || "standard");
+  const [species, setSpecies] = useState(existing?.species || "");
+  const [withdrawalDays, setWithdrawalDays] = useState(existing?.withdrawalPeriodDays !== undefined ? String(existing.withdrawalPeriodDays) : "");
+  const [ayushSystem, setAyushSystem] = useState(existing?.ayushSystem || "ayurveda");
+  const [cycleDays, setCycleDays] = useState(existing?.blisterCycleDays !== undefined ? String(existing.blisterCycleDays) : "28");
+  const [budHours, setBudHours] = useState(existing?.beyondUseHours !== undefined ? String(existing.beyondUseHours) : "72");
+  const [halfLifeHours, setHalfLifeHours] = useState(existing?.isotopeHalfLifeHours !== undefined ? String(existing.isotopeHalfLifeHours) : "");
+  const [initialMbq, setInitialMbq] = useState(existing?.initialActivityMbq !== undefined ? String(existing.initialActivityMbq) : "");
+  const [validated, setValidated] = useState(Boolean(existing?.professionalValidation?.validated));
+  const [validatedRef, setValidatedRef] = useState(existing?.professionalValidation?.validatedByRef || "");
+
+  return (
+    <form
+      aria-label="Specialty profile configuration"
+      onSubmit={event => {
+        event.preventDefault();
+        if (disabled) return;
+        void onSave({
+          mode,
+          ...(mode === "veterinary" ? { species: species.trim(), withdrawalPeriodDays: Number(withdrawalDays || 0) } : {}),
+          ...(mode === "ayush" ? { ayushSystem } : {}),
+          ...(mode === "ltc_blister" ? { blisterCycleDays: Number(cycleDays || 28) } : {}),
+          ...(mode === "compounding" ? { beyondUseHours: Number(budHours || 72) } : {}),
+          ...(mode === "radiopharmacy" ? { isotopeHalfLifeHours: Number(halfLifeHours || 0), initialActivityMbq: Number(initialMbq || 0) } : {}),
+          validated,
+          ...(validatedRef.trim() ? { validatedByRef: validatedRef.trim() } : {}),
+        });
+      }}
+    >
+      <fieldset disabled={disabled} className="space-y-3">
+        <Select
+          size="sm"
+          label="Specialty dispensing mode"
+          value={mode}
+          onChange={e => setMode(e.target.value as SpecialtyMode)}
+          options={[
+            { value: "standard", label: "Standard Allopathic Medicine" },
+            { value: "veterinary", label: "Veterinary & Livestock Product" },
+            { value: "ayush", label: "AYUSH / Herbal / Homeopathy" },
+            { value: "ltc_blister", label: "Long-Term Care (LTC) Blister Cycle" },
+            { value: "compounding", label: "Compounding (503A/503B)" },
+            { value: "radiopharmacy", label: "Radiopharmacy / Nuclear Medicine" },
+          ]}
+        />
+        {mode === "veterinary" && (
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Input size="sm" label="Target species" value={species} placeholder="e.g. Cattle / Canine" onChange={e => setSpecies(e.target.value)} />
+            <Input size="sm" label="Food-animal withdrawal (days)" type="number" min={0} value={withdrawalDays} onChange={e => setWithdrawalDays(e.target.value)} />
+          </div>
+        )}
+        {mode === "ayush" && (
+          <Select
+            size="sm"
+            label="AYUSH system"
+            value={ayushSystem}
+            onChange={e => setAyushSystem(e.target.value)}
+            options={[
+              { value: "ayurveda", label: "Ayurveda" },
+              { value: "yoga", label: "Yoga & Naturopathy" },
+              { value: "unani", label: "Unani" },
+              { value: "siddha", label: "Siddha" },
+              { value: "homeopathy", label: "Homeopathy" },
+            ]}
+          />
+        )}
+        {mode === "ltc_blister" && (
+          <Input size="sm" label="Blister pack cycle (days)" type="number" min={1} max={90} value={cycleDays} onChange={e => setCycleDays(e.target.value)} />
+        )}
+        {mode === "compounding" && (
+          <Input size="sm" label="Beyond-Use Date (hours)" type="number" min={1} max={4320} value={budHours} onChange={e => setBudHours(e.target.value)} />
+        )}
+        {mode === "radiopharmacy" && (
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Input size="sm" label="Isotope half-life (hours)" type="number" step="0.01" min={0.01} value={halfLifeHours} onChange={e => setHalfLifeHours(e.target.value)} />
+            <Input size="sm" label="Calibrated activity (MBq)" type="number" step="0.1" min={0.1} value={initialMbq} onChange={e => setInitialMbq(e.target.value)} />
+          </div>
+        )}
+        {["compounding", "radiopharmacy"].includes(mode) && (
+          <div className="space-y-2 rounded-lg border border-border/70 p-2.5">
+            <Checkbox label="Professional specialist validation completed" checked={validated} onChange={e => setValidated(e.target.checked)} />
+            <Input size="sm" label="Specialist / RPh / AERB licence ref" value={validatedRef} onChange={e => setValidatedRef(e.target.value)} />
+          </div>
+        )}
+        <Button type="submit" size="sm" loading={saving} disabled={validated && validatedRef.trim().length < 3}>
+          Save specialty profile
+        </Button>
+      </fieldset>
+    </form>
+  );
 }
