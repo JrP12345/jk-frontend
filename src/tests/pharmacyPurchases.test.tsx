@@ -5,6 +5,7 @@ import { PharmacyPurchases } from "@/components/pharmacy/PharmacyPurchases";
 import { ToastProvider } from "@/components/ui";
 import { useAuthStore } from "@/store/authStore";
 import { purchaseCsvLabels } from "@/lib/pharmacyPurchaseCsv";
+import type { PharmacyCapabilities } from "@/lib/pharmacyCapabilities";
 
 const fixture = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn() }));
 vi.mock("@/lib/api", () => ({ default: fixture }));
@@ -15,6 +16,34 @@ const draft = { id: "draft", locationId: "branch", supplierId: "supplier", suppl
 const response = (data: unknown) => ({ data: { data } });
 const page = (items: unknown[], nextCursor: string | null = null) => response({ items, nextCursor });
 const mount = (canManage = true) => render(<ToastProvider><PharmacyPurchases locationId="branch" canManage={canManage} /></ToastProvider>);
+
+it("updates branch-specific purchasing tabs without loading hidden clinical or specialty tools", async () => {
+  const capabilities: PharmacyCapabilities = {
+    locationId: "branch", enabled: true, moduleEnabled: true, mode: "configured", revision: 1,
+    retailEnabled: false, wholesaleEnabled: true, inventoryMode: "tracked",
+    actions: {
+      viewStock: true, viewCost: false, manageCatalog: false, receiveStock: false,
+      adjustStock: false, viewRxQueue: false, dispense: false, recoverDispense: false,
+      readRegister: false, exportRegister: false, readMovements: false, manageSettings: false,
+      viewPurchases: true, wardSupply: false,
+    },
+  };
+  const content = (caps: PharmacyCapabilities) => (
+    <ToastProvider><PharmacyPurchases locationId={caps.locationId} canManage={false} capabilities={caps} /></ToastProvider>
+  );
+  const view = render(content(capabilities));
+  expect(screen.getByRole("tab", { name: "C&F & EDI" })).toBeInTheDocument();
+  expect(screen.queryByRole("tab", { name: "IPD & TPA" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("tab", { name: "Specialty & Global" })).not.toBeInTheDocument();
+  view.rerender(content({
+    ...capabilities, locationId: "hospital", retailEnabled: true, wholesaleEnabled: false,
+    actions: { ...capabilities.actions, wardSupply: true, viewSales: true },
+  }));
+  expect(screen.getByRole("tab", { name: "IPD & TPA" })).toBeInTheDocument();
+  expect(screen.queryByRole("tab", { name: "C&F & EDI" })).not.toBeInTheDocument();
+  await waitFor(() => expect(fixture.get).toHaveBeenCalledWith(expect.stringContaining("locationId=hospital"), expect.anything()));
+  expect(fixture.get.mock.calls.every(([url]) => url.startsWith("/pharmacy/purchases?"))).toBe(true);
+});
 function change(label: string, value: string) {
   const control = screen.getByLabelText(label), input = control.getAttribute("aria-haspopup") === "dialog" ? datePickerInput(control) : control.getAttribute("role") === "combobox" ? document.getElementById(control.id.replace(/-trigger$/, ""))! : control;
   fireEvent.change(input, { target: { value } });

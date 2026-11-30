@@ -31,6 +31,7 @@ interface ChallanLineForm {
   medicineId: string;
   batchNumber: string;
   expiryValue: string;
+  gs1Qr: string;
   packs: string;
   looseUnits: string;
   costRupees: string;
@@ -42,6 +43,7 @@ const emptyLine = (): ChallanLineForm => ({
   medicineId: "",
   batchNumber: "",
   expiryValue: "",
+  gs1Qr: "",
   packs: "1",
   looseUnits: "0",
   costRupees: "",
@@ -98,18 +100,18 @@ export function PharmacyInwardChallanPanel({ locationId, canManage, canReceive, 
         )}
       </div>
 
-      {error && <Alert variant="error">{error}</Alert>}
+      {error && <Alert variant="error" title="Could not load inward challans" action={<Button size="sm" variant="outline" onClick={() => void loadChallans()}>Retry</Button>}>{error}</Alert>}
 
       {loading ? (
         <div className="flex items-center justify-center py-8">
-          <Spinner size="sm" />
+          <Spinner size="sm" label="Loading inward challans…" />
         </div>
-      ) : items.length === 0 ? (
+      ) : error ? null : items.length === 0 ? (
         <p className="py-6 text-center text-xs text-text-secondary">
           No {statusFilter === "all" ? "" : statusFilter} inward delivery challans found.
         </p>
       ) : (
-        <Table
+        <Table variant="flat" density="compact" showColumnVisibility={false}
           columns={[
             {
               key: "challanNumber",
@@ -132,6 +134,9 @@ export function PharmacyInwardChallanPanel({ locationId, canManage, canReceive, 
               render: row => (
                 <span className="text-xs text-text-secondary">
                   {row.lines.length} {row.lines.length === 1 ? "lot" : "lots"}
+                  {row.lines.some(line => line.gs1Scan) && (
+                    <span className="block">{row.lines.filter(line => line.gs1Scan).length} with GS1 scan</span>
+                  )}
                 </span>
               ),
             },
@@ -167,7 +172,7 @@ export function PharmacyInwardChallanPanel({ locationId, canManage, canReceive, 
                 ) : null,
             },
           ]}
-          data={items}
+          data={items} searchPlaceholder="Search received challans"
           keyField="id"
         />
       )}
@@ -237,6 +242,7 @@ function ReceiveChallanModal({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (busy) return;
     setError("");
     if (!supplierId || !challanNumber.trim()) {
       setError("Supplier and challan number are required.");
@@ -245,6 +251,7 @@ function ReceiveChallanModal({
     const parsedLines = lines.map(l => ({
       medicineId: l.medicineId,
       batchNumber: l.batchNumber.trim(),
+      ...(l.gs1Qr.trim() ? { gs1Qr: l.gs1Qr.trim() } : {}),
       expiry: {
         precision: (l.expiryValue.trim().length === 7 ? "month" : "day") as "day" | "month",
         value: l.expiryValue.trim(),
@@ -281,8 +288,10 @@ function ReceiveChallanModal({
   }
 
   return (
-    <Modal open title="Receive supplier delivery challan" onClose={onClose} size="2xl">
-      <form onSubmit={handleSubmit} className="space-y-3">
+    <Modal fitContent open title="Receive supplier delivery challan" onClose={onClose} size="2xl" busy={busy} footer={
+      <Button type="submit" form="receive-inward-challan" size="sm" loading={busy}>Receive challan stock</Button>
+    }>
+      <form id="receive-inward-challan" onSubmit={handleSubmit} className="space-y-3">
         {error && <Alert variant="error">{error}</Alert>}
         <div className="grid gap-3 sm:grid-cols-3">
           <Select
@@ -329,21 +338,16 @@ function ReceiveChallanModal({
                 size="sm"
                 label="GS1 / CDSCO QR"
                 placeholder="Scan (01)..(10)..(17).."
+                value={line.gs1Qr}
+                maxLength={512}
                 onChange={e => {
                   const parsed = parseGs1Qr(e.target.value);
-                  if (parsed.batchNumber || parsed.expiry) {
-                    setLines(prev =>
-                      prev.map((r, i) =>
-                        i === idx
-                          ? {
-                              ...r,
-                              batchNumber: parsed.batchNumber || r.batchNumber,
-                              expiryValue: parsed.expiry?.value || r.expiryValue,
-                            }
-                          : r,
-                      ),
-                    );
-                  }
+                  setLines(prev => prev.map((r, i) => i === idx ? {
+                    ...r,
+                    gs1Qr: e.target.value,
+                    batchNumber: parsed.batchNumber || r.batchNumber,
+                    expiryValue: parsed.expiry?.value || r.expiryValue,
+                  } : r));
                 }}
               />
               <Input
@@ -356,7 +360,7 @@ function ReceiveChallanModal({
               />
               <Input
                 size="sm"
-                label="Expiry (YYYY-MM)"
+                label="Expiry (YYYY-MM or YYYY-MM-DD)"
                 value={line.expiryValue}
                 onChange={e =>
                   setLines(prev => prev.map((r, i) => (i === idx ? { ...r, expiryValue: e.target.value } : r)))
@@ -403,14 +407,6 @@ function ReceiveChallanModal({
 
         <Input size="sm" label="Notes" value={notes} onChange={e => setNotes(e.target.value)} />
 
-        <div className="flex justify-end gap-2 pt-2">
-          <Button type="button" size="sm" variant="secondary" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button type="submit" size="sm" disabled={busy}>
-            {busy ? "Saving..." : "Receive challan stock"}
-          </Button>
-        </div>
       </form>
     </Modal>
   );
@@ -469,7 +465,7 @@ function ReconcileChallanModal({
   }
 
   return (
-    <Modal open title={`Reconcile ${challan.challanNumber}`} onClose={onClose} size="md">
+    <Modal fitContent open title={`Reconcile ${challan.challanNumber}`} onClose={onClose} size="md">
       <div className="space-y-3">
         {error && <Alert variant="error">{error}</Alert>}
         <p className="text-xs text-text-secondary">

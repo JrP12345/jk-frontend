@@ -216,9 +216,6 @@ export function PharmacyWholesaleSale({
   const [creditOverrideReason, setCreditOverrideReason] = useState("");
   const [paymentTermsDays, setPaymentTermsDays] = useState("");
   const [advanceAppliedInr, setAdvanceAppliedInr] = useState("");
-  const [sxVaultVerified, setSxVaultVerified] = useState(false);
-  const [sxSignedIndentRef, setSxSignedIndentRef] = useState("");
-  const [sxBuyerLicence, setSxBuyerLicence] = useState("");
 
   // Settlement controls: receivable (credit), PDC, or immediate full / split payment
   const [settlementMode, setSettlementMode] = useState<"receivable" | "full" | "split" | "pdc">("receivable");
@@ -662,7 +659,6 @@ export function PharmacyWholesaleSale({
   }, [advanceError, settlementMode, netAfterAdvancePaise, pdcAmountInr, pdcNumber, pdcDate, pdcBankName, canCollect, drawerReady, splitAllocation, locationId, payMethod, payReference, payChequeDate, payBankName, cashTendered, paymentConfirmed]);
 
   const hasControlledLines = lines.some(l => ["schedule_x", "narcotic"].includes(l.product.scheduleType));
-  const resolvedBuyerSxLicence = sxBuyerLicence.trim() || selectedCustomer?.licence?.number || "";
 
   const regulatoryBlockReason = useMemo(() => {
     if (!canSellWholesale) return "Wholesale issue permission (PHARMACY_SELL_WHOLESALE) is required to issue B2B bills; quote preview remains available.";
@@ -672,11 +668,9 @@ export function PharmacyWholesaleSale({
       return "Live B2B invoice issuance is restricted because mandatory GST e-Invoicing / electronic reporting integration is not yet connected for this branch.";
     }
     if (!issuer.wholesaleSupported) return "Complete branch Regular GSTIN and wholesale Form 20B/21B licences in Tax settings before live B2B issuance.";
-    if (hasControlledLines && (!sxVaultVerified || sxSignedIndentRef.trim().length < 2 || resolvedBuyerSxLicence.length < 2)) {
-      return "Schedule X / narcotic wholesale supply requires double-lock vault custody, signed indent reference, and buyer Form 20F/20G licence.";
-    }
+    if (hasControlledLines) return "Schedule X / narcotic wholesale supply is disabled pending regulatory validation.";
     return "";
-  }, [canSellWholesale, issuer, hasControlledLines, sxVaultVerified, sxSignedIndentRef, resolvedBuyerSxLicence]);
+  }, [canSellWholesale, issuer, hasControlledLines]);
 
   const draftQuoteInput: WholesaleQuoteInput | null = useMemo(() => {
     if (!selectedCustomer || !lines.length) return null;
@@ -690,15 +684,6 @@ export function PharmacyWholesaleSale({
       ...(shippingPinOverride.trim() ? { shippingPinCode: shippingPinOverride.trim() } : {}),
       invoiceDiscountPaise,
       roundOffPaise,
-      ...(hasControlledLines
-        ? {
-            scheduleXControl: {
-              vaultCustodyVerified: sxVaultVerified,
-              ...(sxSignedIndentRef.trim() ? { signedIndentRef: sxSignedIndentRef.trim() } : {}),
-              ...(resolvedBuyerSxLicence ? { buyerLicenceNumber: resolvedBuyerSxLicence } : {}),
-            },
-          }
-        : {}),
       lines: lines.map(line => ({
         lineId: line.lineId,
         medicineId: line.product.id,
@@ -714,7 +699,7 @@ export function PharmacyWholesaleSale({
         discountPaise: line.flatDiscountPaise,
       })),
     };
-  }, [selectedCustomer, lines, locationId, inventoryMode, shippingStateOverride, shippingAddressOverride, shippingCityOverride, shippingPinOverride, invoiceDiscountPaise, roundOffPaise, overrideReasons, hasControlledLines, sxVaultVerified, sxSignedIndentRef, resolvedBuyerSxLicence]);
+  }, [selectedCustomer, lines, locationId, inventoryMode, shippingStateOverride, shippingAddressOverride, shippingCityOverride, shippingPinOverride, invoiceDiscountPaise, roundOffPaise, overrideReasons]);
 
   async function submitQuote() {
     if (!draftQuoteInput || quoting) return;
@@ -751,9 +736,6 @@ export function PharmacyWholesaleSale({
     setPaymentConfirmed(false);
     setCreditOverrideReference("");
     setCreditOverrideReason("");
-    setSxVaultVerified(false);
-    setSxSignedIndentRef("");
-    setSxBuyerLicence("");
 
     try {
       const fullDoc = (result.document as unknown as CounterInvoice | undefined) || (await readCounterInvoice(result.invoiceId, locationId));
@@ -825,15 +807,6 @@ export function PharmacyWholesaleSale({
         : {}),
       invoiceDiscountPaise,
       roundOffPaise,
-      ...(hasControlledLines
-        ? {
-            scheduleXControl: {
-              vaultCustodyVerified: sxVaultVerified,
-              signedIndentRef: sxSignedIndentRef.trim(),
-              buyerLicenceNumber: resolvedBuyerSxLicence,
-            },
-          }
-        : {}),
       lines: lines.map((line, index) => ({
         lineId: line.lineId,
         medicineId: line.product.id,
@@ -1301,8 +1274,7 @@ export function PharmacyWholesaleSale({
         <Card padding="md" className="min-w-0 space-y-4 xl:col-span-7">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <CardTitle>Wholesale B2B Tax Invoice</CardTitle>
-              <p className="text-xs text-text-secondary">Select batch allocations, trade discounts &amp; settlement terms locally; stock deducts atomically on issue.</p>
+              <CardTitle>Wholesale invoice</CardTitle>
             </div>
             <div className="flex items-center gap-2">
               <Button
@@ -1314,21 +1286,6 @@ export function PharmacyWholesaleSale({
               >
                 <RotateCw size={13} aria-hidden="true" />
                 Verify quote
-              </Button>
-              <Button
-                size="sm"
-                loading={issuing}
-                disabled={
-                  Boolean(regulatoryBlockReason) ||
-                  !selectedCustomer ||
-                  !selectedCustomer.wholesaleEligible ||
-                  !lines.length ||
-                  !displayTotals ||
-                  !effectivePayment.valid
-                }
-                onClick={() => { void issueInvoice(); }}
-              >
-                Issue invoice
               </Button>
             </div>
           </div>
@@ -1775,43 +1732,7 @@ export function PharmacyWholesaleSale({
                   <dt className="text-text-secondary">Round-off</dt>
                   <dd className="tabular-nums">{inr(displayTotals.roundOffPaise)}</dd>
                 </div>
-                <div>
-                  <dt className="text-text-secondary">Grand Payable (INR)</dt>
-                  <dd className="text-sm font-bold tabular-nums text-text">{inr(displayTotals.payablePaise)}</dd>
-                </div>
               </dl>
-
-              {hasControlledLines && (
-                <div className="space-y-2 rounded-lg border border-error/40 bg-error/5 p-2.5 text-xs">
-                  <p className="font-semibold text-error">Schedule X / NDPS Wholesale Control (Form 20F/20G Vault)</p>
-                  <Checkbox
-                    label="Double-lock vault custody verified by qualified person"
-                    checked={sxVaultVerified}
-                    onChange={e => setSxVaultVerified(e.target.checked)}
-                  />
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    <Input
-                      size="sm"
-                      label="Signed Schedule X indent ref *"
-                      required
-                      minLength={2}
-                      maxLength={120}
-                      value={sxSignedIndentRef}
-                      placeholder="e.g. INDENT-SX-2026-09"
-                      onChange={e => setSxSignedIndentRef(e.target.value)}
-                    />
-                    <Input
-                      size="sm"
-                      label="Buyer Form 20F / 20G licence *"
-                      required
-                      minLength={2}
-                      maxLength={100}
-                      value={sxBuyerLicence || selectedCustomer?.licence?.number || ""}
-                      onChange={e => setSxBuyerLicence(e.target.value)}
-                    />
-                  </div>
-                </div>
-              )}
 
               {/* Settlement mode selector & credit controls */}
               <div className="space-y-2.5 border-t border-border/60 pt-2.5">
@@ -2036,6 +1957,25 @@ export function PharmacyWholesaleSale({
               </div>
             </div>
           )}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+            {displayTotals && <strong className="text-sm tabular-nums">Payable {inr(displayTotals.payablePaise)}</strong>}
+            <Button
+              size="sm"
+              className="ml-auto shrink-0 whitespace-nowrap"
+              loading={issuing}
+              disabled={
+                Boolean(regulatoryBlockReason) ||
+                !selectedCustomer ||
+                !selectedCustomer.wholesaleEligible ||
+                !lines.length ||
+                !displayTotals ||
+                !effectivePayment.valid
+              }
+              onClick={() => { void issueInvoice(); }}
+            >
+              Issue invoice
+            </Button>
+          </div>
         </Card>
       </div>
 

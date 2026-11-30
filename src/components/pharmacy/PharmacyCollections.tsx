@@ -181,7 +181,7 @@ function CollectionSession({ locationId, canCollect, canOpenTill = false, initia
         {canCollect && (!submitted || canCorrect) && <Button size="sm" variant="outline" disabled={busy} onClick={() => { const invoiceId = pending.invoiceId; if (canCorrect) { try { if (pendingReference(storageKey)?.key === pending.key) sessionStorage.removeItem(storageKey); } catch { /* Keep the original key if storage fails. */ } void journal.save(null).catch(() => {}); setPending(null); } frozen.current = null; setSubmitted(false); setCanCorrect(false); void open(invoiceId); }}>Re-enter original collection</Button>}</>}
     </Alert>}
     {showList && <Card padding="none" className="rounded-xl shadow-none" contentClassName="gap-0">
-      <div className="flex items-center justify-between gap-3 border-b border-border/70 px-3 py-2 md:px-4 md:py-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 px-3 py-2 md:px-4 md:py-3">
         <h1 className="text-sm font-semibold text-text md:text-base">Sales & collections</h1>
         <div className="flex shrink-0 items-center gap-2">{!initialInvoiceId && <Button size="xs" variant="ghost" onClick={() => setRecoveryOpen(true)}>Recover sale</Button>}{onNewSale && <div className="hidden md:block"><Button size="xs" onClick={onNewSale}>New counter sale</Button></div>}</div>
       </div>

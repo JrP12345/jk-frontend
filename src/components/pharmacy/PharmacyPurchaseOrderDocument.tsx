@@ -22,7 +22,7 @@ export function PharmacyPurchaseOrderDocument({ order, onClose }: { order: Purch
     link.href = url; link.download = `purchase-order-${order.id}.csv`; document.body.append(link);
     try { link.click(); } finally { link.remove(); setTimeout(() => URL.revokeObjectURL(url), 10000); }
   }
-  return <Modal open presentation="sheet" title="Purchase order document" size="xl" onClose={onClose} footer={<PrintDialogActions documentName={`Purchase order ${order.reference}`} onClose={onClose}
+  return <Modal fitContent open presentation="sheet" title="Purchase order document" size="xl" onClose={onClose} footer={<PrintDialogActions documentName={`Purchase order ${order.reference}`} onClose={onClose}
     onPrint={() => printElement(preview.current, { title: `Purchase order ${order.reference}`, paper: "A4" })} extraActions={<Button size="sm" variant="outline" onClick={download}>Download order CSV</Button>} />}>
     <div className="overflow-x-auto rounded-lg border border-border/70 bg-white p-2 sm:p-4"><div ref={preview} className={paper.document}>
       <header className={paper.documentHeader}><div className={paper.issuer}><p className={paper.eyebrow}>PURCHASE ORDER</p><h1>{order.buyerSnapshot.name}</h1><p>{order.buyerSnapshot.branch}</p><p>{order.buyerSnapshot.address}</p></div>

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, Info, Plus, Search, Trash2, Upload, UserPlus } from "lucide-react";
 import { Alert, Badge, Button, Card, Checkbox, DatePicker, Input, Select, Spinner, Tabs } from "@/components/ui";
 import Modal from "@/components/queue/QueueDialog";
+import styles from "./PharmacyWorkspace.module.css";
 import { PharmacyDetailLoadingSheet } from "./PharmacyDetailLoader";
 import { useLatestRead } from "@/hooks/useLatestRead";
 import { useAuthStore } from "@/store/authStore";
@@ -81,6 +82,7 @@ function useSave(onSaved: () => void) {
 }
 
 interface PurchaseProps {
+  capabilities?: import("@/lib/pharmacyCapabilities").PharmacyCapabilities;
   locationId: string;
   canManage: boolean;
   canReceive?: boolean;
@@ -95,12 +97,31 @@ export function PharmacyPurchases(props: PurchaseProps) {
 
 function PurchaseSession({
   locationId,
+  capabilities,
   canManage,
   canReceive = false,
   canViewCost = false,
   initialShortbookProduct,
 }: PurchaseProps) {
-  const [tab, setTab] = useState(initialShortbookProduct ? "shortbook" : "purchases");
+  const actions = capabilities?.actions;
+  const canViewIpd = Boolean(actions?.wardSupply && actions.viewSales && actions.viewStock);
+  const canViewSpecialty = Boolean(actions?.viewSales && actions.viewStock && actions.viewReports && capabilities?.enabled);
+  const canViewConsignment = Boolean(actions?.viewStock && capabilities?.wholesaleEnabled && capabilities.inventoryMode !== "billing_only");
+  const tabs = [
+    { id: "purchases", label: "Supplier invoices" },
+    { id: "challans", label: "Inward challans" },
+    { id: "orders", label: "Purchase orders" },
+    { id: "parties", label: "Suppliers & customers" },
+    { id: "shortbook", label: "Shortbook" },
+    { id: "itc", label: "ITC & GSTR-2B" },
+    ...(actions?.viewStock ? [{ id: "dpco", label: "DPCO & Sch X" }] : []),
+    ...(canViewIpd ? [{ id: "ipd", label: "IPD & TPA" }] : []),
+    ...(canViewSpecialty ? [{ id: "specialty", label: "Specialty & Global" }] : []),
+    ...(canViewConsignment ? [{ id: "consignment", label: "C&F & EDI" }] : []),
+    ...(canViewCost ? [{ id: "rates", label: "Compare supplier rates" }] : []),
+  ];
+  const [requestedTab, setTab] = useState(initialShortbookProduct ? "shortbook" : "purchases");
+  const tab = tabs.some(item => item.id === requestedTab) ? requestedTab : "purchases";
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [archived, setArchived] = useState(false);
@@ -139,7 +160,7 @@ function PurchaseSession({
     const request = beginRead();
     setBusy(true);
     setError("");
-    if (tab === "shortbook" || tab === "orders" || tab === "rates") {
+    if (tab !== "parties" && tab !== "purchases") {
       setItems([]);
       setNext(null);
       setBusy(false);
@@ -147,7 +168,7 @@ function PurchaseSession({
     }
     try {
       const page = await purchasePage<PharmacyParty | PurchaseDraft>(
-        tab as "parties" | "purchases",
+        tab,
         locationId,
         { cursor, search: query, archived: tab === "parties" && archived },
         request.signal
@@ -220,7 +241,7 @@ function PurchaseSession({
               Drafts record supplier invoices. Saving a draft does not receive stock or create a supplier balance.
             </p>
           </div>
-          {canManage && (
+          {canManage && (tab === "purchases" || tab === "parties") && (
             <div className="flex w-full shrink-0 flex-wrap items-center gap-2 sm:w-auto">
               <Button
                 size="xs"
@@ -248,6 +269,7 @@ function PurchaseSession({
 
         <Tabs
           variant="underline"
+          className={styles.workTabs}
           scrollActiveIntoView={false}
           activeTab={tab}
           onChange={value => {
@@ -257,29 +279,17 @@ function PurchaseSession({
             setSearch("");
             setQuery("");
           }}
-          tabs={[
-            { id: "purchases", label: "Supplier invoices" },
-            { id: "challans", label: "Inward challans" },
-            { id: "orders", label: "Purchase orders" },
-            { id: "parties", label: "Suppliers & customers" },
-            { id: "shortbook", label: "Shortbook" },
-            { id: "itc", label: "ITC & GSTR-2B" },
-            { id: "dpco", label: "DPCO & Sch X" },
-            { id: "ipd", label: "IPD & TPA" },
-            { id: "specialty", label: "Specialty & Global" },
-            { id: "consignment", label: "C&F & EDI" },
-            ...(canViewCost ? [{ id: "rates", label: "Compare supplier rates" }] : []),
-          ]}
+          tabs={tabs}
         />
 
         {tab === "consignment" ? (
           <PharmacyConsignmentB2bPanel locationId={locationId} canManage={canManage} />
         ) : tab === "specialty" ? (
-          <PharmacySpecialtyPanel locationId={locationId} canManage={canManage} />
+          <PharmacySpecialtyPanel locationId={locationId} canManage={Boolean(actions?.sell)} canManageCatalog={Boolean(actions?.manageCatalog)} canManageFranchise={Boolean(actions?.manageSettings)} />
         ) : tab === "ipd" ? (
-          <PharmacyIpdPanel locationId={locationId} canManage={canManage} />
+          <PharmacyIpdPanel locationId={locationId} canManage={Boolean(actions?.sell)} canReturn={Boolean(actions?.processReturn)} />
         ) : tab === "dpco" ? (
-          <PharmacyDpcoPanel locationId={locationId} canManage={canManage} />
+          <PharmacyDpcoPanel locationId={locationId} canManage={Boolean(actions?.manageCatalog)} />
         ) : tab === "itc" ? (
           <PharmacyItcPanel locationId={locationId} canManage={canManage} />
         ) : tab === "challans" ? (
@@ -392,7 +402,9 @@ function PurchaseSession({
 
             {!busy && !error && visible.length === 0 && (
               <p className="px-3 py-10 text-center text-xs text-text-secondary md:px-4">
-                {tab === "parties" ? "No business parties match this search." : "No purchase drafts match this search."}
+                {tab === "parties"
+                  ? query || cursor ? "No business parties match this search." : "No business parties to show."
+                  : query || cursor ? "No purchase drafts match this search." : "No supplier invoices to show."}
               </p>
             )}
 
@@ -745,7 +757,7 @@ export function PharmacyPartyModal({
   }
 
   return (
-    <Modal
+    <Modal fitContent
       open
       presentation="sheet"
       title={current ? "Edit business party" : "Add supplier / customer"}
@@ -1304,7 +1316,7 @@ function DraftForm({
   const disabled = state.busy || !canManage;
 
   return (
-    <Modal
+    <Modal fitContent
       open
       presentation="sheet"
       title={current ? "Purchase draft" : "New purchase draft"}

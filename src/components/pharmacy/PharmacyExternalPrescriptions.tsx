@@ -561,7 +561,7 @@ function PrescriptionSession({
           <div className="min-w-0 space-y-2.5 p-3 md:p-4">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-xs font-semibold text-text md:text-sm">Prescription history</h3>
-              {!loading && (
+              {!loading && !listError && (
                 <Badge variant="neutral" size="sm">
                   {rows.length}
                   {next ? "+" : ""}
@@ -570,7 +570,7 @@ function PrescriptionSession({
             </div>
 
             {listError && (
-              <Alert variant="error" title="History unavailable">
+              <Alert variant="error" title="History unavailable" action={<Button size="sm" variant="outline" onClick={() => void load()}>Retry</Button>}>
                 {listError}
               </Alert>
             )}
@@ -580,7 +580,7 @@ function PrescriptionSession({
                 <Spinner size="sm" />
                 Loading prescriptions…
               </div>
-            ) : !listError && !rows.length ? (
+            ) : listError ? null : !rows.length ? (
               <p className="rounded-xl border border-border/70 bg-surface-alt/30 px-3 py-5 text-center text-xs text-text-secondary">
                 No outside prescriptions recorded at this branch.
               </p>

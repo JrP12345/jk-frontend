@@ -185,7 +185,7 @@ function CollaborationSession({
   const closed = ["draft", "cancelled", "closed"].includes(order.state);
 
   return (
-    <Modal open presentation="sheet" title={`Supplier link and documents ${order.reference}`} onClose={onClose} busy={busy} size="lg">
+    <Modal fitContent open presentation="sheet" title={`Supplier link and documents ${order.reference}`} onClose={onClose} busy={busy} size="lg">
       <div className="space-y-4 text-xs">
         <p className="rounded-xl border border-border/70 bg-surface-alt/50 p-3 leading-relaxed text-text-secondary">
           Only this order is shared. Anyone holding its private link can respond and upload files until it expires or is revoked. Supplier

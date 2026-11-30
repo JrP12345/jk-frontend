@@ -52,7 +52,7 @@ function ControlSession({ medicineId, locationId, onClose, onChanged }: Props) {
     finally { if (request.isCurrent() && current()) setImpactBusy(false); }
   }
   if (followUp) return <PharmacySaleControls {...followUp} onClose={() => { setFollowUp(null); setImpact(null); }} onChanged={onChanged} />;
-  return <Modal open presentation="sheet" title="Product and batch sale holds" description={data?.name} onClose={onClose} busy={busy} size="lg">
+  return <Modal fitContent open presentation="sheet" title="Product and batch sale holds" description={data?.name} onClose={onClose} busy={busy} size="lg">
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-2 rounded-xl border border-border/70 bg-surface-alt/40 p-3">
         <p className="min-w-0 flex-1 text-xs leading-relaxed text-text-secondary">Block the exact product or batch after reviewing your source. These controls do not change stock counts, classify a medicine as legally banned, or replace physical quarantine.</p>

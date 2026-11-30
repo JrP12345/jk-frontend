@@ -16,6 +16,7 @@ export function PharmacyConsignmentB2bPanel({ locationId, canManage }: { locatio
   const [messages, setMessages] = useState<B2bExchangeMessageItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [readError, setReadError] = useState("");
   const [notice, setNotice] = useState("");
   const [provider, setProvider] = useState<"generic_csv" | "edi_x12_850_810" | "pharmarack" | "retailio">("generic_csv");
   const [extId, setExtId] = useState("");
@@ -23,7 +24,7 @@ export function PharmacyConsignmentB2bPanel({ locationId, canManage }: { locatio
 
   const load = useCallback(async () => {
     setLoading(true);
-    setError("");
+    setReadError("");
     try {
       const [rep, msgs] = await Promise.all([
         getConsignmentCustodyReport(locationId),
@@ -32,7 +33,7 @@ export function PharmacyConsignmentB2bPanel({ locationId, canManage }: { locatio
       setReport(rep);
       setMessages(msgs);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load C&F consignment & B2B exchange data.");
+      setReadError(err instanceof Error ? err.message : "Failed to load C&F consignment & B2B exchange data.");
     } finally {
       setLoading(false);
     }
@@ -68,6 +69,7 @@ export function PharmacyConsignmentB2bPanel({ locationId, canManage }: { locatio
   return (
     <div className="space-y-4 p-3 md:p-4">
       {error && <Alert variant="error">{error}</Alert>}
+      {readError && <Alert variant="error" title="Could not load consignment and EDI records" action={<Button size="sm" variant="outline" onClick={() => void load()}>Retry</Button>}>{readError}</Alert>}
       {notice && <Alert variant="success">{notice}</Alert>}
 
       {report && (
@@ -124,28 +126,28 @@ export function PharmacyConsignmentB2bPanel({ locationId, canManage }: { locatio
 
       {loading ? (
         <div className="flex justify-center py-6">
-          <Spinner size="sm" />
+          <Spinner size="sm" label="Loading consignment and EDI records…" />
         </div>
-      ) : (
+      ) : !readError && (
         <>
-          <Table
+          <Table variant="flat" density="compact" showColumnVisibility={false}
             columns={[
               { key: "p", header: "Principal / Manufacturer", render: r => <span className="text-xs font-medium">{r.principalName}</span> },
               { key: "m", header: "Medicine / Batch", render: r => <span className="text-xs">{r.medicineName} ({r.batchNumber})</span> },
               { key: "e", header: "Event", render: r => <Badge variant="info">{r.eventType}</Badge> },
               { key: "q", header: "Qty / Comm", render: r => <span className="text-xs">{r.quantityDelta} · {money(r.commissionPaise)}</span> },
             ]}
-            data={report?.recentLedger || []}
+            data={report?.recentLedger || []} searchPlaceholder="Search custody movements"
             keyField="_id"
           />
 
-          <Table
+          <Table variant="flat" density="compact" showColumnVisibility={false}
             columns={[
               { key: "ext", header: "External ID", render: m => <span className="text-xs font-medium">{m.externalMessageId} ({m.provider})</span> },
               { key: "sum", header: "Summary", render: m => <span className="text-xs">{m.payloadSummary}</span> },
               { key: "st", header: "Status", render: m => <Badge variant={m.status === "reconciled" ? "success" : "info"}>{m.status}</Badge> },
             ]}
-            data={messages}
+            data={messages} searchPlaceholder="Search EDI messages"
             keyField="_id"
           />
         </>

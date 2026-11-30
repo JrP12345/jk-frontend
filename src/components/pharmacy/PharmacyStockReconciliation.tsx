@@ -71,7 +71,7 @@ export function PharmacyStockReconciliation({ locationId, organizationId, onClos
   }
   const filtered = snapshot?.products.filter(p => p.name.toLocaleLowerCase().includes(search.toLocaleLowerCase())) || [];
   const rows = filtered.slice(page * 20, page * 20 + 20);
-  return <Modal open presentation="sheet" size="2xl" title="Reconcile physical stock" description="This branch stays paused while you count. Confirmation records adjustments and enables stock tracking together." busy={busy} onClose={onClose} footer={<>
+  return <Modal fitContent open presentation="sheet" size="2xl" title="Reconcile physical stock" description="This branch stays paused while you count. Confirmation records adjustments and enables stock tracking together." busy={busy} onClose={onClose} footer={<>
     <Button variant="outline" size="sm" disabled={busy} onClick={onClose}>Close count</Button>
     {!pending && !preview && <Button size="sm" loading={busy} disabled={busy || !snapshot || reference.trim().length < 3} onClick={() => { void check(); }}>Preview differences</Button>}
     {!pending && preview && <Button size="sm" aria-label="Confirm count & enable tracking" disabled={busy || !confirmed} onClick={() => { void save(); }}>Enable tracking</Button>}
@@ -130,7 +130,7 @@ function CountedBatch({ product, locationId, onClose, onAdd }: { product: CountP
   const [form, setForm] = useState({ batch: product.billingSupply?.batchNumber || "", precision: product.billingSupply?.expiry.precision || "month", expiry: product.billingSupply?.expiry.value || "", quantity: "", cost: "", price: (product.pricePaise / 100).toFixed(2), mrp: product.billingSupply ? (product.billingSupply.mrpPaise / 100).toFixed(2) : "" });
   const [error, setError] = useState("");
   const edit = (key: keyof typeof form, value: string) => setForm(v => ({ ...v, [key]: value }));
-  return <Modal open presentation="sheet" size="md" title="Add actual counted batch" description={product.name} onClose={onClose} footer={<><Button size="sm" variant="outline" onClick={onClose}>Cancel batch</Button><Button size="sm" type="submit" form="counted-batch">Add to physical count</Button></>}>
+  return <Modal fitContent open presentation="sheet" size="md" title="Add actual counted batch" description={product.name} onClose={onClose} footer={<><Button size="sm" variant="outline" onClick={onClose}>Cancel batch</Button><Button size="sm" type="submit" form="counted-batch">Add to physical count</Button></>}>
     <form id="counted-batch" className="space-y-3" onSubmit={e => {
       e.preventDefault();
       const quantity = Number(form.quantity), cost = parseReceiptPaise(form.cost), price = parseReceiptPaise(form.price), mrp = parseReceiptPaise(form.mrp);

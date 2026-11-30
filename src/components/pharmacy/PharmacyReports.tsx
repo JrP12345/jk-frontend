@@ -209,7 +209,7 @@ function ReportSession({ locationId, initial }: { locationId: string; initial?: 
   return (
     <section className="min-w-0 space-y-3" aria-label="Pharmacy operational reports">
       <Card padding="none" className="rounded-xl shadow-none" contentClassName="gap-0">
-        <header className="flex items-center justify-between gap-3 border-b border-border/70 px-3 py-3 md:px-4">
+        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 px-3 py-3 md:px-4">
           <div className="min-w-0">
             <h2 className="text-sm font-semibold text-text md:text-base">Operational reports</h2>
             <p className="mt-0.5 hidden text-xs text-text-secondary sm:block">

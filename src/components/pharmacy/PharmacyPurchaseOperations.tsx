@@ -352,7 +352,7 @@ export function PharmacyPurchaseOperations({
   );
 
   return (
-    <Modal
+    <Modal fitContent
       open
       presentation="sheet"
       title={postingMode ? "Post saved supplier invoice" : "Receive purchase delivery"}

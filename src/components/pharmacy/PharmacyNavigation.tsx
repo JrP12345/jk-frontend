@@ -55,6 +55,6 @@ export function PharmacyNavigation({ compact, toolbarContext, toolbarActions, ta
       {counterToolbar && <div className={styles.toolbarRefresh}>{toolbarActions}</div>}
     </div>
     <section aria-label={selected?.label} className="min-w-0">{selected?.content}</section>
-    {drawerOpen && drawer && selected?.id !== "till" && <Modal open presentation="sheet" title="Cash drawer" size="md" onClose={() => setDrawerOpen(false)}>{drawer.content}</Modal>}
+    {drawerOpen && drawer && selected?.id !== "till" && <Modal fitContent open presentation="sheet" title="Cash drawer" size="md" onClose={() => setDrawerOpen(false)}>{drawer.content}</Modal>}
   </div>;
 }

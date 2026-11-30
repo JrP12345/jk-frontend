@@ -119,7 +119,7 @@ function Workspace({
   }
 
   return (
-    <Modal
+    <Modal fitContent
       open
       presentation="sheet"
       title={`Supplier workspace ${supplier.name}`}

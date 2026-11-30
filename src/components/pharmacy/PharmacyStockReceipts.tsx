@@ -74,7 +74,7 @@ function ReceiptForm({ medicine, resuming, disabled, busy, error, onClose, onSub
       batchNumber: form.batchNumber.trim(), expiry: { precision: form.precision as "day" | "month", value: form.expiry }, purchaseTotalPaise, sellingPricePaise,
       ...(mrpPaise !== undefined ? { mrpPaise } : {}), ...(form.kind === "opening" ? { openingSourceReference: form.source.trim() } : {}) });
   }
-  return <Modal open presentation="sheet" onClose={onClose} busy={busy} title="Receive stock" description={medicine.name} size="md" bodyClassName={styles.dialog} footer={<><Button size="sm" variant="outline" disabled={busy} onClick={onClose}>Cancel</Button><Button size="sm" type="submit" form="stock-receipt-form" loading={busy} disabled={disabled}>Record stock receipt</Button></>}>
+  return <Modal fitContent open presentation="sheet" onClose={onClose} busy={busy} title="Receive stock" description={medicine.name} size="md" bodyClassName={styles.dialog} footer={<><Button size="sm" variant="outline" disabled={busy} onClick={onClose}>Cancel</Button><Button size="sm" type="submit" form="stock-receipt-form" loading={busy} disabled={disabled}>Record stock receipt</Button></>}>
     <p className="mb-3 rounded-xl border border-border/70 bg-surface-alt/40 px-3 py-2 text-xs leading-relaxed text-text-secondary">Before the first counter sale, review the sale classification of this medicine and HSN/tax details in Inventory. Record the printed MRP below. Receiving stock does not approve a medicine for sale.</p>
     <form id="stock-receipt-form" className={styles.form} onSubmit={save} noValidate>
       {(validation || error) && <Alert variant="error" title="Check stock receipt">{validation || error}</Alert>}

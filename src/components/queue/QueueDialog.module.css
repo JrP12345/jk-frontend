@@ -7,6 +7,9 @@
 .header p { line-height: 1.5; }
 .body { container: queue-dialog / inline-size; padding: .875rem 1rem; overflow-wrap: anywhere; scrollbar-gutter: stable; }
 .content { min-height: 100%; }
+.dialog.fitContent { height: auto; min-height: 0; }
+.fitContent .content { min-height: 0; }
+.fitContent .body { flex: 0 1 auto; }
 .content :where(div, form, fieldset, section) { min-width: 0; }
 .content > :where(div, form) { padding-top: 0; }
 .content :where(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), select, button) { min-height: 44px; }

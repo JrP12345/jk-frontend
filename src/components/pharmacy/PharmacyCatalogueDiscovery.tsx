@@ -57,7 +57,7 @@ function CatalogueSession({ locationId, inventoryMode = "tracked", initialSearch
   const formId = useId();
   const options = (values: string[]) => [{ value: "", label: "Select actual value" }, ...values.map(value => ({ value, label: value }))];
   const showCdciCredit = selected?.provider === "cdci" || (!selected && page?.items.some(item => item.provider === "cdci"));
-  return <Modal open presentation="sheet" onClose={onClose} busy={busy} title="Find in product catalogue" size="lg" bodyClassName={styles.dialog}>
+  return <Modal fitContent open presentation="sheet" onClose={onClose} busy={busy} title="Find in product catalogue" size="lg" bodyClassName={styles.dialog}>
     <div className="space-y-3">
       <p className="text-xs leading-relaxed text-text-secondary">Choose the exact brand, composition, strength, manufacturer and pack. Adding creates an empty branch product; prices, stock, batches and sale approvals are separate.</p>
       {error && <Alert variant="error" title="Catalogue needs attention" action={<Button size="sm" variant="outline" disabled={busy} onClick={() => { setSelected(null); setConfirmed(false); setLoading(true); setAttempt(value => value + 1); }}>Retry search</Button>}>{error}</Alert>}

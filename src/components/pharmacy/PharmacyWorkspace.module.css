@@ -15,8 +15,13 @@ form.actions { display: grid; grid-template-columns: minmax(0,1fr) auto; align-i
 .context > div { width: min(100%, 24rem); }
 .context p { overflow-wrap: anywhere; }
 .tabs > [role=tablist] { border: 1px solid var(--border); background: var(--surface); box-shadow: none; }
-.tabs > [role=tabpanel] { padding-top: 20px; animation: none; }
+.tabs > [role=tabpanel] { padding-top: clamp(8px, 1.2vw, 16px); animation: none; }
 .tabs [role=tab] { font-size: .8125rem; min-height: 44px; }
+.workTabs > [role=tablist] { flex-wrap: wrap; gap: 0 4px; padding-inline: 8px; }
+.workTabs [role=tab] { font-size: .8125rem; min-height: 44px; padding-inline: 10px; }
+@media (min-width: 768px) {
+  .workTabs [role=tab] { min-height: 36px; }
+}
 .primaryNav > [role=tablist] { border: 0; background: none; box-shadow: none; backdrop-filter: none; }
 .primaryNav [role=tab][aria-selected=true] { color: var(--accent); background: var(--selected); }
 .counterNavigation { display: grid; gap: 8px; min-width: 0; }

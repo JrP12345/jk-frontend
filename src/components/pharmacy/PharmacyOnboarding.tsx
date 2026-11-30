@@ -74,11 +74,11 @@ function SetupSession() {
         if (!current()) return; sessionStorage.setItem(storageKey, JSON.stringify(result.proof)); setProof(result.proof); setPassword(""); setPhase("verify"); setNotice(result.deliveryAvailable ? "Check your email for the six-digit setup code. No business access is granted until verification." : "Email delivery is unavailable. Keep this reference and resend later.");
       }); }}>
         <fieldset disabled={busy || resuming || loading || !options.length || storageError} className="min-w-0 space-y-4">
-          <Select size="lg" label="Published pharmacy trial *" value={planId} onChange={event => setPlanId(event.target.value)} options={options.map(option => ({ value: option.id, label: `${option.name} / ${option.trialDays} days` }))} />
-          <div className="min-h-20" aria-live="polite" aria-busy={loading}>
+          {options.length > 1 && <Select size="lg" label="Published pharmacy trial *" value={planId} onChange={event => setPlanId(event.target.value)} options={options.map(option => ({ value: option.id, label: `${option.name} / ${option.trialDays} days` }))} />}
+          <div className={loading ? "min-h-20" : undefined} aria-live="polite" aria-busy={loading}>
             {loading && <><p role="status" className="sr-only">Loading published pharmacy trials...</p><div aria-hidden="true" className="animate-pulse space-y-2"><div className="h-4 rounded bg-surface-alt" /><div className="h-4 rounded bg-surface-alt" /><div className="h-4 w-3/4 rounded bg-surface-alt" /></div></>}
             {!loading && !options.length && <Alert variant="info" title="Signup is not available">No reviewed pharmacy trial is currently published. Existing accounts can still sign in.</Alert>}
-            {selected && <p className="text-sm leading-relaxed">{selected.trialDays}-day trial · {new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(selected.monthlyTotalPaise / 100)} per month · {selected.maxStaff} staff. One branch; paid activation is a separate reviewed checkout.</p>}
+            {selected && <p className="text-sm leading-relaxed">{options.length === 1 && <strong className="block">{selected.name}</strong>}{selected.trialDays}-day trial · {new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(selected.monthlyTotalPaise / 100)} per month · {selected.maxStaff} staff. One branch. Paid activation requires a separate checkout.</p>}
           </div>
           <div className={auth.fields}>
           <Input size="lg" label="Owner name *" autoComplete="name" value={ownerName} maxLength={120} minLength={2} required onChange={event => setOwnerName(event.target.value)} />

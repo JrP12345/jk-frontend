@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { ArrowRight, CheckCircle2, Download, Keyboard, LifeBuoy } from "lucide-react";
-import { Alert, Badge, Button, Card, Select, Tabs } from "@/components/ui";
+import { Alert, Button, Card, Select, Tabs } from "@/components/ui";
 import type { PharmacyCapabilities } from "@/lib/pharmacyCapabilities";
 import { pharmacyGuideOpening, pharmacyGuideRecovery, pharmacyStaffGuide, pharmacyStaffGuideText } from "@/lib/pharmacyStaffGuide";
 
@@ -36,7 +36,7 @@ export function PharmacyStaffGuide({ capabilities, onNavigate }: { capabilities:
       <div className="p-3 md:p-4">
         <details className="mb-4 border-b border-border/60 pb-3 text-xs text-text-secondary"><summary className="w-fit cursor-pointer py-1 font-medium text-text focus-visible:outline-2 focus-visible:outline-focus-ring">Before you start</summary><p className="mt-2 max-w-3xl leading-relaxed">{pharmacyGuideOpening}</p></details>
         <article aria-label={topicLabels[task.id] || task.title}>
-          <div className="mb-4 flex flex-wrap items-start justify-between gap-2"><h3 className="min-w-0 flex-1 text-sm font-semibold text-text">{task.title}</h3><Badge variant="neutral">{task.steps.length} steps</Badge></div>
+          <h3 className="mb-3 text-sm font-semibold text-text">{task.title}</h3>
           <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_18rem] lg:gap-6">
             <ol className="list-decimal space-y-3 pl-5 text-sm leading-relaxed text-text-secondary marker:font-semibold marker:text-accent">{task.steps.map(step => <li className="pl-1" key={step}>{step}</li>)}</ol>
             <aside aria-label="Task final check" className="space-y-3 rounded-lg border border-border/70 bg-surface-alt p-3">

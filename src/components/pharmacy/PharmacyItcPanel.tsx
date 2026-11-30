@@ -55,7 +55,7 @@ export function PharmacyItcPanel({ locationId, canManage }: Props) {
 
   return (
     <div className="space-y-3 p-3 md:p-4">
-      <div className="grid gap-2.5 sm:grid-cols-4">
+      {!loading && !error && <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
         <Card className="p-3">
           <div className="text-[11px] text-text-secondary">Eligible ITC (Sec 16)</div>
           <div className="text-sm font-semibold text-text-primary">{money(summary.eligiblePaise)}</div>
@@ -74,7 +74,7 @@ export function PharmacyItcPanel({ locationId, canManage }: Props) {
             {summary.matchedCount} matched · {summary.mismatchCount} mismatch · {summary.pendingCount} pending
           </div>
         </Card>
-      </div>
+      </div>}
 
       <div className="flex flex-col gap-2.5 sm:flex-row sm:items-end sm:justify-between">
         <div className="w-full sm:w-48">
@@ -104,16 +104,16 @@ export function PharmacyItcPanel({ locationId, canManage }: Props) {
         )}
       </div>
 
-      {error && <Alert variant="error">{error}</Alert>}
+      {error && <Alert variant="error" title="Could not load ITC entries" action={<Button size="sm" variant="outline" onClick={() => void load()}>Retry</Button>}>{error}</Alert>}
 
       {loading ? (
         <div className="flex items-center justify-center py-8">
-          <Spinner size="sm" />
+          <Spinner size="sm" label="Loading ITC entries…" />
         </div>
-      ) : items.length === 0 ? (
+      ) : error ? null : items.length === 0 ? (
         <p className="py-6 text-center text-xs text-text-secondary">No ITC entries recorded for this location.</p>
       ) : (
-        <Table
+        <Table variant="flat" density="compact" showColumnVisibility={false}
           columns={[
             {
               key: "kind",
@@ -163,7 +163,7 @@ export function PharmacyItcPanel({ locationId, canManage }: Props) {
               ),
             },
           ]}
-          data={items}
+          data={items} searchPlaceholder="Search ITC entries"
           keyField="id"
         />
       )}
@@ -241,7 +241,7 @@ function SampleReversalModal({
   }
 
   return (
-    <Modal open title="Record Sec 17(5)(h) sample ITC reversal" onClose={onClose} size="md">
+    <Modal fitContent open title="Record Sec 17(5)(h) sample ITC reversal" onClose={onClose} size="md">
       <form onSubmit={handleSubmit} className="space-y-3">
         {error && <Alert variant="error">{error}</Alert>}
         <div className="grid grid-cols-2 gap-2.5">
@@ -303,7 +303,7 @@ function Gstr2bMatchModal({
   }
 
   return (
-    <Modal open title="Match GSTR-2B JSON" onClose={onClose} size="lg">
+    <Modal fitContent open title="Match GSTR-2B JSON" onClose={onClose} size="lg">
       <div className="space-y-3">
         {error && <Alert variant="error">{error}</Alert>}
         {result && (

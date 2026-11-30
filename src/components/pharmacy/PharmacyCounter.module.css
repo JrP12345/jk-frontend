@@ -159,8 +159,9 @@
 .checkout > div > div > h3 { font-size: .875rem; }
 .checkout [aria-label="Trusted counter quote"] > div { border: 0; padding: 0; background: transparent; box-shadow: none; }
 .checkout [aria-label="Trusted counter quote"] summary { font-size: .75rem; }
-.mobileNav { display: grid; grid-template-columns: 1fr 1fr 1.4fr; gap: 6px; position: fixed; inset-inline: 8px; bottom: calc(4.5rem + env(safe-area-inset-bottom)); background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 6px; z-index: 20; }
+.mobileNav { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr) minmax(max-content,1.4fr); gap: 6px; position: fixed; inset-inline: 8px; bottom: calc(4.5rem + env(safe-area-inset-bottom)); background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 6px; z-index: 20; }
 .mobileNav button { font-size: .8125rem; padding-inline: 6px; min-width: 0; white-space: normal; overflow-wrap: anywhere; line-height: 1.3; }
+.mobileNav button:last-child :where(span) { white-space: nowrap; overflow-wrap: normal; }
 .paymentPreview { display: grid; gap: 4px; padding-top: 6px; }
 .paymentPreview > p { font-size: .6875rem; line-height: 1.5; color: var(--text-secondary); }
 .accountNote { padding: 8px; border-radius: 6px; background: var(--selected); }
@@ -207,7 +208,8 @@
   .panels[data-mobile-panel=pay] .customerHint { font-size: .625rem; line-height: 1.3; }
   .panels[data-mobile-panel=pay] .totals { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; font-size: .625rem; }
   .panels[data-mobile-panel=pay] .totals > :not(:last-child) { flex-direction: column; gap: 2px; }
-  .panels[data-mobile-panel=pay] .totals > :last-child { grid-column: 1 / -1; padding-top: 6px; }
+  .panels[data-mobile-panel=pay] .totals > :last-child { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 10px; padding-top: 6px; }
+  .panels[data-mobile-panel=pay] .totals > :last-child > dd { font-size: 1.125rem; }
   .bills { min-height: 49px; }
   .panels[data-mobile-panel=products] > :not(.products), .panels[data-mobile-panel=cart] > :not(.cart), .panels[data-mobile-panel=pay] > :not(.checkout) { display: none; }
   .panels { min-height: min(620px, 60dvh); }
@@ -365,7 +367,7 @@
   .billTabs { flex: 1; }
   .counter .newBill { flex: 0 0 44px; width: 44px; min-width: 44px; min-height: 44px; padding: 0; }
   .newBillLabel, .holdButton, .bills .billStatus, .bills .counterLabel, .cart .recentBills { display: none; }
-  .mobileNav[data-history] { grid-template-columns: 40px minmax(0,1fr) minmax(0,1fr) minmax(0,1.4fr); gap: 4px; }
+  .mobileNav[data-history] { grid-template-columns: 40px minmax(0,1fr) minmax(0,1fr) minmax(max-content,1.4fr); gap: 4px; }
   .mobileNav button { min-width: 0; overflow-wrap: anywhere; }
   .cartSummary { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 6px; padding: 8px; background: var(--surface-alt); }
   .cartSummary > div { flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 3px; min-width: 0; padding: 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }

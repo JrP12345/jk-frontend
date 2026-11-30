@@ -41,19 +41,19 @@ function PartnerOrdersModal({ locationId, onClose }: { locationId: string; onClo
   }, [load]);
 
   return (
-    <Modal open title="Incoming Ekavyu B2B partner orders" onClose={onClose} size="2xl">
+    <Modal fitContent open title="Incoming Ekavyu B2B partner orders" onClose={onClose} size="2xl">
       <div className="space-y-3">
-        {error && <Alert variant="error">{error}</Alert>}
+        {error && <Alert variant="error" title="Could not load partner orders" action={<Button size="sm" variant="outline" onClick={() => void load()}>Retry</Button>}>{error}</Alert>}
         {loading ? (
           <div className="flex justify-center py-6">
-            <Spinner size="sm" />
+            <Spinner size="sm" label="Loading partner orders…" />
           </div>
-        ) : items.length === 0 ? (
+        ) : error ? null : items.length === 0 ? (
           <p className="py-6 text-center text-xs text-text-secondary">
             No cross-organization partner purchase orders received yet.
           </p>
         ) : (
-          <Table
+          <Table variant="flat" density="compact" showColumnVisibility={false}
             columns={[
               {
                 key: "order",
@@ -90,7 +90,7 @@ function PartnerOrdersModal({ locationId, onClose }: { locationId: string; onClo
                 render: row => <Badge variant="info">{row.status}</Badge>,
               },
             ]}
-            data={items}
+            data={items} searchPlaceholder="Search partner orders"
             keyField="id"
           />
         )}

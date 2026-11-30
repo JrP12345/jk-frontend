@@ -9,6 +9,7 @@ export interface InwardChallanLine {
   batchNumber: string;
   expiryPrecision: "day" | "month";
   expiryValue: string;
+  gs1Scan?: { rawQr: string; gtin?: string; serial?: string };
   packs: number;
   looseUnits: number;
   baseQuantity: number;
@@ -48,6 +49,7 @@ export async function receiveInwardChallan(
       medicineId: string;
       batchNumber: string;
       expiry: { precision: "day" | "month"; value: string };
+      gs1Qr?: string;
       packs: number;
       looseUnits: number;
       costTotalPaise: number;

@@ -44,6 +44,22 @@ async function fill() {
 }
 async function open() { fireEvent.click(await screen.findByRole("button", { name: "Open order PO-SYNTHETIC-1" })); return screen.findByRole("dialog", { name: "Purchase order PO-SYNTHETIC-1" }); }
 
+it("shows a failed partner send and confirms a successful retry by purchase order number", async () => {
+  current = orderFixture({ state: "submitted", status: "submitted" });
+  vi.mocked(api.post)
+    .mockRejectedValueOnce(new Error("Supplier does not have an active Ekavyu B2B partner link"))
+    .mockResolvedValueOnce(result({ buyerOrderNumber: current.reference, status: "received", linesCount: 1 }));
+  mount();
+  const dialog = within(await open());
+  const send = dialog.getByRole("button", { name: "Send to partner" });
+  fireEvent.click(send);
+  expect(dialog.getByRole("button", { name: /Sending/ })).toBeDisabled();
+  await dialog.findByText("Supplier does not have an active Ekavyu B2B partner link");
+  fireEvent.click(send);
+  await dialog.findByText(`PO ${current.reference} is in the partner queue.`);
+  expect(api.post).toHaveBeenNthCalledWith(2, `/pharmacy/purchase-orders/${orderId}/push-to-partner`, { locationId: orderLocationId });
+});
+
 it("copies only pending PO quantities with the exact captured unit version into the purchase draft", async () => {
   current.state = "submitted"; current.status = "submitted";
   current.lines[0].unitSnapshot = { ...current.lines[0].unitSnapshot, version: 7 };

@@ -54,7 +54,7 @@ function ReviewSession({ medicineId, locationId, onClose, onReviewed, onReload }
   }
   const saleReviewed = Boolean(product && product.dispensingRevision > 0 && product.saleReview?.scheduleType === product.scheduleType);
   const taxReviewed = Boolean(product && product.taxRevision > 0 && product.taxReview?.hsnCode === product.hsnCode && product.taxReview?.gstRate === product.gstRate);
-  return <Modal open presentation="sheet" title="Review product" description={product?.name || "Sale and tax classification"} onClose={onClose} busy={Boolean(saving)} size="lg" footer={<Button size="sm" variant="outline" disabled={Boolean(saving)} onClick={onClose}>Close product review</Button>}>
+  return <Modal fitContent open presentation="sheet" title="Review product" description={product?.name || "Sale and tax classification"} onClose={onClose} busy={Boolean(saving)} size="lg" footer={<Button size="sm" variant="outline" disabled={Boolean(saving)} onClick={onClose}>Close product review</Button>}>
     <div className="space-y-4">
       {!canReview && <Alert variant="warning" title="Administrator review required">An organization administrator must review this product. No changes have been made.</Alert>}
       {loading && <div role="status" className="flex items-center gap-2 py-2 text-sm text-text-secondary"><Spinner size="sm" /><span>Loading product review details...</span></div>}

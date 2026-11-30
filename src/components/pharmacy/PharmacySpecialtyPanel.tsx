@@ -20,13 +20,14 @@ import {
 } from "@/lib/pharmacyPhase7";
 import { PharmacyInternationalPanel } from "./PharmacyInternationalPanel";
 
-export function PharmacySpecialtyPanel({ locationId, canManage }: { locationId: string; canManage: boolean }) {
+export function PharmacySpecialtyPanel({ locationId, canManage, canManageCatalog, canManageFranchise }: { locationId: string; canManage: boolean; canManageCatalog: boolean; canManageFranchise: boolean }) {
   const [shipments, setShipments] = useState<CourierShipmentItem[]>([]);
   const [agreements, setAgreements] = useState<FranchiseAgreementItem[]>([]);
   const [formulas, setFormulas] = useState<CompoundingFormulaItem[]>([]);
   const [ltcRows, setLtcRows] = useState<LtcCycleItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [readError, setReadError] = useState("");
   const [notice, setNotice] = useState("");
   const [awb, setAwb] = useState("");
   const [recipientName, setRecipientName] = useState("");
@@ -34,7 +35,7 @@ export function PharmacySpecialtyPanel({ locationId, canManage }: { locationId: 
 
   const load = useCallback(async () => {
     setLoading(true);
-    setError("");
+    setReadError("");
     try {
       const [s, f, comp, ltc] = await Promise.all([
         listCourierShipments(locationId),
@@ -47,7 +48,7 @@ export function PharmacySpecialtyPanel({ locationId, canManage }: { locationId: 
       setFormulas(comp);
       setLtcRows(ltc);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load specialty, courier & franchise records.");
+      setReadError(err instanceof Error ? err.message : "Failed to load specialty, courier & franchise records.");
     } finally {
       setLoading(false);
     }
@@ -98,9 +99,10 @@ export function PharmacySpecialtyPanel({ locationId, canManage }: { locationId: 
   return (
     <div className="space-y-4 p-3 md:p-4">
       {error && <Alert variant="error">{error}</Alert>}
+      {readError && <Alert variant="error" title="Could not load specialty records" action={<Button size="sm" variant="outline" onClick={() => void load()}>Retry</Button>}>{readError}</Alert>}
       {notice && <Alert variant="success">{notice}</Alert>}
 
-      <PharmacyInternationalPanel locationId={locationId} canManage={canManage} />
+      <PharmacyInternationalPanel locationId={locationId} canManage={canManageFranchise} />
 
       {canManage && (
         <Card className="p-3">
@@ -116,13 +118,13 @@ export function PharmacySpecialtyPanel({ locationId, canManage }: { locationId: 
 
       {loading ? (
         <div className="flex justify-center py-6">
-          <Spinner size="sm" />
+          <Spinner size="sm" label="Loading specialty records…" />
         </div>
-      ) : (
+      ) : !readError && (
         <>
           <div className="space-y-2">
             <h4 className="text-xs font-semibold text-text-primary">Compounding (503A/503B) Approved Formulations & BOM</h4>
-            <Table
+            <Table variant="flat" density="compact" showColumnVisibility={false} emptyMessage="No approved formulas recorded."
               columns={[
                 { key: "name", header: "Formula", render: f => <span className="text-xs font-medium">{f.formulaName} ({f.beyondUseHours}h BUD)</span> },
                 { key: "ing", header: "Ingredients", render: f => <span className="text-xs text-text-secondary">{f.ingredients.map(i => `${i.medicineName} ×${i.qtyPerBatch}`).join(", ")}</span> },
@@ -139,7 +141,7 @@ export function PharmacySpecialtyPanel({ locationId, canManage }: { locationId: 
                   key: "act",
                   header: "",
                   render: f =>
-                    canManage ? (
+                    canManageCatalog ? (
                       <Button
                         size="sm"
                         variant="secondary"
@@ -151,25 +153,25 @@ export function PharmacySpecialtyPanel({ locationId, canManage }: { locationId: 
                     ) : null,
                 },
               ]}
-              data={formulas}
+              data={formulas} searchPlaceholder="Search formulas"
               keyField="_id"
             />
           </div>
 
           <div className="space-y-2">
             <h4 className="text-xs font-semibold text-text-primary">Long-Term Care (LTC) Resident Medication Cycles</h4>
-            <Table
+            <Table variant="flat" density="compact" showColumnVisibility={false} emptyMessage="No resident cycles recorded."
               columns={[
                 { key: "res", header: "Resident", render: l => <span className="text-xs font-medium">{l.residentName} ({l.residentCode})</span> },
                 { key: "med", header: "Medicine", render: l => <span className="text-xs">{l.medicineName} ×{l.quantity}</span> },
                 { key: "cyc", header: "Cycle", render: l => <Badge variant="info">Cycle #{l.cycleNumber} · {l.cycleDays}d</Badge> },
               ]}
-              data={ltcRows}
+              data={ltcRows} searchPlaceholder="Search resident cycles"
               keyField="_id"
             />
           </div>
 
-          <Table
+          <Table variant="flat" density="compact" showColumnVisibility={false} emptyMessage="No dispatches recorded."
             columns={[
               { key: "awb", header: "AWB", render: s => <span className="text-xs font-medium">{s.awbNumber} ({s.provider})</span> },
               { key: "rec", header: "Recipient", render: s => <span className="text-xs">{s.recipientName} · {s.recipientPincode}</span> },
@@ -199,11 +201,11 @@ export function PharmacySpecialtyPanel({ locationId, canManage }: { locationId: 
                   ) : null,
               },
             ]}
-            data={shipments}
+            data={shipments} searchPlaceholder="Search dispatches"
             keyField="_id"
           />
 
-          <Table
+          <Table variant="flat" density="compact" showColumnVisibility={false} emptyMessage="No franchise agreements."
             columns={[
               { key: "code", header: "Franchise Agreement", render: f => <span className="text-xs font-medium">{f.agreementCode}</span> },
               { key: "royalty", header: "Royalty / Rebate", render: f => <span className="text-xs">{f.royaltyBps / 100}% / {f.pooledRebateBps / 100}%</span> },
@@ -212,7 +214,7 @@ export function PharmacySpecialtyPanel({ locationId, canManage }: { locationId: 
                 key: "act",
                 header: "",
                 render: f =>
-                  canManage ? (
+                  canManageFranchise ? (
                     <Button
                       size="sm"
                       variant="secondary"
@@ -227,7 +229,7 @@ export function PharmacySpecialtyPanel({ locationId, canManage }: { locationId: 
                   ) : null,
               },
             ]}
-            data={agreements}
+            data={agreements} searchPlaceholder="Search agreements"
             keyField="_id"
           />
         </>

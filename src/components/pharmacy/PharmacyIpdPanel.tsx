@@ -34,12 +34,13 @@ function expiryStatus(expiryDate?: string): { label: string; variant: "danger" |
   return { label: expiryDate.slice(0, 10), variant: "neutral" };
 }
 
-export function PharmacyIpdPanel({ locationId, canManage }: { locationId: string; canManage: boolean }) {
+export function PharmacyIpdPanel({ locationId, canManage, canReturn }: { locationId: string; canManage: boolean; canReturn: boolean }) {
   const [reqs, setReqs] = useState<IpdRequisitionItem[]>([]);
   const [carts, setCarts] = useState<CrashCartItem[]>([]);
   const [claims, setClaims] = useState<PharmacyClaimItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [readError, setReadError] = useState("");
   const [notice, setNotice] = useState("");
   const [tpaName, setTpaName] = useState("CGHS / ECHS");
   const [copayPct, setCopayPct] = useState("10");
@@ -52,7 +53,7 @@ export function PharmacyIpdPanel({ locationId, canManage }: { locationId: string
 
   const load = useCallback(async () => {
     setLoading(true);
-    setError("");
+    setReadError("");
     try {
       const [r, c, cl] = await Promise.all([
         listIpdRequisitions(locationId),
@@ -63,7 +64,7 @@ export function PharmacyIpdPanel({ locationId, canManage }: { locationId: string
       setCarts(c);
       setClaims(cl);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load IPD, crash-cart & claim records.");
+      setReadError(err instanceof Error ? err.message : "Failed to load IPD, crash-cart & claim records.");
     } finally {
       setLoading(false);
     }
@@ -140,9 +141,10 @@ export function PharmacyIpdPanel({ locationId, canManage }: { locationId: string
   return (
     <div className="space-y-4 p-3 md:p-4">
       {error && <Alert variant="error">{error}</Alert>}
+      {readError && <Alert variant="error" title="Could not load ward and claim records" action={<Button size="sm" variant="outline" onClick={() => void load()}>Retry</Button>}>{readError}</Alert>}
       {notice && <Alert variant="success">{notice}</Alert>}
 
-      <Card className="p-3">
+      {canManage && <Card className="p-3">
         <h3 className="mb-2 text-xs font-semibold text-text-primary">TPA / CGHS / Insurance Split-Billing Calculator</h3>
         <form onSubmit={handleQuote} className="grid gap-2.5 sm:grid-cols-5 sm:items-end">
           <Input size="sm" label="TPA / Insurer" value={tpaName} onChange={e => setTpaName(e.target.value)} />
@@ -160,17 +162,17 @@ export function PharmacyIpdPanel({ locationId, canManage }: { locationId: string
             )}
           </div>
         )}
-      </Card>
+      </Card>}
 
       {loading ? (
         <div className="flex justify-center py-6">
-          <Spinner size="sm" />
+          <Spinner size="sm" label="Loading ward and claim records…" />
         </div>
-      ) : (
+      ) : !readError && (
         <>
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <h4 className="text-xs font-semibold text-text-primary">Hospital IPD Ward Requisitions, Nursing MAR & Discharge</h4>
+              <h4 className="text-xs font-semibold text-text-primary">Ward requisitions</h4>
               {canManage && (
                 <Button size="sm" onClick={() => setNewReqOpen(true)}>
                   <Plus size={14} className="mr-1" aria-hidden="true" />
@@ -178,7 +180,7 @@ export function PharmacyIpdPanel({ locationId, canManage }: { locationId: string
                 </Button>
               )}
             </div>
-            <Table
+            <Table variant="flat" density="compact" showColumnVisibility={false}
               columns={[
                 {
                   key: "adm",
@@ -222,7 +224,7 @@ export function PharmacyIpdPanel({ locationId, canManage }: { locationId: string
                           Issue
                         </Button>
                       )}
-                      {["issued", "partially_returned"].includes(r.status) && (
+                      {["issued", "partially_returned"].includes(r.status) && (canManage || canReturn) && (
                         <Button size="sm" variant="outline" onClick={() => setMarTarget(r)}>
                           MAR / Return
                         </Button>
@@ -236,14 +238,14 @@ export function PharmacyIpdPanel({ locationId, canManage }: { locationId: string
                   ),
                 },
               ]}
-              data={reqs}
+              data={reqs} searchPlaceholder="Search ward requisitions" emptyMessage="No ward requisitions."
               keyField="_id"
             />
           </div>
 
           <div className="space-y-2">
             <h4 className="text-xs font-semibold text-text-primary">OT / ICU Crash-Cart Par-Level & Expiry Monitor</h4>
-            <Table
+            <Table variant="flat" density="compact" showColumnVisibility={false}
               columns={[
                 {
                   key: "code",
@@ -278,9 +280,9 @@ export function PharmacyIpdPanel({ locationId, canManage }: { locationId: string
                   header: "",
                   render: c => (
                     <div className="flex flex-wrap gap-1.5">
-                      <Button size="sm" variant="outline" onClick={() => setConsumeTarget(c)}>
+                      {canManage && <Button size="sm" variant="outline" onClick={() => setConsumeTarget(c)}>
                         Consume
-                      </Button>
+                      </Button>}
                       {c.status !== "sealed" && canManage && (
                         <Button size="sm" onClick={() => void handleReplenish(c)}>
                           <RefreshCw size={12} className="mr-1" aria-hidden="true" />
@@ -291,14 +293,14 @@ export function PharmacyIpdPanel({ locationId, canManage }: { locationId: string
                   ),
                 },
               ]}
-              data={carts}
+              data={carts} searchPlaceholder="Search crash carts" emptyMessage="No crash carts configured."
               keyField="_id"
             />
           </div>
 
           <div className="space-y-2">
-            <h4 className="text-xs font-semibold text-text-primary">Pharmacy Insurance / TPA Claims</h4>
-            <Table
+            <h4 className="text-xs font-semibold text-text-primary">Insurance claims</h4>
+            <Table variant="flat" density="compact" showColumnVisibility={false} emptyMessage="No pharmacy claims."
               columns={[
                 { key: "num", header: "Claim #", render: cl => <span className="text-xs font-medium">{cl.claimNumber}</span> },
                 { key: "payer", header: "TPA / Policy", render: cl => <span className="text-xs">{cl.payerName} · {cl.policyNumber}</span> },
@@ -324,7 +326,7 @@ export function PharmacyIpdPanel({ locationId, canManage }: { locationId: string
                     ) : null,
                 },
               ]}
-              data={claims}
+              data={claims} searchPlaceholder="Search claims"
               keyField="_id"
             />
           </div>
@@ -346,6 +348,8 @@ export function PharmacyIpdPanel({ locationId, canManage }: { locationId: string
         <NursingMarModal
           locationId={locationId}
           requisition={marTarget}
+          canRecord={canManage}
+          canReturn={canReturn}
           onClose={() => setMarTarget(null)}
           onUpdated={() => {
             setMarTarget(null);
@@ -419,7 +423,7 @@ function NewRequisitionModal({
   }
 
   return (
-    <Modal open title="New IPD Ward Requisition" onClose={onClose} size="md">
+    <Modal fitContent open title="New IPD Ward Requisition" onClose={onClose} size="md">
       <form onSubmit={handleSubmit} className="space-y-3">
         {error && <Alert variant="error">{error}</Alert>}
         <div className="grid grid-cols-3 gap-2">
@@ -451,11 +455,15 @@ function NewRequisitionModal({
 function NursingMarModal({
   locationId,
   requisition,
+  canRecord,
+  canReturn,
   onClose,
   onUpdated,
 }: {
   locationId: string;
   requisition: IpdRequisitionItem;
+  canRecord: boolean;
+  canReturn: boolean;
   onClose: () => void;
   onUpdated: () => void;
 }) {
@@ -483,7 +491,7 @@ function NursingMarModal({
   }
 
   return (
-    <Modal open title={`Nursing MAR · ${requisition.admissionRef}`} onClose={onClose} size="md">
+    <Modal fitContent open title={`Nursing MAR · ${requisition.admissionRef}`} onClose={onClose} size="md">
       <div className="space-y-3">
         {error && <Alert variant="error">{error}</Alert>}
         <Select
@@ -502,12 +510,14 @@ function NursingMarModal({
           <Input size="sm" label="MAR Notes" value={notes} onChange={e => setNotes(e.target.value)} placeholder="Bedside dose given" />
         </div>
         <div className="flex justify-end gap-2">
+          {canReturn &&
           <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => void handleAction("return")}>
             Return unused
-          </Button>
+          </Button>}
+          {canRecord &&
           <Button type="button" size="sm" disabled={busy} onClick={() => void handleAction("mar")}>
             Record MAR dose
-          </Button>
+          </Button>}
         </div>
       </div>
     </Modal>
@@ -545,7 +555,7 @@ function CrashCartConsumeModal({
   }
 
   return (
-    <Modal open title={`Consume from ${cart.cartCode}`} onClose={onClose} size="sm">
+    <Modal fitContent open title={`Consume from ${cart.cartCode}`} onClose={onClose} size="sm">
       <form onSubmit={handleSubmit} className="space-y-3">
         {error && <Alert variant="error">{error}</Alert>}
         <Select

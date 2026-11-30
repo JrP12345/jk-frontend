@@ -19,7 +19,7 @@ export function PharmacyAlternatives({ medicineId, locationId, onClose }: { medi
       if (request.isCurrent()) setPage(result);
     }).catch(failure => { if (request.isCurrent()) setError(failure?.response?.data?.message || failure.message || "Comparison is unavailable"); }).finally(() => { if (request.isCurrent()) setBusy(false); });
   }, [begin, medicineId, locationId, cursor, retry]);
-  return <Modal open presentation="sheet" title="Compare medicine brands" size="lg" onClose={onClose} footer={page && (cursor || page.nextCursor) ? <>{cursor && <Button size="sm" variant="outline" onClick={() => setCursor(undefined)}>First comparison page</Button>}{page.nextCursor && <Button size="sm" onClick={() => setCursor(page.nextCursor!)}>Next comparison page</Button>}</> : undefined}><section className={styles.list} aria-label="Medicine comparison">
+  return <Modal fitContent open presentation="sheet" title="Compare medicine brands" size="lg" onClose={onClose} footer={page && (cursor || page.nextCursor) ? <>{cursor && <Button size="sm" variant="outline" onClick={() => setCursor(undefined)}>First comparison page</Button>}{page.nextCursor && <Button size="sm" onClick={() => setCursor(page.nextCursor!)}>Next comparison page</Button>}</> : undefined}><section className={styles.list} aria-label="Medicine comparison">
     {busy && <div role="status" className="flex items-center gap-2 py-4 text-xs text-text-secondary"><Spinner size="sm" /><span>Checking matching medicines...</span></div>}
     {error && <Alert variant="error" title="Comparison unavailable" action={<Button size="sm" variant="outline" onClick={() => setRetry(value => value + 1)}>Retry comparison</Button>}>{error}</Alert>}
     {page && <>

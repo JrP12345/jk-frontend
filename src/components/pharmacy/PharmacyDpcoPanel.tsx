@@ -19,17 +19,18 @@ export function PharmacyDpcoPanel({ locationId, canManage }: { locationId: strin
   const [sxRows, setSxRows] = useState<ScheduleXRegisterItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [readError, setReadError] = useState("");
   const [addOpen, setAddOpen] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
-    setError("");
+    setReadError("");
     try {
       const [c, s] = await Promise.all([listDpcoCeilings(locationId), listScheduleXRegister(locationId)]);
       setCeilings(c);
       setSxRows(s);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load DPCO & Schedule X records.");
+      setReadError(err instanceof Error ? err.message : "Failed to load DPCO & Schedule X records.");
     } finally {
       setLoading(false);
     }
@@ -42,6 +43,7 @@ export function PharmacyDpcoPanel({ locationId, canManage }: { locationId: strin
   return (
     <div className="space-y-4 p-3 md:p-4">
       {error && <Alert variant="error">{error}</Alert>}
+      {readError && <Alert variant="error" title="Could not load ceiling prices" action={<Button size="sm" variant="outline" onClick={() => void load()}>Retry</Button>}>{readError}</Alert>}
 
       <div className="flex items-center justify-between">
         <div>
@@ -60,18 +62,18 @@ export function PharmacyDpcoPanel({ locationId, canManage }: { locationId: strin
 
       {loading ? (
         <div className="flex justify-center py-6">
-          <Spinner size="sm" />
+          <Spinner size="sm" label="Loading ceiling prices…" />
         </div>
-      ) : (
+      ) : !readError && (
         <>
-          <Table
+          <Table variant="flat" density="compact" showColumnVisibility={false} emptyMessage="No ceiling prices recorded."
             columns={[
               { key: "generic", header: "Generic / Salt", render: r => <span className="text-xs font-medium">{r.genericName}</span> },
               { key: "ceiling", header: "Ceiling (excl. GST)", render: r => <span className="text-xs">{money(r.ceilingPricePaise)}</span> },
               { key: "gst", header: "GST %", render: r => <span className="text-xs">{r.gstRatePercent}%</span> },
               { key: "ref", header: "NPPA Ref", render: r => <span className="text-xs text-text-secondary">{r.notificationRef}</span> },
             ]}
-            data={ceilings}
+            data={ceilings} searchPlaceholder="Search ceiling prices"
             keyField="id"
           />
 
@@ -79,7 +81,7 @@ export function PharmacyDpcoPanel({ locationId, canManage }: { locationId: strin
             <h4 className="mb-2 text-xs font-semibold text-text-primary">
               Schedule X / NDPS Register (Rule 65(9) 2-Year Retention)
             </h4>
-            <Table
+            <Table variant="flat" density="compact" showColumnVisibility={false}
               columns={[
                 { key: "serial", header: "Serial", render: r => <span className="text-xs font-medium">{r.serialNumber}</span> },
                 { key: "med", header: "Medicine", render: r => <span className="text-xs">{r.medicineName}</span> },
@@ -87,7 +89,7 @@ export function PharmacyDpcoPanel({ locationId, canManage }: { locationId: strin
                 { key: "channel", header: "Channel", render: r => <Badge variant="info">{r.channel}</Badge> },
                 { key: "retain", header: "Retain until", render: r => <span className="text-xs">{r.retentionUntil.slice(0, 10)}</span> },
               ]}
-              data={sxRows}
+              data={sxRows} searchPlaceholder="Search controlled dispensing" emptyMessage="No controlled dispensing records."
               keyField="_id"
             />
           </div>
@@ -152,7 +154,7 @@ function AddDpcoModal({
   }
 
   return (
-    <Modal open title="Add NPPA DPCO ceiling price" onClose={onClose} size="md">
+    <Modal fitContent open title="Add NPPA DPCO ceiling price" onClose={onClose} size="md">
       <form onSubmit={handleSubmit} className="space-y-3">
         {error && <Alert variant="error">{error}</Alert>}
         <Input size="sm" label="Generic / formulation" value={genericName} onChange={e => setGenericName(e.target.value)} />

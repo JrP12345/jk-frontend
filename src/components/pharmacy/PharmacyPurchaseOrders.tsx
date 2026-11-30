@@ -723,7 +723,7 @@ function OrderForm({
   }
 
   return (
-    <Modal
+    <Modal fitContent
       open
       presentation="sheet"
       title={order ? "Edit purchase order" : "New purchase order"}
@@ -957,6 +957,7 @@ function OrderDetail({
   const [confirmed, setConfirmed] = useState(false);
   const [variance, setVariance] = useState(false);
   const [error, setError] = useState("");
+  const [partnerSend, setPartnerSend] = useState<{ pending: boolean; message?: string; failed?: boolean }>({ pending: false });
   const [response, setResponse] = useState(() =>
     order.lines.map(line => {
       const prior = order.response?.lines.find(row => row.lineId === line.lineId);
@@ -1021,6 +1022,16 @@ function OrderDetail({
         if (request.isCurrent()) setHistoryError(orderError(failure));
       });
   }, [order.id, order.locationId, historyCursor, readHistory]);
+
+  async function sendToPartner() {
+    setPartnerSend({ pending: true });
+    try {
+      const receipt = await pushOrderToPartner(order.id, locationId);
+      setPartnerSend({ pending: false, message: `PO ${receipt.buyerOrderNumber} is in the partner queue.` });
+    } catch (failure) {
+      setPartnerSend({ pending: false, message: orderError(failure), failed: true });
+    }
+  }
 
   function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -1088,8 +1099,9 @@ function OrderDetail({
   ];
 
   return (
-    <Modal open presentation="sheet" title={`Purchase order ${order.reference}`} description={order.supplierSnapshot.name} onClose={onClose} busy={busy} size="xl">
+    <Modal fitContent open presentation="sheet" title={`Purchase order ${order.reference}`} description={order.supplierSnapshot.name} onClose={onClose} busy={busy} size="xl">
       <div className="space-y-4 text-xs">
+        {partnerSend.message && <Alert variant={partnerSend.failed ? "error" : "success"}>{partnerSend.message}</Alert>}
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-surface-alt/50 p-3">
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant={orderStatusVariant(order.status)} size="sm">
@@ -1111,12 +1123,10 @@ function OrderDetail({
               <Button
                 size="xs"
                 variant="outline"
-                disabled={disabled || busy}
-                onClick={() => {
-                  void pushOrderToPartner(order.id, locationId).catch(() => {});
-                }}
+                disabled={disabled || busy || partnerSend.pending}
+                onClick={() => void sendToPartner()}
               >
-                Push to partner
+                {partnerSend.pending ? "Sending…" : "Send to partner"}
               </Button>
             )}
             <Button

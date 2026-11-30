@@ -67,7 +67,7 @@ export function PharmacyCustomerReminders({ locationId, partyId, onClose }: { lo
     catch (failure) { if (current()) setError(problem(failure)); }
     finally { lock.current = false; if (current()) setBusy(false); }
   }
-  return <Modal open presentation="sheet" title="Customer follow-up reminders" description={page?.customerName} size="lg" busy={busy} onClose={onClose}><section className={styles.list} aria-label="Customer reminders">
+  return <Modal fitContent open presentation="sheet" title="Customer follow-up reminders" description={page?.customerName} size="lg" busy={busy} onClose={onClose}><section className={styles.list} aria-label="Customer reminders">
     {error && <Alert variant="error" title="Reminder needs attention">{error}</Alert>}
     {!page && !error && <PharmacyDetailLoadingState label="Loading customer reminders..." className="py-4" />}
     {pending && <Alert variant="warning" title="Check earlier reminder"><p className="break-all font-mono text-xs">Reference: {pending}</p><div className="mt-2 flex flex-wrap gap-2"><Button size="sm" disabled={busy} onClick={() => { void recover(); }}>Check reminder result</Button>{canRetry && <Button size="sm" disabled={busy} onClick={() => { void save(); }}>Retry same reminder</Button>}{notRecorded && !canRetry && <Button size="sm" disabled={busy} onClick={() => { setReenter(true); setNotRecorded(false); setConsent(false); setRetry(value => value + 1); }}>Review original reminder details</Button>}</div></Alert>}

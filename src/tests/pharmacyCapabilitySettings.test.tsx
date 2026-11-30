@@ -196,3 +196,18 @@ it("supports distributor-only branch mode (retailEnabled: false) and blocks disa
     expect.objectContaining({ enabled: true, retailEnabled: false, inventoryMode: "tracked" }),
   );
 });
+
+it("saves a stock-only warehouse with tracked inventory and no sales channels", async () => {
+  vi.mocked(api.get).mockResolvedValue(response({ ...caps(1), retailEnabled: true, wholesaleEnabled: true }));
+  vi.mocked(api.patch).mockResolvedValue(response({ ...caps(2), retailEnabled: false, wholesaleEnabled: false }));
+  const onSaved = vi.fn();
+  mount(onSaved);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Stock-only warehouse" }));
+  expect(screen.queryByRole("checkbox", { name: /Enable outbound wholesale/ })).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Review reference *"), { target: { value: "Warehouse operating review" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save pharmacy settings" }));
+  await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+  expect(api.patch).toHaveBeenCalledWith("/pharmacy/locations/clinic/settings?organizationId=org", expect.objectContaining({
+    stockOnly: true, retailEnabled: false, wholesaleEnabled: false, inventoryMode: "tracked",
+  }));
+});

@@ -248,7 +248,7 @@ export function PharmacyInternationalPanel({ locationId, canManage }: { location
           )}
 
           {report.recentInvoices && report.recentInvoices.length > 0 && (
-            <Table
+            <Table variant="flat" density="compact" showColumnVisibility={false}
               columns={[
                 { key: "invoiceNumber", header: "Invoice #", render: row => <span className="text-xs font-medium">{row.invoiceNumber}</span> },
                 {
@@ -276,7 +276,7 @@ export function PharmacyInternationalPanel({ locationId, canManage }: { location
                   },
                 },
               ]}
-              data={report.recentInvoices}
+              data={report.recentInvoices} searchPlaceholder="Search recent invoices"
               keyField="id"
             />
           )}
