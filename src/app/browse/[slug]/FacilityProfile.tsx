@@ -66,7 +66,7 @@ export default function FacilityProfile({ location, bookingStatus, directionsUrl
   const showDoctors = () => { setActiveSection("facility-doctors"); document.getElementById("facility-doctors")?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" }); };
   const bookFromHeader = () => { if (singleDoctor && bookable) onBook(singleDoctor); else showDoctors(); };
   const heroLinkClass = cn(buttonClassName({ variant: "outline", size: "sm", className: "min-h-11!" }), styles.contactAction);
-  const doctorAction = (doc: Doctor) => !bookable ? "Contact reception" : doc.isAvailable === false || doc.isOnlineBookingClosed ? "Find next date" : "Book now";
+  const doctorAction = (doc: Doctor) => doc.isAvailable === false || doc.isOnlineBookingClosed ? "Find next date" : "Book now";
 
   const locationInformation = (<aside aria-label="Facility information" className={standalonePharmacy ? styles.pharmacyLocation : styles.sidebar}>
           <Card padding="none" className={care.card}>
@@ -124,7 +124,7 @@ export default function FacilityProfile({ location, bookingStatus, directionsUrl
         <div className="min-w-0 space-y-8">
         {hasDoctors && <section id="facility-doctors" aria-labelledby="facility-doctors-title" className={styles.doctors}>
           <header className={styles.sectionHeader}><h2 id="facility-doctors-title" className={care.sectionTitle}>Doctors</h2>{bookable && <p className="text-sm text-text-secondary">Choose a doctor to check appointment availability.</p>}</header>
-          {bookingStatus === "contact_location" && <div role="status" className={styles.notice}><p className="font-medium">Online booking is temporarily unavailable.</p><p>Please contact reception directly.</p></div>}
+          {bookingStatus === "contact_location" && <div role="status" className={styles.notice}><p className="font-medium">Online booking is unavailable at this location.</p><p>Please contact reception to arrange an appointment.</p>{callable && <a href={"tel:" + dial} className="mt-2 inline-flex min-h-11 items-center text-accent underline">Call reception</a>}</div>}
           <div className={styles.filters}>
             {location.doctors.length > 8 && <Input icon={<Search className="h-4 w-4" aria-hidden="true" />} value={doctorQuery} onChange={event => onQuery(event.target.value)} placeholder="Search doctors or specialties" aria-label="Search doctors at this location" />}
             {specialties.length > 1 && <Select label="Specialty" value={specialty} onChange={event => onSpecialty(event.target.value)} options={[{ value: "", label: "All specialties" }, ...specialties.map(value => ({ value, label: value }))]} />}
@@ -141,10 +141,10 @@ export default function FacilityProfile({ location, bookingStatus, directionsUrl
                 </div>
               </Link>
               <div className={styles.doctorFee}><span className="text-xs text-text-secondary">Consultation fee</span><strong className={care.fee}>{feeLabel(doc, location.currency || "INR")}</strong></div>
-              <div className={styles.doctorBooking}>
+              {bookable && <div className={styles.doctorBooking}>
               {status && <p className={styles.doctorStatus}><Clock aria-hidden="true" /><span>{status}</span></p>}
-                <div className={styles.doctorActions}><Button data-facility-booking-action size="sm" className="min-h-11! w-full" onClick={() => onBook(doc)} disabled={!bookable} icon={<Calendar aria-hidden="true" />}>{doctorAction(doc)}</Button></div>
-              </div>
+                <div className={styles.doctorActions}><Button data-facility-booking-action size="sm" className="min-h-11! w-full" onClick={() => onBook(doc)} icon={<Calendar aria-hidden="true" />}>{doctorAction(doc)}</Button></div>
+              </div>}
             </article></Card>;
             })}
           </div>}

@@ -286,10 +286,15 @@ describe("clinic detail and doctor booking links", () => {
 
   it("does not promise booking, facilities or reviews when the public data does not support them", () => {
     route.search = "";
-    render(<ToastProvider><BrowseDetailClient slug="clinic-1" initialLocation={{ ...location, onlineBookingAvailable: false, bookingStatus: "contact_location" }} /></ToastProvider>);
+    render(<ToastProvider><BrowseDetailClient slug="clinic-1" initialLocation={{
+      ...location, phone: "+91 98765 43210", onlineBookingAvailable: false, bookingStatus: "contact_location",
+      doctors: location.doctors.map(doctor => ({ ...doctor, isOnlineBookingClosed: true })),
+    }} /></ToastProvider>);
     expect(screen.queryByRole("tab", { name: "Facilities" })).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Reviews" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Book now" })).not.toBeInTheDocument();
-    screen.getAllByRole("button", { name: "Contact reception" }).forEach(button => expect(button).toBeDisabled());
+    expect(screen.getByText("Online booking is unavailable at this location.")).toBeInTheDocument();
+    expect(screen.queryByText(/Online booking closed today/)).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Call reception" })).toHaveAttribute("href", "tel:+919876543210");
   });
 });
