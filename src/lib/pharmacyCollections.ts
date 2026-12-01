@@ -29,7 +29,7 @@ export interface CollectionReceipt {
   providerEvidence?: { intentId: string; paymentId: string; capturedAt: string };
   requestKey?: string;
 }
-export interface InvoiceSummary { id: string; invoiceNumber: string; status: string; totalAmount: number; currency: string; documentVersion?: number; invoiceType?: "B2C" | "B2B" | "SEZ" | "EXPORT"; placeOfSupply?: string; isInterstate?: boolean; customerSnapshot?: { anonymous: boolean; name?: string } }
+export interface InvoiceSummary { id: string; invoiceNumber: string; issuedAt?: string; status: string; totalAmount: number; currency: string; documentVersion?: number; invoiceType?: "B2C" | "B2B" | "SEZ" | "EXPORT"; placeOfSupply?: string; isInterstate?: boolean; customerSnapshot?: { anonymous: boolean; name?: string } }
 export interface CustomerSale extends InvoiceSummary { issuedAt: string; amountPaid: number; balanceDue: number }
 export async function counterCustomerHistory(customerId: string, locationId: string, cursor?: string, signal?: AbortSignal): Promise<{ items: CustomerSale[]; nextCursor: string | null }> {
   const params = new URLSearchParams({ locationId, customerId });

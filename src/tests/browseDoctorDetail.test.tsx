@@ -239,7 +239,9 @@ describe("clinic detail and doctor booking links", () => {
     vi.spyOn(api, "get").mockImplementation(async (url) => url === "/family"
       ? { data: { data: [{ relationship: "child", patient: { id: "family-1", name: "Child" } }] } } as never
       : { data: { data: { isWorkingDay: true, bookingMode: "time_slot", slots: [{ time: "10:00", available: true }] } } } as never);
-    const post = vi.spyOn(api, "post").mockResolvedValue({ data: { data: { _id: "appointment-1", status: "confirmed", paymentStatus: "pending", tokenNumber: 1 } } });
+    const post = vi.spyOn(api, "post")
+      .mockResolvedValueOnce({ data: { data: { _id: "appointment-1", status: "confirmed", paymentStatus: "pay_at_location", tokenNumber: 1 } } })
+      .mockRejectedValue(new Error("Payment service unavailable"));
     render(<ToastProvider><BrowseDetailClient slug="clinic-1" initialLocation={location} bookingDoctorId="doctor-1" bookingOnly /></ToastProvider>);
     fireEvent.click(await screen.findByRole("button", { name: "10:00 AM" }));
     fireEvent.click(screen.getByRole("button", { name: "Continue to Details" }));
@@ -247,6 +249,8 @@ describe("clinic detail and doctor booking links", () => {
     fireEvent.click(await screen.findByRole("option", { name: "Child (child)" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm Appointment" }));
     await waitFor(() => expect(post).toHaveBeenCalledWith("/appointments", expect.objectContaining({ patientId: "family-1" })));
+    expect(await screen.findByRole("heading", { name: "Appointment booked" })).toBeInTheDocument();
+    expect(post).toHaveBeenCalledTimes(1);
   });
 
   it("keeps a large clinic roster searchable without fetching availability", () => {

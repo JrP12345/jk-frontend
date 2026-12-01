@@ -6,6 +6,8 @@ import { Camera, Filter, Search } from "lucide-react";
 import { PharmacyBarcodeScanDialog } from "./PharmacyBarcodeScanDialog";
 import { PharmacyDetailLoadingSheet } from "./PharmacyDetailLoader";
 import { localDateKey } from "@/lib/date";
+import { locationDateKey } from "@/lib/locationTime";
+import { useLocationStore } from "@/store/locationStore";
 import { PharmacyCollectionForm, type CounterPaymentPreference } from "./PharmacyCollectionForm";
 export { PharmacyCollectionForm } from "./PharmacyCollectionForm";
 import { useLatestRead } from "@/hooks/useLatestRead";
@@ -52,7 +54,10 @@ function CollectionSession({ locationId, canCollect, canOpenTill = false, initia
   const [search, setSearch] = useState(""), [query, setQuery] = useState(""), [status, setStatus] = useState("all");
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
-  const [startDate, setStartDate] = useState(() => localDateKey()), [endDate, setEndDate] = useState(() => localDateKey()), [dateError, setDateError] = useState("");
+  const branch = useLocationStore(state => state.locations.find(location => location.id === locationId));
+  const branchTimezone = branch?.effectiveTimezone || branch?.timezone;
+  const today = () => branchTimezone ? locationDateKey(new Date(), branchTimezone) : localDateKey();
+  const [startDate, setStartDate] = useState(today), [endDate, setEndDate] = useState(today), [dateError, setDateError] = useState("");
   const [period, setPeriod] = useState<{ startDate: string; endDate: string } | null>(null), [timezone, setTimezone] = useState("");
   useEffect(() => { const timer = setTimeout(() => { setQuery(search.trim()); setCursor(undefined); }, 250); return () => clearTimeout(timer); }, [search]);
   const listKey = JSON.stringify([query, status, cursor, period]);
@@ -60,6 +65,9 @@ function CollectionSession({ locationId, canCollect, canOpenTill = false, initia
   const showList = !focusOnly && !checkoutOnly;
   const listBusy = loading || query !== search.trim() || loadedListKey !== listKey;
   const visibleItems = listBusy ? [] : items;
+  const billDate = (row: InvoiceSummary) => row.issuedAt && Number.isFinite(Date.parse(row.issuedAt))
+    ? <time dateTime={row.issuedAt} className="block text-xs text-text-secondary">{new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeZone: timezone || branchTimezone || "Asia/Kolkata" }).format(new Date(row.issuedAt))}</time>
+    : null;
   const beginRead = useLatestRead(), beginDetail = useLatestRead();
   const load = useCallback(async () => {
     const request = beginRead(); setLoading(true); setListError(""); setItems([]);
@@ -192,12 +200,13 @@ function CollectionSession({ locationId, canCollect, canOpenTill = false, initia
         <div className="md:hidden"><Button size="sm" variant="outline" aria-expanded={filtersOpen} aria-controls="sales-date-filter" aria-label="Show filters" icon={<Filter size={15} aria-hidden="true" />} onClick={() => setFiltersOpen(open => !open)} /></div>
         <form id="sales-date-filter" aria-label="Sales date filter" className={cn("col-span-2 min-w-0 items-center gap-2 md:col-span-1 md:flex", filtersOpen ? "flex flex-wrap" : "hidden")} onSubmit={event => { event.preventDefault(); applyDates(); }}>
           <DatePicker label="Sale dates" className="[&_label]:sr-only" mode="range" size="sm" startDate={startDate} endDate={endDate} minDate="2000-01-01" maxDate="2199-12-31" placeholder="Date range" onRangeChange={range => { setStartDate(range.startDate); setEndDate(range.endDate); }} />
-          <div className="flex shrink-0 gap-2"><Button size="xs" type="submit">Apply</Button><Button size="xs" variant="outline" onClick={() => { beginRead(); setStartDate(localDateKey()); setEndDate(localDateKey()); setPeriod(null); setCursor(undefined); setDateError(""); setRefresh(value => value + 1); }}>Clear</Button></div>
+          <div className="flex shrink-0 gap-2"><Button size="xs" type="submit">Apply</Button><Button type="button" size="xs" variant="outline" onClick={() => { const date = today(); setStartDate(date); setEndDate(date); setDateError(""); setCursor(undefined); setPeriod({ startDate: date, endDate: date }); }}>Today</Button><Button size="xs" variant="outline" onClick={() => { beginRead(); setStartDate(today()); setEndDate(today()); setPeriod(null); setCursor(undefined); setDateError(""); setRefresh(value => value + 1); }}>Clear</Button></div>
           <p className="sr-only">Both dates include the full day at this branch{!listBusy && timezone ? ` (${timezone})` : ""}. Search and payment filters still apply.</p>
           {dateError && <p role="alert" className="col-span-2 text-xs text-error sm:col-span-3">{dateError}</p>}
         </form>
       </div>
 
+      <p className="px-3 py-2 text-xs text-text-secondary" aria-live="polite">{period ? (period.startDate === period.endDate ? `Sales on ${period.startDate}` : `Sales from ${period.startDate} to ${period.endDate}`) : "Sales from all dates"}</p>
       {listError && <Alert variant="error" title="Sales unavailable">{listError}<Button size="sm" onClick={() => setRefresh(value => value + 1)}>Retry sales</Button></Alert>}
       <Table<InvoiceSummary> caption="Pharmacy sales" data={visibleItems} loading={listBusy || loadingMore} hasMore={Boolean(next)} onLoadMore={loadMore} variant="flat" density="compact" fitContent searchable={false} pagination defaultRowsPerPage={10} rowsPerPageOptions={[10]} showColumnVisibility={false} mobileCardView mobileLayout="list"
         mobilePaginationAction={onNewSale && <Button size="sm" fullWidth onClick={onNewSale}>New counter sale</Button>}
@@ -205,12 +214,12 @@ function CollectionSession({ locationId, canCollect, canOpenTill = false, initia
         emptyMessage={query || status !== "all" || period ? "No matching sales" : "No sales yet"}
         className="rounded-lg [&_th:nth-child(2)]:hidden [&_td:nth-child(2)]:hidden [&_th:nth-child(4)]:hidden [&_td:nth-child(4)]:hidden md:[&_th:nth-child(2)]:table-cell md:[&_td:nth-child(2)]:table-cell md:[&_th:nth-child(4)]:table-cell md:[&_td:nth-child(4)]:table-cell"
         columns={[
-          { key: "bill", header: "Bill", width: "28%", render: row => <div className="min-w-0"><strong className="block break-all text-xs font-semibold">{row.invoiceNumber}</strong>{row.documentVersion === 3 && <span className="block text-xs text-text-secondary">Opening balance</span>}{row.documentVersion === 4 && <span className="block text-xs text-text-secondary">B2B wholesale{row.placeOfSupply ? ` · State ${row.placeOfSupply}` : ""}</span>}<p className="mt-1 break-words text-xs text-text-secondary md:hidden">{row.customerSnapshot?.name || "Walk-in customer"}</p><div className="mt-1 md:hidden"><Badge variant={row.status === "paid" ? "success" : "neutral"}>{row.status === "partially_paid" ? "Part paid" : row.status.replaceAll("_", " ")}</Badge></div></div> },
+          { key: "bill", header: "Bill", width: "28%", render: row => <div className="min-w-0"><strong className="block break-all text-xs font-semibold">{row.invoiceNumber}</strong>{billDate(row)}{row.documentVersion === 3 && <span className="block text-xs text-text-secondary">Opening balance</span>}{row.documentVersion === 4 && <span className="block text-xs text-text-secondary">B2B wholesale{row.placeOfSupply ? ` · State ${row.placeOfSupply}` : ""}</span>}<p className="mt-1 break-words text-xs text-text-secondary md:hidden">{row.customerSnapshot?.name || "Walk-in customer"}</p><div className="mt-1 md:hidden"><Badge variant={row.status === "paid" ? "success" : "neutral"}>{row.status === "partially_paid" ? "Part paid" : row.status.replaceAll("_", " ")}</Badge></div></div> },
           { key: "customer", header: "Customer", render: row => <span className="break-words text-xs text-text-secondary">{row.customerSnapshot?.name || "Walk-in customer"}</span> },
           { key: "total", header: "Total", width: "120px", align: "right", render: row => <span className="break-all text-xs font-semibold tabular-nums">{money(row.totalAmount)}</span> },
           { key: "status", header: "Status", width: "110px", align: "center", render: row => <Badge variant={row.status === "paid" ? "success" : ["unpaid", "partially_paid"].includes(row.status) ? "warning" : "neutral"}>{row.status === "partially_paid" ? "Part paid" : row.status.replaceAll("_", " ")}</Badge> },
           { key: "actions", header: "", width: "90px", align: "right", render: row => <Button size="sm" variant={canCollect && ["unpaid", "partially_paid"].includes(row.status) ? "primary" : "outline"} disabled={busy} aria-label={`${row.documentVersion === 3 ? "Open opening balance" : "Open sale"} ${row.invoiceNumber}`} onClick={() => { void open(row.id, row); }}>{canCollect && ["unpaid", "partially_paid"].includes(row.status) ? "Collect" : "View"}</Button> },
-        ]} renderMobileCard={row => <button type="button" className="flex min-h-14 w-full items-center justify-between gap-3 px-3 py-2.5 text-left transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring" disabled={busy} onClick={() => { void open(row.id, row); }}><span className="min-w-0"><strong className="block break-all text-xs font-semibold text-text">{row.invoiceNumber}</strong><span className="block truncate text-[11px] text-text-secondary">{row.customerSnapshot?.name || "Walk-in customer"}</span></span><span className="shrink-0 text-right"><strong className="block text-xs tabular-nums">{money(row.totalAmount)}</strong><Badge variant={row.status === "paid" ? "success" : ["unpaid", "partially_paid"].includes(row.status) ? "warning" : "neutral"}>{row.status === "partially_paid" ? "Part paid" : row.status.replaceAll("_", " ")}</Badge></span></button>} />
+        ]} renderMobileCard={row => <button type="button" className="flex min-h-14 w-full items-center justify-between gap-3 px-3 py-2.5 text-left transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring" disabled={busy} onClick={() => { void open(row.id, row); }}><span className="min-w-0"><strong className="block break-all text-xs font-semibold text-text">{row.invoiceNumber}</strong>{billDate(row)}<span className="block truncate text-[11px] text-text-secondary">{row.customerSnapshot?.name || "Walk-in customer"}</span></span><span className="shrink-0 text-right"><strong className="block text-xs tabular-nums">{money(row.totalAmount)}</strong><Badge variant={row.status === "paid" ? "success" : ["unpaid", "partially_paid"].includes(row.status) ? "warning" : "neutral"}>{row.status === "partially_paid" ? "Part paid" : row.status.replaceAll("_", " ")}</Badge></span></button>} />
     </Card>}
 
     {recoveryOpen && <Modal open presentation="sheet" title="Recover sale" description="Find a saved sale using its original counter reference." onClose={() => setRecoveryOpen(false)} size="md"><PharmacySaleRecovery locationId={locationId} onOpen={id => { setRecoveryOpen(false); void open(id); }} /></Modal>}

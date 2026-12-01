@@ -846,6 +846,7 @@ it("rechecks a drawer that closed during Save and blocks another paid attempt un
   await screen.findByText("Save needs review");
   await screen.findByText("Open your cash drawer first");
   fireEvent.click(screen.getByRole("button", { name: "Review rejected sale" }));
+  expect(screen.getByText("An open drawer is required")).toBeVisible();
   expect(screen.getByRole("button", { name: "Save counter bill" })).toBeDisabled();
   expect(screen.getByLabelText("Quantity Ordinary product")).toHaveValue(1);
   expect(api.post.mock.calls.filter(([url]) => url === "/pharmacy/sales")).toHaveLength(1);

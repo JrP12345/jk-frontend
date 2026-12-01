@@ -32,6 +32,16 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("Dashboard location navigation", () => {
+  it.each([true, false])("explains subscription expiry without blocking the workspace (manager=%s)", async canManage => {
+    const user = useAuthStore.getState().user!;
+    useAuthStore.setState({ user: { ...user, permissions: canManage ? ["MANAGE_ORGANIZATION"] : [] } });
+    vi.mocked(api.get).mockResolvedValue({ data: { data: { organizationId: user.organization_id, status: "expired" } } });
+    render(<QueryClientProvider client={new QueryClient()}><ThemeProvider><ToastProvider><DashboardLayout><p>Existing workspace records</p></DashboardLayout></ToastProvider></ThemeProvider></QueryClientProvider>);
+    expect(await screen.findByText("Organization subscription expired")).toBeVisible();
+    expect(screen.getByText("Existing workspace records")).toBeVisible();
+    if (canManage) expect(screen.getByRole("link", { name: "Review subscription" })).toHaveAttribute("href", "/dashboard/settings/billing");
+    else expect(screen.getByText("Contact your organization administrator to restore access.")).toBeVisible();
+  });
   it("uses the pharmacy loading layout during session verification without mounting private content", () => {
     router.pathname = "/dashboard/pharmacy";
     useAuthStore.setState({ user: null, isLoading: true, isAuthenticated: false });

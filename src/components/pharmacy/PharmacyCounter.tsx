@@ -160,7 +160,7 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
       return next;
     });
   }
-  function invalidate() { setCreditOverride(""); revision.current++; beginQuote(); setQuote(null); setQuoteError(""); setQuoting(false); setError(""); }
+  function invalidate(keepError = false) { setCreditOverride(""); revision.current++; beginQuote(); setQuote(null); setQuoteError(""); setQuoting(false); if (!keepError) setError(""); }
   useEffect(() => {
     if (!initialPickup || restoring || pending || outcome || initializedPickup.current === initialPickup.id) return;
     if (pickup?.id === initialPickup.id || held.some(cart => cart.pickup?.id === initialPickup.id)) { initializedPickup.current = initialPickup.id; onPickupConsumed?.(); return; }
@@ -382,7 +382,7 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
     setPending(null);
     setSubmitted(false);
     setCorrectable(false);
-    invalidate();
+    invalidate(true);
   }
   async function issue(retry = false, prepared: CounterIssueInput | null = quote?.issueInput || null) {
     if (!current() || lock.current || outcome || !retry && !prepared) return;

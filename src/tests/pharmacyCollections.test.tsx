@@ -225,6 +225,10 @@ it("applies sale dates explicitly, retains other filters and dates across pages,
   fireEvent.click(screen.getByRole("button", { name: "Clear" }));
   await waitFor(() => expect(api.get.mock.lastCall![0]).not.toContain("startDate"));
   expect(api.get.mock.lastCall![0]).toContain("status=unpaid");
+  expect(screen.getByText("Sales from all dates")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Today", exact: true }));
+  await waitFor(() => expect(api.get.mock.lastCall![0]).toContain(`startDate=${date}&endDate=${date}`));
+  expect(screen.getByText(`Sales on ${date}`)).toBeVisible();
   expect(screen.getByRole("form", { name: "Sales date filter" })).toBeInTheDocument(); expect(api.post).not.toHaveBeenCalled();
 });
 it("ignores a late previous date result and reports an unconfirmed server date filter", async () => {

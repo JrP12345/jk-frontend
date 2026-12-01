@@ -19,6 +19,7 @@ import { useModuleStore } from "@/store/moduleStore";
 import { useLocationStore } from "@/store/locationStore";
 import { useWorkflowPreferences } from "@/hooks/useWorkflowPreferences";
 import { hasAnyPermission } from "@/lib/permissions";
+import { WorkspaceSubscriptionNotice } from "@/components/dashboard/WorkspaceSubscriptionNotice";
 import { OfflineStatusBanner } from "@/components/clinical/OfflineStatusBanner";
 import { MobileBottomNav } from "@/components/dashboard";
 import { useTrafficTracker } from "@/hooks/useTrafficTracker";
@@ -526,7 +527,12 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
                 <LogoLoader size="sm" label="Redirecting..." />
               </div>
             ) : (
-              children
+              <>
+                {user.organization_id && requiresTenantModules(user) && !["root", "guest"].includes(user.role) && !user.mfaEnrollmentRequired && (
+                  <WorkspaceSubscriptionNotice key={`${user.id}:${user.organization_id}`} organizationId={user.organization_id} canManage={canManageOrganization} />
+                )}
+                {children}
+              </>
             )}
           </div>
         </main>

@@ -884,6 +884,7 @@ export default function BrowseDetailClient({
       doctorSlotInfo?.dayStartTime ||
       selectedDaySchedule?.intervals?.[0]?.start ||
       "09:00";
+    let appointmentRequestSent = false;
 
     try {
       if (paymentMode === "online" && (location?.countryCode && location.countryCode !== "IN" || location?.currency && location.currency !== "INR")) {
@@ -917,6 +918,7 @@ export default function BrowseDetailClient({
       }
 
 
+      appointmentRequestSent = true;
       const res = await api.post("/appointments", {
         locationId: location.id,
         doctorId: selectedDoctor!.id,
@@ -929,7 +931,6 @@ export default function BrowseDetailClient({
       });
       const appt = res.data.data;
       const token = appt.tokenNumber;
-      rememberTracker(appt._id || appt.id, appt.trackerToken, user?.id || null, mergedBookingTime);
 
       const isPostConsultation = selectedDoctor?.feeType === "post_consultation";
       const isFree = selectedDoctor?.feeType === "free";
@@ -956,28 +957,28 @@ export default function BrowseDetailClient({
         paymentMode: isPostConsultation ? "pay_at_location" : isFree ? "free" : paymentMode,
       });
 
-      // Clear query params so deep-link cannot re-trigger
-      if (typeof window !== "undefined" && window.history) {
+      // Keep the booking surface mounted as the confirmed ticket replaces the form.
+      setIsBookingOpen(false);
+      resetBookingForm();
+      setTicketModalOpen(true);
+      try {
+        rememberTracker(appt._id || appt.id, appt.trackerToken, user?.id || null, mergedBookingTime);
         const url = new URL(window.location.href);
         url.searchParams.delete("openBooking");
         url.searchParams.delete("doctorId");
         url.searchParams.delete("followUp");
         url.searchParams.delete("prevAppointmentId");
         window.history.replaceState(null, "", url.pathname + url.search + url.hash);
-      }
-
-      // Keep the booking surface mounted as the confirmed ticket replaces the form.
-      setIsBookingOpen(false);
-      resetBookingForm();
-      setTicketModalOpen(true);
-      vibrateFeedback("success");
+        vibrateFeedback("success");
+      } catch { /* Browser follow-up must not turn a saved booking into a failed one. */ }
 
       // Settle background payment preference without delaying user confirmation
-      if (isPostConsultation || (!isFree && selectedDoctor?.fees && selectedDoctor.fees > 0 && paymentMode !== "online")) {
+      const receptionPaymentRecorded = appt.paymentStatus === "pay_at_location" && !["pending", "pending_payment"].includes(appt.status);
+      if (!receptionPaymentRecorded && (isPostConsultation || (!isFree && selectedDoctor?.fees && selectedDoctor.fees > 0 && paymentMode !== "online"))) {
         api.post("/appointment-payments/pay-at-location", { appointmentId: appt._id || appt.id })
           .then((response) => setCreatedTicket((ticket: any) => ticket?.appointmentId === (appt._id || appt.id) ? { ...ticket, status: response.data.data.status, paymentStatus: response.data.data.paymentStatus } : ticket))
           .catch(() => setCreatedTicket((ticket: any) => ticket?.appointmentId === (appt._id || appt.id) ? { ...ticket, paymentError: "Your appointment was saved, but the payment preference could not be updated. Contact reception for payment instructions; your private tracker retains the visit details." } : ticket));
-      } else if (!isFree && selectedDoctor?.fees && selectedDoctor.fees > 0 && paymentMode === "online") {
+      } else if (!isPostConsultation && !isFree && selectedDoctor?.fees && selectedDoctor.fees > 0 && paymentMode === "online") {
         api.post("/appointment-payments/create-order", { appointmentId: appt._id || appt.id })
           .then((orderRes) => {
             const orderData = orderRes.data?.data;
@@ -992,9 +993,12 @@ export default function BrowseDetailClient({
           .catch(() => setCreatedTicket((ticket: any) => ticket?.appointmentId === (appt._id || appt.id) ? { ...ticket, paymentError: "Your appointment was saved, but online payment could not start. Contact reception for payment instructions; your private tracker retains the visit details." } : ticket));
       }
     } catch (err: any) {
+      const outcomeUncertain = appointmentRequestSent && (!err.response || err.response.status >= 500);
       toast({
-        title: "Booking Failed",
-        description: err.response?.data?.message || "An error occurred while booking.",
+        title: outcomeUncertain ? "Booking status not confirmed" : "Booking failed",
+        description: outcomeUncertain
+          ? "The appointment may have been saved. Check your appointments or contact reception before booking again."
+          : err.response?.data?.message || "An error occurred while booking.",
         variant: "error",
         duration: 4000,
       });
