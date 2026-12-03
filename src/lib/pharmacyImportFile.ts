@@ -13,8 +13,11 @@ const elements = (node: Document | Element, name: string) => Array.from(node.get
  * date/percentage/custom number coercion or implicit choice among worksheets.
  * The result uses the existing server mapping/review/import transaction pipeline.
  */
-export async function readPharmacyImportFile(file: File): Promise<string> {
-  if (!/\.(csv|xlsx)$/i.test(file.name) || file.size > MAX_BYTES) problem("Choose .csv or values-only .xlsx, at most 512,000 bytes and 200 source rows. Export older .xls files as UTF-8 CSV.");
+export async function readPharmacyImportFile(file: File, largeCatalogue = false): Promise<string> {
+  const maxBytes = largeCatalogue ? 5_120_000 : MAX_BYTES;
+  const maxXmlBytes = largeCatalogue ? 16_000_000 : MAX_XML_BYTES;
+  const maxRows = largeCatalogue ? 10_001 : 201;
+  if (!/\.(csv|xlsx)$/i.test(file.name) || file.size > maxBytes) problem("Choose a supported .csv or values-only .xlsx within the import size limit. Export older .xls files as UTF-8 CSV.");
   const bytes = new Uint8Array(await file.arrayBuffer());
   if (/\.csv$/i.test(file.name)) {
     try { return decode(bytes); } catch { return problem("Save the source as UTF-8 CSV before importing."); }
@@ -25,7 +28,7 @@ export async function readPharmacyImportFile(file: File): Promise<string> {
     entries = unzipSync(bytes, { filter: entry => {
       if (++count > 128 || /(^|\/)\.\.(\/|$)|\\|vbaProject|externalLinks/i.test(entry.name)) problem("Unsupported Excel archive");
       total += entry.originalSize;
-      if (!Number.isSafeInteger(total) || total > MAX_XML_BYTES || entry.originalSize > MAX_XML_BYTES) problem("Excel contents exceed the safe import size");
+      if (!Number.isSafeInteger(total) || total > maxXmlBytes || entry.originalSize > maxXmlBytes) problem("Excel contents exceed the safe import size");
       return /^(xl\/workbook.xml|xl\/_rels\/workbook.xml.rels|xl\/sharedStrings.xml|xl\/styles.xml|xl\/worksheets\/sheet\d+.xml|xl\/worksheets\/_rels\/sheet\d+.xml.rels)$/.test(entry.name);
     } });
   } catch { return problem("Excel archive is invalid, too large or contains unsupported content. Export values-only CSV."); }
@@ -40,19 +43,19 @@ export async function readPharmacyImportFile(file: File): Promise<string> {
   for (const [name, value] of Object.entries(entries)) if (name.endsWith(".rels") && elements(xml(value), "Relationship").some(row => row.getAttribute("TargetMode") === "External")) problem("Remove external links before importing Excel");
   if (!entries[path]) problem("Excel worksheet is missing");
   const shared = entries["xl/sharedStrings.xml"] ? elements(xml(entries["xl/sharedStrings.xml"]), "si").map(row => elements(row, "t").map(text => text.textContent || "").join("")) : [];
-  if (shared.length > 8040 || shared.some(value => value.length > 2000)) problem("Excel text exceeds import limits");
+  if (shared.length > maxRows * 40 || shared.some(value => value.length > 2000)) problem("Excel text exceeds import limits");
   const styleDoc = entries["xl/styles.xml"] ? xml(entries["xl/styles.xml"]) : null;
   const cellFormats = styleDoc ? elements(styleDoc, "cellXfs").flatMap(row => elements(row, "xf")).map(row => Number(row.getAttribute("numFmtId") || 0)) : [0];
   const sheet = xml(entries[path]);
   if (elements(sheet, "f").length || elements(sheet, "mergeCell").length) problem("Formula or merged cells need review. Export a values-only unmerged CSV.");
   const rows = elements(sheet, "row");
-  if (rows.length < 2 || rows.length > 201) problem("Excel needs a header and 1 to 200 data rows");
+  if (rows.length < 2 || rows.length > maxRows) problem(`Excel needs a header and 1 to ${maxRows - 1} data rows`);
   const matrix: string[][] = [];
   let width = 0, previousRow = 0;
   for (const row of rows) {
     if (row.getAttribute("hidden") === "1") problem("Unhide source rows before importing");
     const rowNumber = Number(row.getAttribute("r"));
-    if (!Number.isSafeInteger(rowNumber) || rowNumber <= previousRow || rowNumber > 201) problem("Excel source rows must fit within rows 1 to 201");
+    if (!Number.isSafeInteger(rowNumber) || rowNumber <= previousRow || rowNumber > maxRows) problem(`Excel source rows must fit within rows 1 to ${maxRows}`);
     previousRow = rowNumber;
     const values: string[] = [], seen = new Set<number>();
     for (const cell of elements(row, "c")) {
@@ -80,6 +83,41 @@ export async function readPharmacyImportFile(file: File): Promise<string> {
     matrix.push(values);
   }
   const csv = matrix.map(row => Array.from({ length: width }, (_, column) => `"${(row[column] || "").replace(/"/g, '""')}"`).join(",")).join("\r\n");
-  if (new TextEncoder().encode(csv).length > MAX_BYTES) problem("Converted Excel exceeds CSV import limits; split it into smaller reviewed files");
+  if (new TextEncoder().encode(csv).length > maxBytes) problem("Converted Excel exceeds CSV import limits; split it into smaller reviewed files");
   return csv;
+}
+
+export function splitCatalogueCsv(csv: string): string[] {
+  // Preserve the original record bytes, including quoted newlines and escaped quotes.
+  // Scan record boundaries without interpreting cell values. Server preview validates cells.
+  const rows: string[] = [];
+  let start = 0, quoted = false;
+  for (let index = 0; index < csv.length; index++) {
+    if (csv[index] === '"') quoted = !quoted;
+    if (!quoted && csv[index] === "\n") {
+      const row = csv.slice(start, index).replace(/\r$/, "");
+      if (row.trim()) rows.push(row);
+      start = index + 1;
+    }
+  }
+  if (quoted) problem("A CSV field has an unclosed quote.");
+  if (csv.slice(start).trim()) rows.push(csv.slice(start));
+  const [header, ...data] = rows;
+  if (!header || !data.length || data.length > 10_000) problem("Choose a catalogue with a header and 1 to 10,000 rows.");
+  const encoder = new TextEncoder(), headerBytes = encoder.encode(header).length;
+  const chunks: string[] = [];
+  let batch: string[] = [], size = headerBytes;
+  for (const row of data) {
+    const bytes = encoder.encode(row).length + 2;
+    if (headerBytes + bytes > MAX_BYTES) problem("A catalogue record exceeds the batch size limit.");
+    if (batch.length === 200 || size + bytes > MAX_BYTES) {
+      chunks.push([header, ...batch].join("\r\n"));
+      batch = [];
+      size = headerBytes;
+    }
+    batch.push(row);
+    size += bytes;
+  }
+  chunks.push([header, ...batch].join("\r\n"));
+  return chunks.length === 1 && encoder.encode(csv).length <= MAX_BYTES ? [csv] : chunks;
 }

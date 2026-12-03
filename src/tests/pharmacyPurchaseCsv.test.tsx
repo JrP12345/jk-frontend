@@ -50,6 +50,23 @@ it("maps exact columns and explicit medicines, reviews source amounts and applie
   fireEvent.click(screen.getByRole("checkbox")); fireEvent.click(apply);
   expect(view.onApply).toHaveBeenCalledWith(preview.rows); expect(api.post).toHaveBeenCalledTimes(2); expect(api.put).not.toHaveBeenCalled();
 });
+it("resumes the original source match after a missing product is created", async () => {
+  let saved: ((name: string) => void) | undefined;
+  const create = vi.fn((_name: string, onSaved: (name: string) => void) => { saved = onSaved; });
+  render(<PharmacyPurchaseCsv locationId="branch" supplierId="supplier" remaining={100} onApply={vi.fn()} onCancel={vi.fn()} onCreateProduct={create} />);
+  await choose();
+  fireEvent.click(screen.getByRole("button", { name: "Match source item 1: 001" }));
+  fireEvent.click(screen.getByRole("button", { name: "Create missing product" }));
+  expect(create).toHaveBeenCalledWith("001", expect.any(Function));
+  act(() => saved?.("Cotton"));
+  expect(screen.getByLabelText("Search medicines for CSV match")).toHaveValue("Cotton");
+  await screen.findByText(/Cotton · Maker/, { selector: "option" });
+  change("Existing medicine for source item", "medicine");
+  fireEvent.click(screen.getByRole("button", { name: "Use selected medicine" }));
+  fireEvent.click(screen.getByRole("button", { name: "Preview purchase lines" }));
+  await screen.findByRole("region", { name: "Purchase CSV preview" });
+  expect(api.post).toHaveBeenCalledTimes(2);
+});
 it("discovers a missing shared product and explicitly matches its empty branch product before purchase preview", async () => {
   useAuthStore.setState({ user: { id: "operator", name: "Owner", email: "owner@example.test", role: "admin", organization_id: "org", permissions: ["MANAGE_ORGANIZATION"] } });
   const globalId = "a".repeat(24), ownedId = "b".repeat(24);

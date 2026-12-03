@@ -128,6 +128,7 @@ function PharmacyWorkspace({ locationId, locations, onLocationChange, locationEr
   const [showHealth, setShowHealth] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [medicineOpen, setMedicineOpen] = useState(false);
+  const afterMedicineCreated = useRef<((name: string) => void) | undefined>(undefined);
   const [counterCatalogueRevision, setCounterCatalogueRevision] = useState(0);
   const [editingMedicine, setEditingMedicine] = useState<Medicine | null>(null);
   const [medicineForm, setMedicineForm] = useState(blankMedicine);
@@ -286,7 +287,8 @@ function PharmacyWorkspace({ locationId, locations, onLocationChange, locationEr
     } finally { writeLock.current = false; if (alive.current) setBusy(null); }
   }
 
-  function openMedicine(medicine?: Medicine, initialName = "") {
+  function openMedicine(medicine?: Medicine, initialName = "", onCreated?: (name: string) => void) {
+    afterMedicineCreated.current = onCreated;
     setEditingMedicine(medicine || null); setMedicineTab("medicine"); setErrors({});
     setMedicineForm(medicine ? { ...blankMedicine(), name: medicine.name, genericName: medicine.genericName, batchNumber: medicine.batchNumber || "", expiryDate: medicine.expiryDate?.slice(0, 10) || "", stockQuantity: String(medicine.stockQuantity), costPrice: medicine.costPrice === undefined ? "" : String(medicine.costPrice), price: String(medicine.price),
       wholesaleDefault: medicine.wholesalePricing?.defaultRatePaise === undefined ? "" : String(medicine.wholesalePricing.defaultRatePaise / 100),
@@ -376,7 +378,12 @@ function PharmacyWorkspace({ locationId, locations, onLocationChange, locationEr
       ...(hasSupply ? { billingSupply: { batchNumber: medicineForm.supplyBatch.trim(), expiry: { precision: medicineForm.supplyPrecision, value: medicineForm.supplyExpiry }, mrpPaise } } : {}),
       ...(medicineForm.hsnCode ? { hsnCode: medicineForm.hsnCode } : {}), ...(medicineForm.gstRate.trim() ? { gstRate: Number(medicineForm.gstRate) } : {}),
       ...(medicineForm.baseUnit ? { unitDefinition: { baseUnit: medicineForm.baseUnit, packUnit: medicineForm.packUnit, unitsPerPack, ...(medicineForm.outerPackUnit ? { outerPackUnit: medicineForm.outerPackUnit, packsPerOuter } : {}) }, ...(editingMedicine ? { expectedUnitVersion: editingMedicine.unitDefinition?.version ?? 0 } : {}) } : {}) };
-    void commit("medicine", () => editingMedicine ? api.put(`/medicines/${editingMedicine.id}`, payload) : api.post("/medicines", payload), editingMedicine ? "Medicine updated" : "Medicine added", () => setMedicineOpen(false));
+    const onCreated = afterMedicineCreated.current;
+    void commit("medicine", () => editingMedicine ? api.put(`/medicines/${editingMedicine.id}`, payload) : api.post("/medicines", payload), editingMedicine ? "Medicine updated" : "Medicine added", () => {
+      setMedicineOpen(false);
+      afterMedicineCreated.current = undefined;
+      if (!editingMedicine) onCreated?.(payload.name);
+    });
   }
   function saveBatch(event: React.FormEvent) {
     event.preventDefault(); if (!batchTarget || pendingStockReceipt) return;
@@ -553,7 +560,7 @@ function PharmacyWorkspace({ locationId, locations, onLocationChange, locationEr
         ...(capabilities.importKinds?.length ? [{ label: "Import source CSV", disabled: !locationId, onClick: () => setImportOpen(true) }] : []),
         { label: "Refresh alerts", disabled: reading || Boolean(busy), onClick: () => { void fetchData(); } },
       ]} /></div></> : undefined} locationId={locationId} medicines={medicines} canManage={canReceive && actionable} onOpenAddBatch={openBatch} refreshKey={dataRevision} onShortbook={capabilities?.actions.managePurchases ? medicine => { if (medicine.unitDefinition) { setShortbookProduct({ ...medicine, unitDefinition: medicine.unitDefinition }); setActiveTab("purchases"); } } : undefined} onSupplierReturn={capabilities?.actions.viewPurchases && capabilities.actions.processReturn ? source => { setSupplierReturnTarget(source); setActiveTab("finance"); } : undefined} /> },
-      { id: "purchases", label: "Purchases", content: <PharmacyPurchases capabilities={capabilities} initialShortbookProduct={shortbookProduct} locationId={locationId} canViewCost={Boolean(capabilities?.actions.viewCost)} canManage={Boolean(capabilities?.actions.managePurchases)} canReceive={Boolean(capabilities?.actions.receiveStock)} /> },
+      { id: "purchases", label: "Purchases", content: <PharmacyPurchases capabilities={capabilities} initialShortbookProduct={shortbookProduct} locationId={locationId} canViewCost={Boolean(capabilities?.actions.viewCost)} canManage={Boolean(capabilities?.actions.managePurchases)} canReceive={Boolean(capabilities?.actions.receiveStock)} onCreateProduct={canCreate ? (name, onSaved) => openMedicine(undefined, name, onSaved) : undefined} /> },
       { id: "counter", label: "Counter sale", content: <PharmacyCounter onViewHistory={capabilities?.actions.viewSales ? () => setActiveTab("sales") : undefined} toolbarContext={suppressGlobalHeading && locations.length > 1 ? locationContext : undefined} toolbarActions={suppressGlobalHeading ? refreshAction : undefined} initialPickup={pickupDraft} onPickupConsumed={consumePickupDraft} onPickupPrepared={() => { setPickupDraft(null); setActiveTab("pickups"); }} compact={user?.workspaceProfile === "pharmacy" || counterOnly} locationId={locationId} inventoryMode={capabilities?.inventoryMode || "tracked"} canCollect={Boolean(capabilities?.actions.collect)} canOpenTill={Boolean(capabilities?.actions.openTill)} canManageCatalog={canCatalog} canReceiveStock={canReceive} canReviewProducts={canReviewProducts} onCreateLocal={canCatalog ? name => openMedicine(undefined, name) : undefined} catalogueEditorOpen={medicineOpen} catalogueRevision={counterCatalogueRevision} onProductReviewed={() => { void fetchData(); }} /> },
       { id: "returns", label: "Returns", content: <PharmacyReturns initialInvoiceId={returnInvoice || undefined} locationId={locationId} canProcess={Boolean(capabilities?.actions.processReturn)} canApprove={Boolean(capabilities?.actions.approveReturn)} /> },
       { id: "daily", label: "Daily overview", content: <PharmacyDailyOverview locationId={locationId} canViewStock={Boolean(capabilities?.actions.viewStock && capabilities?.inventoryMode !== "billing_only")} canViewDrawer={Boolean(capabilities?.actions.viewTill)} onStock={() => setActiveTab("alerts")} onDrawer={() => setActiveTab("till")} onReport={(kind, date) => { setReportSeed({ kind, date }); setActiveTab("reports"); }} /> },

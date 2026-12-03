@@ -1,6 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { zipSync, strToU8 } from "fflate";
-import { readPharmacyImportFile } from "@/lib/pharmacyImportFile";
+import { readPharmacyImportFile, splitCatalogueCsv } from "@/lib/pharmacyImportFile";
+
+it("splits a 4,001-product catalogue deterministically and preserves barcodes and quoted newlines", () => {
+  const header = "sourceId,barcode,name";
+  const rows = Array.from({ length: 4_001 }, (_, index) => `SKU-${index},${String(index).padStart(12, "0")},"Product ""${index}""\npack"`);
+  const csv = [header, ...rows].join("\r\n");
+  const batches = splitCatalogueCsv(csv);
+  expect(batches).toHaveLength(21);
+  expect(splitCatalogueCsv(csv)).toEqual(batches);
+  expect(batches.flatMap(batch => batch.slice(header.length + 2).split("\r\n"))).toEqual(rows);
+  expect(batches.every(batch => new TextEncoder().encode(batch).length <= 512_000)).toBe(true);
+});
 
 function source(sheet = '<row r="1"><c r="A1" t="inlineStr"><is><t>barcode</t></is></c><c r="B1" t="inlineStr"><is><t>price</t></is></c></row><row r="2"><c r="A2" t="s"><v>0</v></c><c r="B2"><v>12.50</v></c></row>', more: Record<string, string> = {}) {
   const files = { "xl/workbook.xml": '<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Products" sheetId="1" r:id="rId1"/></sheets></workbook>',

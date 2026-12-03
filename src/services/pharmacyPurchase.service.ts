@@ -33,6 +33,7 @@ export interface PurchaseLine {
   baseAmountPaise: number; discountPaise: number; gstRateBps: number; hsnCode: string; sellingPricePaise: number; mrpPaise?: number;
 }
 export interface PurchaseProduct {
+  category?: string;
   id: string; name: string; genericName?: string; strength?: string; manufacturer?: string; price: number; hsnCode?: string;
   unitDefinition: { version: number; baseUnit: string; packUnit: string; unitsPerPack: number; outerPackUnit?: string; packsPerOuter?: number };
   identityHash?: string;

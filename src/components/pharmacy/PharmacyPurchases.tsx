@@ -88,6 +88,7 @@ interface PurchaseProps {
   canReceive?: boolean;
   canViewCost?: boolean;
   initialShortbookProduct?: PurchaseProduct;
+  onCreateProduct?: (name: string, onSaved: (savedName: string) => void) => void;
 }
 
 export function PharmacyPurchases(props: PurchaseProps) {
@@ -102,6 +103,7 @@ function PurchaseSession({
   canReceive = false,
   canViewCost = false,
   initialShortbookProduct,
+  onCreateProduct,
 }: PurchaseProps) {
   const actions = capabilities?.actions;
   const canViewIpd = Boolean(actions?.wardSupply && actions.viewSales && actions.viewStock);
@@ -565,6 +567,7 @@ function PurchaseSession({
           seed={draft === "new" ? draftSeed : undefined}
           key={draft === "new" ? "new-draft" : draft.id}
           current={draft === "new" ? undefined : draft}
+          onCreateProduct={onCreateProduct}
           locationId={locationId}
           canManage={canManage}
           onClose={() => {
@@ -1098,6 +1101,7 @@ function DraftForm({
   onSaved,
   onContinue,
   seed,
+  onCreateProduct,
 }: {
   current?: PurchaseDraft;
   locationId: string;
@@ -1106,6 +1110,7 @@ function DraftForm({
   onSaved: () => void;
   onContinue: (result: PurchaseDraft) => void;
   seed?: ShortbookDraftSeed;
+  onCreateProduct?: PurchaseProps["onCreateProduct"];
 }) {
   const [key] = useState(() => crypto.randomUUID());
   const state = useSave(onSaved);
@@ -1116,6 +1121,7 @@ function DraftForm({
   const [selectedParty, setSelectedParty] = useState<PharmacyParty | null>(null);
   const [partySearch, setPartySearch] = useState("");
   const [productSearch, setProductSearch] = useState("");
+  const [productSearchRevision, setProductSearchRevision] = useState(0);
   const [products, setProducts] = useState<Product[]>([]);
   const [productId, setProductId] = useState("");
   const [searchError, setSearchError] = useState("");
@@ -1207,7 +1213,7 @@ function DraftForm({
         });
     }, 250);
     return () => clearTimeout(timer);
-  }, [beginSearch, locationId, productSearch]);
+  }, [beginSearch, locationId, productSearch, productSearchRevision]);
 
   const supplierOptions = [
     ...parties,
@@ -1501,6 +1507,7 @@ function DraftForm({
               locationId={locationId}
               supplierId={supplierId}
               remaining={100 - lines.length}
+              onCreateProduct={onCreateProduct}
               onCancel={() => setImportOpen(false)}
               onApply={rows => {
                 if (rows.length + lines.length > 100 || rows.some(row => !row.line || !row.product || row.error)) return;
@@ -1548,6 +1555,11 @@ function DraftForm({
               <Button size="sm" variant="outline" disabled={!productId || lines.length >= 100} onClick={addProduct}>
                 Add purchase line
               </Button>
+              {onCreateProduct && <Button size="sm" variant="outline" onClick={() => onCreateProduct(productSearch.trim(), savedName => {
+                setProductId("");
+                setProductSearch(savedName.slice(0, 100));
+                setProductSearchRevision(value => value + 1);
+              })}>Create missing product</Button>}
             </div>
           </div>
 

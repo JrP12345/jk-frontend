@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import "@testing-library/jest-dom/vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import BrowseDetailClient, { type LocationDetail } from "../app/browse/[slug]/BrowseDetailClient";
 import api from "../lib/api";
@@ -61,7 +62,7 @@ describe("clinic detail and doctor booking links", () => {
     expect(screen.getAllByText("Consultation fee")).toHaveLength(location.doctors.length);
     expect(screen.queryByText("Check available dates and times")).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Frequently asked questions" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "About", exact: true })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /^About$/ })).not.toBeInTheDocument();
     expect(within(screen.getByRole("navigation", { name: "Facility sections" })).queryByRole("link", { name: "About" })).not.toBeInTheDocument();
   });
 
@@ -70,7 +71,7 @@ describe("clinic detail and doctor booking links", () => {
     render(<ToastProvider><BrowseDetailClient slug="clinic-1" initialLocation={{ ...location, description: "Family care in Surat." }} /></ToastProvider>);
     const navigation = screen.getByRole("navigation", { name: "Facility sections" });
     expect(within(navigation).getByRole("link", { name: "About" })).toHaveAttribute("href", "#facility-about");
-    expect(screen.getByRole("region", { name: "About", exact: true })).toHaveTextContent("Family care in Surat.");
+    expect(screen.getByRole("region", { name: /^About$/ })).toHaveTextContent("Family care in Surat.");
   });
 
   it("keeps contact actions connected and copies the saved address", async () => {
@@ -79,7 +80,7 @@ describe("clinic detail and doctor booking links", () => {
     vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
     try {
       render(<ToastProvider><BrowseDetailClient slug="clinic-1" initialLocation={{ ...location, address: "204, Test Road", phone: "+91 98765 43210", email: "hello@example.test" }} /></ToastProvider>);
-      expect(screen.getByRole("link", { name: "Call", exact: true })).toHaveAttribute("href", "tel:+919876543210");
+      expect(screen.getByRole("link", { name: /^Call$/ })).toHaveAttribute("href", "tel:+919876543210");
       expect(screen.getByRole("link", { name: "hello@example.test" })).toHaveAttribute("href", "mailto:hello@example.test");
       expect(screen.getByRole("link", { name: "WhatsApp" })).toHaveAttribute("href", expect.stringContaining("https://wa.me/919876543210?text="));
       fireEvent.click(screen.getByRole("button", { name: "Copy address" }));

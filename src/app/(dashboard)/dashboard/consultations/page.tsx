@@ -95,17 +95,21 @@ function DetailedConsultationsPage() {
       if (!isConsumer && selectedLocationId) params.set("locationId", selectedLocationId);
       if (statusFilter !== "all") params.set("status", statusFilter);
       if (searchQuery.trim()) params.set("search", searchQuery.trim());
-      const [listResult, summaryResult] = await Promise.allSettled([
-        api.get(`/appointments?${params}`, { signal: request.signal }),
-        isConsumer ? Promise.resolve(null) : api.get(`/analytics/daily-summary?${todayRangeParams()}${selectedLocationId ? `&locationId=${selectedLocationId}` : ""}&includeAppointments=false`, { signal: request.signal }),
-      ]);
+      if (!isConsumer) {
+        void api.get(`/analytics/daily-summary?${todayRangeParams()}${selectedLocationId ? `&locationId=${selectedLocationId}` : ""}&includeAppointments=false`, { signal: request.signal }).then(response => {
+          if (!request.isCurrent()) return;
+          setDailyCounts(response.data?.data || null);
+          setCountsScope(summaryScope);
+          setSummaryError(false);
+        }, () => {
+          if (!request.isCurrent()) return;
+          setDailyCounts(null);
+          setCountsScope(summaryScope);
+          setSummaryError(true);
+        });
+      }
+      const apptsRes = await api.get(`/appointments?${params}`, { signal: request.signal });
       if (!request.isCurrent()) return;
-      const summaryRes = summaryResult.status === "fulfilled" ? summaryResult.value : null;
-      setDailyCounts(summaryRes?.data?.data || null);
-      setCountsScope(summaryScope);
-      setSummaryError(!isConsumer && summaryResult.status === "rejected");
-      if (listResult.status === "rejected") throw listResult.reason;
-      const apptsRes = listResult.value;
       setQueueList(apptsRes.data?.data || []);
       setPages(Number(apptsRes.headers?.["x-total-pages"]) || 1);
     } catch {
@@ -137,7 +141,26 @@ function DetailedConsultationsPage() {
       if (["pending", "confirmed", "checked-in"].includes(item.status)) await api.put(`/appointments/${item.id}/status`, { status: "in-consultation" });
       setArrivalConfirmation(null);
       router.push(`/dashboard/consultations/${item.id}`);
-    } catch (error: any) { toast({ title: "Consultation could not be opened", description: error.response?.data?.message || "Refresh the list before retrying.", variant: "error" }); }
+    } catch (error: any) {
+      setArrivalConfirmation(null);
+      const current = await api.get(`/appointments/${item.id}`).then(
+        response => response.data?.data as OPDQueueAppointment | undefined,
+        () => undefined,
+      );
+      if (current?.status === "in-consultation") {
+        router.push(`/dashboard/consultations/${item.id}`);
+        return;
+      }
+      if (current?.status === "checked-in") {
+        if (statusFilter === "checked-in" && page === 1) void fetchData();
+        setPage(1);
+        setStatusFilter("checked-in");
+        toast({ title: "Patient is checked in", description: "Start the consultation from Waiting.", variant: "warning" });
+      } else {
+        void fetchData();
+        toast({ title: "Consultation could not be opened", description: error.response?.data?.message || "Check the visit’s current status before retrying.", variant: "error" });
+      }
+    }
     finally { setOpeningConsultation(false); }
   }
   const filteredQueue = queueList; // Server filtering applies to every page, including phone/token matches.

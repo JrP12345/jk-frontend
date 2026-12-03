@@ -5,7 +5,7 @@ import { authScopeKey } from "@/lib/authScope";
 import { useAuthStore } from "@/store/authStore";
 import { downloadImport, importError, inspectImport, listImports, pharmacyImportLabels, postImportChunk, previewImport, readImport, type ImportInspection, type ImportView, type PharmacyImportKind } from "@/lib/pharmacyImports";
 import styles from "./PharmacyWorkspace.module.css";
-import { readPharmacyImportFile } from "@/lib/pharmacyImportFile";
+import { readPharmacyImportFile, splitCatalogueCsv } from "@/lib/pharmacyImportFile";
 
 const fieldLabel = (field: string) => ({ sourceId: "Actual source row ID", medicineId: "Existing product ID", partyId: "Existing party ID", sourceDate: "Actual source date (YYYY-MM-DD)",
   baseUnit: "Base unit", packUnit: "Pack unit", unitsPerPack: "Units per pack", packs: "Full packs", looseUnits: "Loose base units", batchNumber: "Printed batch", expiryPrecision: "Printed expiry precision (day/month)",
@@ -22,6 +22,7 @@ function ImportSession({ locationId, allowedKinds, onCommitted }: Props) {
   const [kind, setKind] = useState<PharmacyImportKind>(allowedKinds[0] || "catalogue"), [csv, setCsv] = useState(""), [fileName, setFileName] = useState("");
   const [inspection, setInspection] = useState<ImportInspection | null>(null), [mapping, setMapping] = useState<Record<string, string>>({});
   const [fileVersion, setFileVersion] = useState(0);
+  const [batches, setBatches] = useState<string[]>([]), [batchIndex, setBatchIndex] = useState(0);
   const [sourceReference, setSourceReference] = useState(""), [reviewReference, setReviewReference] = useState("");
   const [view, setView] = useState<ImportView | null>(null), [confirmed, setConfirmed] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [history, setHistory] = useState<Awaited<ReturnType<typeof listImports>>>({ items: [], nextCursor: null });
@@ -42,15 +43,17 @@ function ImportSession({ locationId, allowedKinds, onCommitted }: Props) {
     catch (failure) { const message = await importError(failure); if (current()) setError(message); }
     finally { lock.current = false; if (current()) setBusy(false); }
   }
-  function newFile() { setView(null); setConfirmed(false); setCsv(""); setFileName(""); setInspection(null); setMapping({}); setError(""); setFileVersion(value => value + 1); }
+  function newFile() { setBatches([]); setBatchIndex(0); setView(null); setConfirmed(false); setCsv(""); setFileName(""); setInspection(null); setMapping({}); setError(""); setFileVersion(value => value + 1); }
   async function chooseFile(file: File | undefined) {
     if (!file) return;
     await perform(async signal => {
       setCsv(""); setFileName(""); setInspection(null); setMapping({}); setView(null); setConfirmed(false);
-      const text = await readPharmacyImportFile(file);
+      setBatches([]); setBatchIndex(0);
+      const text = await readPharmacyImportFile(file, kind === "catalogue");
+      const parts = kind === "catalogue" ? splitCatalogueCsv(text) : [text];
       if (!current()) return;
-      const result = await inspectImport(locationId, kind, text, signal);
-      if (current()) { setCsv(text); setFileName(file.name); setInspection(result); setMapping(Object.fromEntries(result.fields.filter(field => result.headers.includes(field)).map(field => [field, field]))); setView(null); setConfirmed(false); }
+      const result = await inspectImport(locationId, kind, parts[0], signal);
+      if (current()) { setBatches(parts); setCsv(parts[0]); setFileName(file.name); setInspection(result); setMapping(Object.fromEntries(result.fields.filter(field => result.headers.includes(field)).map(field => [field, field]))); setView(null); setConfirmed(false); }
     });
   }
   async function preview(event: React.FormEvent) {
@@ -60,16 +63,24 @@ function ImportSession({ locationId, allowedKinds, onCommitted }: Props) {
       if (current()) { setView(result); setConfirmed(false); }
     });
   }
-  async function open(id: string) {
-    await perform(async signal => { const result = await readImport(locationId, id, signal); if (current()) { setView(result); setKind(result.kind); setConfirmed(false); } });
+  async function open(id: string, keepFile = false) {
+    await perform(async signal => { const result = await readImport(locationId, id, signal); if (current()) { if (!keepFile) newFile(); setView(result); setKind(result.kind); setConfirmed(false); } });
   }
-  async function check() { if (view) await open(view.id); }
-  async function post() {
+  async function check() { if (view) await open(view.id, true); }
+  async function post(all = false) {
     if (!view || !confirmed) return;
-    const sourceKeys = view.units.filter(unit => ["unprocessed", "failed"].includes(unit.status)).slice(0, 10).map(unit => unit.sourceKey);
+    const sourceKeys = [...view.units.filter(unit => unit.status === "unprocessed"), ...view.units.filter(unit => unit.status === "failed")].slice(0, 10).map(unit => unit.sourceKey);
     await perform(async signal => {
-      const result = await postImportChunk(view, sourceKeys, signal);
-      if (current()) { setView(result); onCommitted(); }
+      let result = await postImportChunk(view, sourceKeys, signal);
+      if (current()) setView(result);
+      while (all && current() && !signal.aborted && result.counts.unprocessed > 0) {
+        const next = result.units.filter(unit => unit.status === "unprocessed").slice(0, 10).map(unit => unit.sourceKey);
+        const remaining = result.counts.unprocessed;
+        result = await postImportChunk(result, next, signal);
+        if (current()) setView(result);
+        if (result.counts.unprocessed >= remaining) break;
+      }
+      if (current()) onCommitted();
     });
   }
   async function download() {
@@ -84,7 +95,8 @@ function ImportSession({ locationId, allowedKinds, onCommitted }: Props) {
   if (!allowedKinds.length) return <p>Current import source permissions are required.</p>;
   const pending = view?.units.filter(unit => ["unprocessed", "failed"].includes(unit.status)).length || 0;
   return <section aria-label="Reviewed pharmacy CSV import" className="space-y-4">
-    <p className="text-sm text-text-secondary">Import up to 200 actual source rows. Catalogue creates empty products; opening stock requires explicit existing product IDs and units. Opening dues require existing party IDs and real dated evidence. Supply, tax and stock history are never inferred from an old sale bill.</p>
+    <p className="text-sm text-text-secondary">Catalogue files can contain up to 10,000 rows, reviewed in batches of up to 200. Opening stock and dues accept up to 200 rows per file. Catalogue products start with zero stock.</p>
+    {batches.length > 1 && <p role="status">Catalogue batch {batchIndex + 1} of {batches.length}. Source line numbers are relative to this batch.</p>}
     {kind === "catalogue" && !view && <div className="space-y-2 text-sm">
       <p>Start with your pharmacy export or a supplier list you have permission to use. No external catalogue subscription is needed for your own products.</p>
       <a className="font-medium text-accent underline" href="/templates/pharmacy-products.csv" download>Download blank product CSV template</a>
@@ -94,7 +106,7 @@ function ImportSession({ locationId, allowedKinds, onCommitted }: Props) {
     {!view ? <form onSubmit={preview} className="space-y-4"><fieldset disabled={busy} className="space-y-4">
       <Select label="Import kind" value={kind} onChange={event => { setKind(event.target.value as PharmacyImportKind); newFile(); }} options={allowedKinds.map(value => ({ value, label: pharmacyImportLabels[value] }))} />
       <Input label="Source CSV or values-only Excel" type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" key={`${kind}:${fileVersion}`} onChange={event => { void chooseFile(event.target.files?.[0]); }} />
-      {fileName && <p>{fileName}: {inspection?.rowCount} source rows.</p>}
+      {fileName && <p>{fileName}{batches.length === 1 ? `: ${inspection?.rowCount} source rows.` : ""}</p>}
       <Input label="Actual source/count reference *" value={sourceReference} maxLength={50} onChange={event => setSourceReference(event.target.value)} required />
       <Input label="Source review reference *" value={reviewReference} maxLength={200} onChange={event => setReviewReference(event.target.value)} required />
       {inspection && <div className={styles.fieldGrid}>{inspection.fields.map(field => <Select key={field} label={`${fieldLabel(field)}${inspection.optionalFields.includes(field) ? " (optional)" : " *"}`} value={mapping[field] || ""}
@@ -111,6 +123,10 @@ function ImportSession({ locationId, allowedKinds, onCommitted }: Props) {
       })}</tbody></table></div>
       {pending > 0 && <Checkbox label={view.kind === "catalogue" ? "I confirm the product identities, pack conversions and selling prices match my source. Add products with zero stock." : "I confirm these valid sources match the reviewed physical stock or actual opening dues. Post only valid source units."} checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.target.checked)} />}
       <div className={styles.actions}><Button disabled={busy || !confirmed || !pending} loading={busy} onClick={() => { void post(); }}>Post next {Math.min(10, pending)} source units</Button>
+        {view.kind === "catalogue" && view.counts.unprocessed > 10 && <Button variant="outline" disabled={busy || !confirmed} onClick={() => { void post(true); }}>Post reviewed batch</Button>}
+        {batchIndex + 1 < batches.length && <Button variant="outline" disabled={busy || view.counts.unprocessed > 0} onClick={() => {
+          setCsv(batches[batchIndex + 1]); setBatchIndex(batchIndex + 1); setView(null); setConfirmed(false); setError("");
+        }}>Review next batch</Button>}
         <Button variant="outline" disabled={busy} onClick={() => { void check(); }}>Check saved import</Button><Button variant="outline" disabled={busy} onClick={() => { void download(); }}>Download reconciliation CSV</Button></div>
       <p className="text-sm text-text-secondary">After a connection failure, check this saved import before retrying. Posted source facts cannot be overwritten by changing the file, mapping or review reference. Use the existing reviewed stock/credit correction workflow for a posted error.</p>
     </div>}

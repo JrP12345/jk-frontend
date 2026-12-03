@@ -29,15 +29,16 @@ interface Props {
   remaining: number;
   onApply: (rows: PurchaseCsvRow[]) => void;
   onCancel: () => void;
+  onCreateProduct?: (name: string, onSaved: (savedName: string) => void) => void;
 }
 
 const message = (error: unknown) =>
   (error as { response?: { data?: { message?: string } } })?.response?.data?.message ||
   (error instanceof Error ? error.message : "CSV could not be checked. Retry the preview.");
 
-const label = (product: PurchaseProduct) => [product.name, product.strength, product.manufacturer].filter(Boolean).join(" · ");
+const label = (product: PurchaseProduct) => [product.name, product.strength, product.manufacturer, product.category].filter(Boolean).join(" · ");
 
-export function PharmacyPurchaseCsv({ locationId, supplierId, remaining, onApply, onCancel }: Props) {
+export function PharmacyPurchaseCsv({ locationId, supplierId, remaining, onApply, onCancel, onCreateProduct }: Props) {
   const mobile = useMobileViewport();
   const [csv, setCsv] = useState("");
   const [fileName, setFileName] = useState("");
@@ -484,6 +485,18 @@ export function PharmacyPurchaseCsv({ locationId, supplierId, remaining, onApply
                       <Button size="xs" variant="outline" disabled={busy} onClick={() => setDiscover(true)}>
                         Missing product? Find in catalogue
                       </Button>
+                    )}
+                    {onCreateProduct && (
+                      <Button size="xs" variant="outline" disabled={busy} onClick={() => {
+                        const name = search.trim() || active;
+                        onCreateProduct(name, savedName => {
+                          invalidate();
+                          setProductId("");
+                          setCursor(undefined);
+                          setSearch(savedName.slice(0, 100));
+                          setSearchAttempt(value => value + 1);
+                        });
+                      }}>Create missing product</Button>
                     )}
                     {cursor && (
                       <Button
