@@ -28,6 +28,7 @@ import { purchaseReceivingPlan } from "@/lib/pharmacyReceiving";
 import type { ShortbookDraftSeed } from "@/lib/pharmacyShortbook";
 import { purchaseSeedFromOrder } from "@/lib/pharmacyPurchaseOrders";
 import api from "@/lib/api";
+import { apiErrorMessage } from "@/lib/apiError";
 import { money } from "./pharmacyWorkspace";
 import { PharmacyPackQuantity } from "./PharmacyPackQuantity";
 import { PharmacyPurchaseOperations } from "./PharmacyPurchaseOperations";
@@ -43,9 +44,7 @@ import { PharmacyIpdPanel } from "./PharmacyIpdPanel";
 import { PharmacySpecialtyPanel } from "./PharmacySpecialtyPanel";
 import { PharmacyConsignmentB2bPanel } from "./PharmacyConsignmentB2bPanel";
 
-const errorMessage = (error: unknown) =>
-  (error as { response?: { data?: { message?: string } } })?.response?.data?.message ||
-  (error instanceof Error ? error.message : "Reload the record before retrying.");
+const errorMessage = (error: unknown) => apiErrorMessage(error, "Reload the record before retrying.");
 
 function useSave(onSaved: () => void) {
   const [busy, setBusy] = useState(false);

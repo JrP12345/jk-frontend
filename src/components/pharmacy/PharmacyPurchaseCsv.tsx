@@ -19,6 +19,7 @@ import { authScopeKey } from "@/lib/authScope";
 import { purchasePage, type PurchaseProduct } from "@/services/pharmacyPurchase.service";
 import { hasAnyPermission } from "@/lib/permissions";
 import { readPharmacyImportFile } from "@/lib/pharmacyImportFile";
+import { apiErrorMessage } from "@/lib/apiError";
 import { money } from "./pharmacyWorkspace";
 import { PharmacyCatalogueDiscovery } from "./PharmacyCatalogueDiscovery";
 import { PharmacyInvoiceExtraction } from "./PharmacyInvoiceExtraction";
@@ -32,9 +33,7 @@ interface Props {
   onCreateProduct?: (name: string, onSaved: (savedName: string) => void) => void;
 }
 
-const message = (error: unknown) =>
-  (error as { response?: { data?: { message?: string } } })?.response?.data?.message ||
-  (error instanceof Error ? error.message : "CSV could not be checked. Retry the preview.");
+const message = (error: unknown) => apiErrorMessage(error, "CSV could not be checked. Retry the preview.");
 
 const label = (product: PurchaseProduct) => [product.name, product.strength, product.manufacturer, product.category].filter(Boolean).join(" · ");
 

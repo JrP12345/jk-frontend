@@ -8,7 +8,7 @@ export function isRootUser(user: Pick<User, "role"> | null | undefined): boolean
   return user?.role === "root";
 }
 
-export function isPrivilegedUser(user: Pick<User, "role"> | null | undefined): boolean {
+function isPrivilegedUser(user: Pick<User, "role"> | null | undefined): boolean {
   return isPrivilegedRole(user?.role);
 }
 

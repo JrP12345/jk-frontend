@@ -17,7 +17,7 @@ export function OrganizationSetupRequest({ planKey }: { planKey: string }) {
   const [submitted, setSubmitted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const requestKey = useRef<string | null>(null);
+  const request = useRef<{ key: string; planSlug: string } | null>(null);
   const inFlight = useRef(false);
   const [form, setForm] = useState({ organization: "", city: "", name: "", email: "" });
   useEffect(() => {
@@ -26,19 +26,19 @@ export function OrganizationSetupRequest({ planKey }: { planKey: string }) {
     billingService.getPlans().then(data => {
       if (!current) return;
       setPlans(data || []);
-      setPlanSlug(data.find(plan => plan.slug === planKey || plan.id === planKey)?.slug || "");
+      if (!request.current) setPlanSlug(data.find(plan => plan.slug === planKey || plan.id === planKey)?.slug || "");
     }).catch(() => { if (current) setFailed(true); }).finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
   }, [planKey, attempt]);
   const plan = plans.find(item => item.slug === planSlug);
-  const update = (field: keyof typeof form, value: string) => { setForm(previous => ({ ...previous, [field]: value })); requestKey.current = null; setSubmitError(null); };
+  const update = (field: keyof typeof form, value: string) => { setForm(previous => ({ ...previous, [field]: value })); request.current = null; setSubmitError(null); };
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (inFlight.current || submitted) return;
     inFlight.current = true; setSubmitting(true); setSubmitError(null);
-    requestKey.current ||= crypto.randomUUID();
+    request.current ||= { key: crypto.randomUUID(), planSlug };
     try {
-      await api.post("/public/setup-requests", { ...Object.fromEntries(Object.entries(form).map(([key, value]) => [key, value.trim()])), planSlug, requestKey: requestKey.current });
+      await api.post("/public/setup-requests", { ...Object.fromEntries(Object.entries(form).map(([key, value]) => [key, value.trim()])), planSlug: request.current.planSlug, requestKey: request.current.key });
       setSubmitted(true);
     } catch (error: unknown) {
       setSubmitError((error as { response?: { data?: { message?: string } } })?.response?.data?.message || "Your request could not be submitted. Please try again.");
@@ -55,10 +55,10 @@ export function OrganizationSetupRequest({ planKey }: { planKey: string }) {
           <Input size="lg" label="Organization name" required maxLength={200} autoComplete="organization" value={form.organization} onChange={event => update("organization", event.target.value)} />
           <Input size="lg" label="City" required maxLength={100} autoComplete="address-level2" value={form.city} onChange={event => update("city", event.target.value)} />
           <div className="grid gap-4 sm:grid-cols-2"><Input size="lg" label="Contact name" required maxLength={100} autoComplete="name" value={form.name} onChange={event => update("name", event.target.value)} /><Input size="lg" label="Contact email" type="email" required maxLength={254} autoComplete="email" value={form.email} onChange={event => update("email", event.target.value)} /></div>
-          {loading ? <LoadingState label="Loading plans"><Skeleton height="4rem" /></LoadingState> : <Select size="lg" label="Requested plan" value={planSlug} onChange={event => { setPlanSlug(event.target.value); requestKey.current = null; setSubmitError(null); }} options={[{ value: "", label: "Help me choose a plan" }, ...plans.map(item => ({ value: item.slug, label: item.name }))]} />}
+          {loading ? <LoadingState label="Loading plans"><Skeleton height="4rem" /></LoadingState> : <Select size="lg" label="Requested plan" value={planSlug} onChange={event => { setPlanSlug(event.target.value); request.current = null; setSubmitError(null); }} options={[{ value: "", label: "Help me choose a plan" }, ...plans.map(item => ({ value: item.slug, label: item.name }))]} />}
           {plan && <p className="text-sm text-text-muted">{plan.trialDays > 0 ? `The configured plan trial is ${plan.trialDays} days. The team will confirm your terms during setup.` : "The team will confirm activation and trial terms during setup."}</p>}
           {submitError && <Alert variant="error" title="Request not submitted">{submitError}</Alert>}
-          <Button type="submit" size="lg" fullWidth disabled={loading} loading={submitting}>Submit setup request</Button>
+          <Button type="submit" size="lg" fullWidth loading={submitting}>{loading && planKey && !planSlug ? "Submit without a plan" : "Submit setup request"}</Button>
           </fieldset>
         </form>}
         {submitted && <section aria-label="Setup request received" role="status" className="rounded-xl bg-surface-alt p-5 space-y-3">

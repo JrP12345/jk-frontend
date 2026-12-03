@@ -6,11 +6,11 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useAuthStore } from "@/store/authStore";
 import api from "@/lib/api";
 import { facilityTypeOptions } from "@/lib/facility";
+import { EMAIL_REGEX } from "@/lib/validation";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter, Input, Select, Button, useToast, Stepper, ModeSwitcher, EkavyuLogo, Badge, Spinner, Checkbox, cn } from "@/components/ui";
 import { Eye, EyeOff, RefreshCw, ArrowLeft } from "lucide-react";
 import { OrganizationSetupRequest } from "@/components/organization/OrganizationSetupRequest";
 
-const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 const PHONE_REGEX = /^[0-9+\s-]{8,15}$/;
 
 const STEPS = [

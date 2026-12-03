@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { useAuthStore } from "@/store/authStore";
 import { canViewAnalytics } from "@/lib/permissions";
+import { formatCurrency } from "@/lib/currency";
 import { Alert, Card, CardHeader, CardTitle, CardContent, Button, Table, useToast, Badge, StatCard, SkeletonCard, SkeletonTable, ChartContainer, DonutChart, ProgressBar } from "@/components/ui";
 import { RotateCw, IndianRupee, AlertCircle, Building2, Boxes } from "lucide-react";
 
@@ -158,13 +159,13 @@ export default function AnalyticsPage() {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
         <StatCard
           label="Total Collections"
-          value={`₹${overall.totalRevenue.toLocaleString("en-IN")}`}
+          value={formatCurrency(overall.totalRevenue)}
           description="Cumulative collected revenue"
           icon={<IndianRupee className="w-5 h-5 text-text-secondary" />}
         />
         <StatCard
           label="Outstanding Billings"
-          value={`₹${overall.outstandingBilling.toLocaleString("en-IN")}`}
+          value={formatCurrency(overall.outstandingBilling)}
           description="Unpaid patient balances"
           icon={<AlertCircle className="w-5 h-5 text-text-secondary" />}
         />
@@ -216,13 +217,13 @@ export default function AnalyticsPage() {
                     header: "Revenue Collections",
                     key: "revenue",
                     sortable: true,
-                    render: (row: LocationPerformance) => <span className="text-success-text font-bold">₹{row.revenue.toLocaleString()}</span>
+                    render: (row: LocationPerformance) => <span className="text-success-text font-bold">{formatCurrency(row.revenue)}</span>
                   },
                   {
                     header: "Outstanding Balance",
                     key: "outstanding",
                     sortable: true,
-                    render: (row: LocationPerformance) => <span className="text-danger-text font-semibold">₹{row.outstanding.toLocaleString()}</span>
+                    render: (row: LocationPerformance) => <span className="text-danger-text font-semibold">{formatCurrency(row.outstanding)}</span>
                   }
                 ]}
                 data={locationsPerformance}
@@ -245,13 +246,13 @@ export default function AnalyticsPage() {
                       <div>
                         <span className="text-text-muted text-[10px] uppercase font-bold block">Collections</span>
                         <span className="font-bold text-sm text-success-text dark:text-success-text mt-0.5 block">
-                          ₹{row.revenue.toLocaleString("en-IN")}
+                          {formatCurrency(row.revenue)}
                         </span>
                       </div>
                       <div>
                         <span className="text-text-muted text-[10px] uppercase font-bold block">Outstanding</span>
                         <span className="font-bold text-sm text-danger-text mt-0.5 block">
-                          ₹{row.outstanding.toLocaleString("en-IN")}
+                          {formatCurrency(row.outstanding)}
                         </span>
                       </div>
                     </div>

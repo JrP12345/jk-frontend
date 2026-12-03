@@ -52,7 +52,7 @@ export function setHapticsEnabled(enabled: boolean): void {
 }
 
 /** Skips desktop mouse clicks while allowing touch, pen, and synthetic click events. */
-export function isTouchClickEvent(event?: { nativeEvent?: Event }): boolean {
+function isTouchClickEvent(event?: { nativeEvent?: Event }): boolean {
   const native = event?.nativeEvent as { pointerType?: unknown } | undefined;
   return !(native && typeof native.pointerType === "string" && native.pointerType === "mouse");
 }

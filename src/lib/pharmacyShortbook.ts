@@ -1,4 +1,5 @@
 import api from "./api";
+import { apiErrorMessage } from "./apiError";
 import type { PurchaseProduct } from "@/services/pharmacyPurchase.service";
 
 export type ShortbookEntry = { id: string; medicineId: string; quantity: number; unitVersion: number; note: string; status: "open" | "resolved"; revision: number; updatedAt: string;
@@ -14,4 +15,4 @@ export async function saveShortbook(locationId: string, medicineId: string, inpu
   const response = await api.put(`/pharmacy/shortbook/${encodeURIComponent(medicineId)}`, { locationId, ...input }), value = response.data?.data;
   if (!value?.id || value.revision !== input.expectedRevision + 1) throw new Error("Shortbook save could not be confirmed. Reload this entry before editing it.");
 }
-export const shortbookError = (failure: unknown) => (failure as { response?: { data?: { message?: string } } })?.response?.data?.message || (failure instanceof Error ? failure.message : "Shortbook could not be loaded.");
+export const shortbookError = (failure: unknown) => apiErrorMessage(failure, "Shortbook could not be loaded.");

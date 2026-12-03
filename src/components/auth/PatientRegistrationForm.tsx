@@ -10,9 +10,8 @@ import { detectPatientOtpTarget } from "@/lib/patientLogin";
 import AuthPageShell from "@/components/auth/AuthPageShell";
 import auth from "@/components/auth/AuthPageShell.module.css";
 import { NavigationPending } from "@/components/ui/RouteProgress";
+import { EMAIL_REGEX } from "@/lib/validation";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter, Input, Button, Select, useToast, DatePicker } from "@/components/ui";
-
-const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 
 export default function PatientRegistrationForm({ onSignIn }: { onSignIn?: () => void }) {
   const router = useRouter();

@@ -8,11 +8,14 @@ import { useLatestRead } from "@/hooks/useLatestRead";
 import { readParty, type PharmacyParty } from "@/services/pharmacyPurchase.service";
 import { readCounterInvoice, submitPharmacyCollection, type CollectionInput, type CounterInvoice, type InvoiceSummary } from "@/lib/pharmacyCollections";
 import api from "@/lib/api";
+import { apiErrorMessage } from "@/lib/apiError";
 import { readPharmacyIssuer, type PharmacyIssuerProfile } from "@/lib/pharmacyIssuer";
 import { looksLikeExactBarcode, normalizeBarcodeInput } from "@/lib/pharmacyBarcode";
 import { prepareCounterCollection, type PaymentPart } from "@/lib/pharmacyPayment";
 import { parseReceiptPaise } from "@/lib/pharmacyStockReceipts";
 import {
+  applyWholesaleSchemeOption,
+  buildWholesaleSchemeFields,
   computeLocalWholesalePreview,
   diagnoseLocalWholesaleLines,
   recoverWholesaleInvoice,
@@ -22,6 +25,7 @@ import {
   resolveSchemeFreeUnits,
   searchWholesaleCustomers,
   searchWholesaleProducts,
+  serializeWholesaleSchemeOption,
   submitWholesaleInvoice,
   WHOLESALE_SCHEME_PRESETS,
   type LocalWholesaleDraftLine,
@@ -33,7 +37,6 @@ import {
   type WholesaleProduct,
   type WholesaleQuoteInput,
   type WholesaleQuoteResult,
-  type WholesaleSchemeInput,
 } from "@/lib/pharmacyWholesale";
 import { fetchWholesaleInvoicePdfBlob, isWholesaleB2BInvoice, triggerBlobDownload } from "@/lib/pharmacyWholesaleInvoice";
 import { useAuthStore } from "@/store/authStore";
@@ -65,9 +68,7 @@ interface Props {
 }
 
 const inr = (paise: number) => money(paise / 100);
-const errText = (err: unknown, fallback: string) =>
-  (err as { response?: { data?: { message?: string } } })?.response?.data?.message ||
-  (err instanceof Error ? err.message : fallback);
+const errText = (err: unknown, fallback: string) => apiErrorMessage(err, fallback);
 
 function savedPendingKey(storageKey: string): string | null {
   try {
@@ -76,93 +77,6 @@ function savedPendingKey(storageKey: string): string | null {
   } catch {
     return null;
   }
-}
-
-function serializeSchemeOption(line: LocalWholesaleDraftLine): string {
-  const s = line.scheme;
-  if (!s || s.mode === "none") return "";
-  if (s.mode === "manual") return "manual";
-  if (s.mode === "preset") return `preset:${s.buyQuantity}:${s.freeQuantity}`;
-  if (s.mode === "configured") {
-    const list = line.product.wholesalePricing.schemes || [];
-    const idx = list.findIndex(
-      item =>
-        item.active !== false &&
-        item.buyQuantity === s.buyQuantity &&
-        item.freeQuantity === s.freeQuantity &&
-        (item.unit || "base") === (s.unit || "base") &&
-        (!s.label || item.label.toLowerCase() === s.label.toLowerCase()),
-    );
-    return idx >= 0 ? `configured:${idx}` : "";
-  }
-  return "";
-}
-
-function applySchemeOption(line: LocalWholesaleDraftLine, value: string): Partial<LocalWholesaleDraftLine> {
-  if (!value) {
-    return { scheme: undefined, freePacks: 0, freeLooseUnits: 0, batchAllocations: undefined };
-  }
-  if (value === "manual") {
-    return {
-      scheme: { mode: "manual" },
-      freePacks: line.freePacks ?? 0,
-      freeLooseUnits: line.freeLooseUnits ?? 0,
-      batchAllocations: undefined,
-    };
-  }
-  if (value.startsWith("preset:")) {
-    const [, rawBuy, rawFree] = value.split(":");
-    const buyQuantity = Number(rawBuy);
-    const freeQuantity = Number(rawFree);
-    return {
-      scheme: {
-        mode: "preset",
-        label: `${buyQuantity}+${freeQuantity}`,
-        buyQuantity,
-        freeQuantity,
-        unit: line.scheme?.mode === "preset" ? (line.scheme.unit || "base") : "base",
-      },
-      freePacks: undefined,
-      freeLooseUnits: undefined,
-      batchAllocations: undefined,
-    };
-  }
-  if (value.startsWith("configured:")) {
-    const idx = Number(value.slice("configured:".length));
-    const match = (line.product.wholesalePricing.schemes || [])[idx];
-    if (!match) return { scheme: undefined, freePacks: 0, freeLooseUnits: 0, batchAllocations: undefined };
-    return {
-      scheme: {
-        mode: "configured",
-        label: match.label,
-        buyQuantity: match.buyQuantity,
-        freeQuantity: match.freeQuantity,
-        unit: match.unit || "base",
-      },
-      freePacks: undefined,
-      freeLooseUnits: undefined,
-      batchAllocations: undefined,
-    };
-  }
-  return {};
-}
-
-function buildSchemeLineFields(line: LocalWholesaleDraftLine): {
-  freePacks?: number;
-  freeLooseUnits?: number;
-  scheme?: WholesaleSchemeInput;
-} {
-  if (line.scheme?.mode === "configured" || line.scheme?.mode === "preset") {
-    return { scheme: line.scheme };
-  }
-  if (line.scheme?.mode === "manual" || (line.freePacks ?? 0) > 0 || (line.freeLooseUnits ?? 0) > 0) {
-    return {
-      freePacks: line.freePacks ?? 0,
-      freeLooseUnits: line.freeLooseUnits ?? 0,
-      scheme: { mode: "manual", ...(line.scheme?.label ? { label: line.scheme.label } : {}) },
-    };
-  }
-  return {};
 }
 
 export function PharmacyWholesaleSale({
@@ -690,7 +604,7 @@ export function PharmacyWholesaleSale({
         expectedUnitVersion: line.product.unitDefinition?.version || 1,
         packs: line.packs,
         looseUnits: line.looseUnits,
-        ...buildSchemeLineFields(line),
+        ...buildWholesaleSchemeFields(line),
         ...(line.batchAllocations?.length ? { batchAllocations: line.batchAllocations } : {}),
         priceBasis: line.priceBasis,
         ...(line.priceBasis === "manual" ? { manualUnitPricePaise: line.manualUnitPricePaise ?? 0, rateUnit: line.rateUnit } : {}),
@@ -814,7 +728,7 @@ export function PharmacyWholesaleSale({
         expectedStockRevision: line.product.stockRevision ?? 0,
         packs: line.packs,
         looseUnits: line.looseUnits,
-        ...buildSchemeLineFields(line),
+        ...buildWholesaleSchemeFields(line),
         ...(line.batchAllocations?.length ? { batchAllocations: line.batchAllocations } : {}),
         priceBasis: line.priceBasis,
         ...(line.priceBasis === "manual" ? { manualUnitPricePaise: line.manualUnitPricePaise ?? 0, rateUnit: line.rateUnit } : {}),
@@ -1512,10 +1426,10 @@ export function PharmacyWholesaleSale({
                                 <Select
                                   size="sm"
                                   label="Trade scheme"
-                                  value={serializeSchemeOption(line)}
+                                  value={serializeWholesaleSchemeOption(line)}
                                   onChange={e => {
                                     invalidateQuote();
-                                    const patch = applySchemeOption(line, e.target.value);
+                                    const patch = applyWholesaleSchemeOption(line, e.target.value, { clearBatchAllocations: true });
                                     setLines(prev => prev.map(r => (r.lineId === line.lineId ? { ...r, ...patch } : r)));
                                   }}
                                   options={schemeOptions}

@@ -5,6 +5,7 @@ import { Badge, Button, Spinner } from "@/components/ui";
 
 import Modal from "@/components/queue/QueueDialog";
 import { locationDateKey } from "@/lib/locationTime";
+import { localDateKey } from "@/lib/date";
 import { patientName, patientPhone } from "@/lib/locationWorkflow";
 import styles from "./AppointmentCalendarView.module.css";
 
@@ -44,12 +45,6 @@ export function AppointmentCalendarView({ appointments, onSelectAppointment, onR
   const [viewMode, setViewMode] = useState<"day" | "week" | "month">(() => typeof window !== "undefined" && window.matchMedia("(max-width: 639px)").matches ? "day" : "week");
   const [currentDate, setCurrentDate] = useState<Date>(() => initialDate && /^\d{4}-\d{2}-\d{2}$/.test(initialDate) ? new Date(initialDate + "T12:00:00") : new Date());
   const [selectedAppt, setSelectedAppt] = useState<AppointmentItem | null>(null);
-  const getLocalDateKey = (d: Date) => {
-    const year = d.getFullYear();
-    const month = String(d.getMonth() + 1).padStart(2, "0");
-    const day = String(d.getDate()).padStart(2, "0");
-    return `${year}-${month}-${day}`;
-  };
 
   const rangeCallback = useRef(onRangeChange);
   useEffect(() => { rangeCallback.current = onRangeChange; }, [onRangeChange]);
@@ -57,14 +52,14 @@ export function AppointmentCalendarView({ appointments, onSelectAppointment, onR
     const start = new Date(currentDate), end = new Date(currentDate);
     if (viewMode === "week") { start.setDate(start.getDate() - (start.getDay() + 6) % 7); end.setTime(start.getTime()); end.setDate(end.getDate() + 6); }
     else if (viewMode === "month") { start.setDate(1); end.setMonth(end.getMonth() + 1, 0); }
-    rangeCallback.current?.(getLocalDateKey(start), getLocalDateKey(end));
+    rangeCallback.current?.(localDateKey(start), localDateKey(end));
   }, [currentDate, viewMode]);
 
   // Group appointments by YYYY-MM-DD in local time
   const appointmentsByDate: Record<string, AppointmentItem[]> = {};
   [...appointments].sort((a, b) => Date.parse(a.appointmentTime) - Date.parse(b.appointmentTime)).forEach((appt) => {
     if (!appt.appointmentTime) return;
-    const dateKey = timeZone ? locationDateKey(new Date(appt.appointmentTime), timeZone) : getLocalDateKey(new Date(appt.appointmentTime));
+    const dateKey = timeZone ? locationDateKey(new Date(appt.appointmentTime), timeZone) : localDateKey(new Date(appt.appointmentTime));
     if (!appointmentsByDate[dateKey]) appointmentsByDate[dateKey] = [];
     appointmentsByDate[dateKey].push(appt);
   });
@@ -154,15 +149,15 @@ export function AppointmentCalendarView({ appointments, onSelectAppointment, onR
               {currentDate.toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric", year: "numeric" })}
             </h3>
             <span className="text-xs text-text-muted">
-              {loading ? "Loading..." : (appointmentsByDate[getLocalDateKey(currentDate)] || []).length + " visits"}
+              {loading ? "Loading..." : (appointmentsByDate[localDateKey(currentDate)] || []).length + " visits"}
             </span>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {(appointmentsByDate[getLocalDateKey(currentDate)] || []).length === 0 ? (
+            {(appointmentsByDate[localDateKey(currentDate)] || []).length === 0 ? (
               <p className="text-xs text-text-muted italic py-8 col-span-full text-center">{loading ? "Loading appointments..." : "No appointments scheduled for this day."}</p>
             ) : (
-              (appointmentsByDate[getLocalDateKey(currentDate)] || []).map((appt) => (
+              (appointmentsByDate[localDateKey(currentDate)] || []).map((appt) => (
                 <button
                   type="button"
                   key={appt.id}
@@ -193,8 +188,8 @@ export function AppointmentCalendarView({ appointments, onSelectAppointment, onR
       {viewMode === "week" && (
         <div className="grid grid-cols-1 sm:grid-cols-2 min-[1280px]:grid-cols-7 gap-2">
           {weekDates.map((d) => {
-            const dateStr = getLocalDateKey(d);
-            const isToday = getLocalDateKey(new Date()) === dateStr;
+            const dateStr = localDateKey(d);
+            const isToday = localDateKey(new Date()) === dateStr;
             const dayAppts = appointmentsByDate[dateStr] || [];
 
             return (
@@ -257,8 +252,8 @@ export function AppointmentCalendarView({ appointments, onSelectAppointment, onR
           {Array.from({ length: new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 0).getDate() }).map((_, idx) => {
             const dayNum = idx + 1;
             const d = new Date(currentDate.getFullYear(), currentDate.getMonth(), dayNum);
-            const dateStr = getLocalDateKey(d);
-            const isToday = getLocalDateKey(new Date()) === dateStr;
+            const dateStr = localDateKey(d);
+            const isToday = localDateKey(new Date()) === dateStr;
             const dayAppts = appointmentsByDate[dateStr] || [];
 
             return (

@@ -5,6 +5,7 @@ import { ChevronDown, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { Alert, Badge, Button, DatePicker, Input, Select } from "@/components/ui";
 import Modal from "@/components/queue/QueueDialog";
 import api from "@/lib/api";
+import { apiErrorMessage } from "@/lib/apiError";
 import { authScopeKey } from "@/lib/authScope";
 import { useAuthStore } from "@/store/authStore";
 import { parseReceiptPaise } from "@/lib/pharmacyStockReceipts";
@@ -35,9 +36,7 @@ type Receipt = {
   }>;
 };
 
-const message = (error: unknown) =>
-  (error as { response?: { data?: { message?: string } } })?.response?.data?.message ||
-  (error instanceof Error ? error.message : "Outcome could not be confirmed. Keep the same reference.");
+const message = (error: unknown) => apiErrorMessage(error, "Outcome could not be confirmed. Keep the same reference.");
 
 function stored(key: string): Pending | null {
   const raw = sessionStorage.getItem(key);

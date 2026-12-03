@@ -15,10 +15,9 @@ import { workspaceEntryPath } from "@/lib/workspaceEntry";
 import { detectPatientOtpTarget, patientOtpDestination, type PatientOtpTarget } from "@/lib/patientLogin";
 import { COUNTRIES, phoneCountryOptions, type CountryCode } from "@/lib/countries";
 import { NavigationPending } from "@/components/ui/RouteProgress";
+import { EMAIL_REGEX } from "@/lib/validation";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter, Input, Select, Button, Modal, useToast, Tabs } from "@/components/ui";
 import { AlertTriangle, Smartphone, Mail, Lock, KeyRound, Eye, EyeOff, ArrowLeft, ArrowRight, ShieldCheck, CheckCircle2, Clock, RotateCcw } from "lucide-react";
-
-const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 
 export default function LoginForm({ onRegister, initialAudience = "patient" }: { onRegister?: () => void; initialAudience?: "patient" | "staff" }) {
   const [authTab, setAuthTab] = useState<"mobile" | "email">(initialAudience === "staff" ? "email" : "mobile");

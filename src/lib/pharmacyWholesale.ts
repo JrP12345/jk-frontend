@@ -900,3 +900,95 @@ export async function recoverWholesaleInvoice(locationId: string, idempotencyKey
   }
   return result;
 }
+
+export function serializeWholesaleSchemeOption(line: LocalWholesaleDraftLine): string {
+  const s = line.scheme;
+  if (!s || s.mode === "none") return "";
+  if (s.mode === "manual") return "manual";
+  if (s.mode === "preset") return `preset:${s.buyQuantity}:${s.freeQuantity}`;
+  if (s.mode === "configured") {
+    const list = line.product.wholesalePricing.schemes || [];
+    const idx = list.findIndex(
+      item =>
+        item.active !== false &&
+        item.buyQuantity === s.buyQuantity &&
+        item.freeQuantity === s.freeQuantity &&
+        (item.unit || "base") === (s.unit || "base") &&
+        (!s.label || item.label.toLowerCase() === s.label.toLowerCase()),
+    );
+    return idx >= 0 ? `configured:${idx}` : "";
+  }
+  return "";
+}
+
+export function applyWholesaleSchemeOption(
+  line: LocalWholesaleDraftLine,
+  value: string,
+  options?: { clearBatchAllocations?: boolean },
+): Partial<LocalWholesaleDraftLine> {
+  const batchPatch = options?.clearBatchAllocations ? { batchAllocations: undefined } : {};
+  if (!value) {
+    return { scheme: undefined, freePacks: 0, freeLooseUnits: 0, ...batchPatch };
+  }
+  if (value === "manual") {
+    return {
+      scheme: { mode: "manual" },
+      freePacks: line.freePacks ?? 0,
+      freeLooseUnits: line.freeLooseUnits ?? 0,
+      ...batchPatch,
+    };
+  }
+  if (value.startsWith("preset:")) {
+    const [, rawBuy, rawFree] = value.split(":");
+    const buyQuantity = Number(rawBuy);
+    const freeQuantity = Number(rawFree);
+    return {
+      scheme: {
+        mode: "preset",
+        label: `${buyQuantity}+${freeQuantity}`,
+        buyQuantity,
+        freeQuantity,
+        unit: line.scheme?.mode === "preset" ? (line.scheme.unit || "base") : "base",
+      },
+      freePacks: undefined,
+      freeLooseUnits: undefined,
+      ...batchPatch,
+    };
+  }
+  if (value.startsWith("configured:")) {
+    const idx = Number(value.slice("configured:".length));
+    const match = (line.product.wholesalePricing.schemes || [])[idx];
+    if (!match) return { scheme: undefined, freePacks: 0, freeLooseUnits: 0, ...batchPatch };
+    return {
+      scheme: {
+        mode: "configured",
+        label: match.label,
+        buyQuantity: match.buyQuantity,
+        freeQuantity: match.freeQuantity,
+        unit: match.unit || "base",
+      },
+      freePacks: undefined,
+      freeLooseUnits: undefined,
+      ...batchPatch,
+    };
+  }
+  return {};
+}
+
+export function buildWholesaleSchemeFields(line: LocalWholesaleDraftLine): {
+  freePacks?: number;
+  freeLooseUnits?: number;
+  scheme?: WholesaleSchemeInput;
+} {
+  if (line.scheme?.mode === "configured" || line.scheme?.mode === "preset") {
+    return { scheme: line.scheme };
+  }
+  if (line.scheme?.mode === "manual" || (line.freePacks ?? 0) > 0 || (line.freeLooseUnits ?? 0) > 0) {
+    return {
+      freePacks: line.freePacks ?? 0,
+      freeLooseUnits: line.freeLooseUnits ?? 0,
+      scheme: { mode: "manual", ...(line.scheme?.label ? { label: line.scheme.label } : {}) },
+    };
+  }
+  return {};
+}

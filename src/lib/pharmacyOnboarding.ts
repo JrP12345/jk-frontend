@@ -1,4 +1,5 @@
 import api from "@/lib/api";
+import { apiErrorMessage } from "./apiError";
 import type { User } from "@/store/authStore";
 export interface PharmacyTrialOption { id: string; name: string; trialDays: number; monthlyTotalPaise: number; currency: "INR"; maxStaff: number; fingerprint: string }
 export interface PharmacySetupProof { requestId: string; setupToken: string; completionKey: string }
@@ -40,4 +41,4 @@ function authResult(value: unknown): PharmacySetupAuth {
 }
 export async function completePharmacySetup(proof: PharmacySetupProof) { return authResult((await api.post("/pharmacy/onboarding/complete", body(proof), { headers: { "Idempotency-Key": proof.completionKey } })).data?.data); }
 export async function verifyPharmacySetupMfa(twoFactorToken: string, otp: string) { return authResult((await api.post("/auth/login/verify-2fa", { twoFactorToken, otp })).data?.data); }
-export function pharmacySetupError(value: unknown) { return (value as { response?: { data?: { message?: string } }; message?: string })?.response?.data?.message || (value as Error)?.message || "Business setup could not be confirmed"; }
+export function pharmacySetupError(value: unknown) { return apiErrorMessage(value, "Business setup could not be confirmed"); }

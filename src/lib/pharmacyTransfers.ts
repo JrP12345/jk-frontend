@@ -1,4 +1,5 @@
 import api from "@/lib/api";
+import { apiErrorMessage } from "./apiError";
 import type { WholesaleDispatchDetails, WholesaleEinvoiceState, WholesaleEwayBillState } from "./pharmacyWholesaleCompliance";
 export interface TransferComplianceState { transferId: string; documentNumber: string; dispatch?: WholesaleDispatchDetails; eInvoice?: WholesaleEinvoiceState; eWayBill?: WholesaleEwayBillState }
 export async function readTransferCompliance(locationId: string, transferId: string): Promise<TransferComplianceState> {
@@ -84,4 +85,4 @@ export async function readTransferLots(locationId: string, medicineId: string, c
       row.items.some((lot: TransferLot) => !id(lot.id) || !whole(lot.quantity) || lot.quantity < 1 || typeof lot.batchNumber !== "string" || !Number.isFinite(new Date(lot.expiryDate).getTime()) || !whole(lot.costBasis?.totalPaise) || !whole(lot.costBasis.receivedBaseUnits) || lot.costBasis.receivedBaseUnits < 1 || lot.costBasis.currency !== "INR")) throw new Error("Source lots could not be confirmed");
   return row as { items: TransferLot[]; nextCursor: string | null };
 }
-export function transferError(failure: unknown) { return (failure as { response?: { data?: { message?: string } }; message?: string })?.response?.data?.message || (failure as Error)?.message || "Transfer outcome is uncertain; retain the stage reference"; }
+export function transferError(failure: unknown) { return apiErrorMessage(failure, "Transfer outcome is uncertain; retain the stage reference"); }

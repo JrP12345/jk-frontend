@@ -63,7 +63,8 @@ const PatientQueueTracker = dynamic(
   }
 );
 
-const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+import { EMAIL_REGEX } from "@/lib/validation";
+
 const BOOKING_STEPS = [
   { label: "Patient", description: "Search or Register" },
   { label: "Practitioner", description: "Facility & Doctor" },

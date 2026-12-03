@@ -113,7 +113,7 @@ export function formatMinutesTo12Hour(minutes: number): string {
 /**
  * Check if the timings string represents a 24/7 continuous operation.
  */
-export function is24HoursSchedule(timingsStr: string | null | undefined): boolean {
+function is24HoursSchedule(timingsStr: string | null | undefined): boolean {
   if (!timingsStr) return false;
   const lower = timingsStr.toLowerCase().trim();
   return (
@@ -333,7 +333,7 @@ export function parseWeeklySchedule(timingsStr: string | null | undefined): {
 /**
  * Helper to capitalize day name (e.g. "monday" -> "Monday")
  */
-export function formatDayName(day: DayOfWeek): string {
+function formatDayName(day: DayOfWeek): string {
   return day.charAt(0).toUpperCase() + day.slice(1);
 }
 

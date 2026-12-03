@@ -681,7 +681,7 @@ function DrawerActions({
   );
 }
 
-export function DrawerSummary({ drawer }: { drawer: CashierDrawer }) {
+function DrawerSummary({ drawer }: { drawer: CashierDrawer }) {
   const mobile = useMobileViewport();
   const amount = (paise: number) =>
     new Intl.NumberFormat("en-IN", { style: "currency", currency: drawer.currency }).format(paise / 100);

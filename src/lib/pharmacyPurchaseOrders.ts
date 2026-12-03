@@ -1,4 +1,5 @@
 import api from "./api";
+import { apiErrorMessage } from "./apiError";
 import { createPharmacyLocalClient } from "./pharmacyDrafts";
 import type { PharmacyParty, PurchaseDraft } from "@/services/pharmacyPurchase.service";
 import type { ShortbookDraftSeed } from "./pharmacyShortbook";
@@ -74,7 +75,7 @@ export function createOrderJournal(scope: string, locationId: string) {
     return JSON.parse(JSON.stringify(row)) as OrderCommand;
   });
 }
-export const orderError = (failure: unknown) => (failure as { response?: { data?: { message?: string } } })?.response?.data?.message || (failure instanceof Error ? failure.message : "Order outcome needs review");
+export const orderError = (failure: unknown) => apiErrorMessage(failure, "Order outcome needs review");
 export function orderSeedFromPurchase(purchase: PurchaseDraft): ShortbookDraftSeed {
   if (purchase.status !== "posted") throw new Error("Reorder from an actual posted supplier invoice");
   const lines = new Map<string, ShortbookDraftSeed["lines"][number]>();

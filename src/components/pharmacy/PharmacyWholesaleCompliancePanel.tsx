@@ -20,11 +20,10 @@ import {
   type TransportMode,
 } from "@/lib/pharmacyWholesaleCompliance";
 import { readCounterInvoice } from "@/lib/pharmacyCollections";
+import { apiErrorMessage } from "@/lib/apiError";
 import { triggerBlobDownload, type IssuedWholesaleInvoice } from "@/lib/pharmacyWholesaleInvoice";
 
-const errMsg = (err: unknown, fallback: string) =>
-  (err as { response?: { data?: { message?: string } } })?.response?.data?.message ||
-  (err instanceof Error ? err.message : fallback);
+const errMsg = (err: unknown, fallback: string) => apiErrorMessage(err, fallback);
 
 function downloadJson(data: Record<string, unknown>, filename: string) {
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json;charset=utf-8" });

@@ -2,8 +2,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useAuthStore } from "@/store/authStore";
 import { authScopeKey, referenceOwnerKey } from "@/lib/authScope";
+import { apiErrorMessage } from "@/lib/apiError";
 import { financeKinds, recoverFinance, submitFinance, type FinanceKind, type FinanceOutcome, type FinanceReference } from "@/lib/pharmacyFinance";
-export const pharmacyFinanceMessage = (failure: unknown) => (failure as { response?: { data?: { message?: string } } })?.response?.data?.message || (failure instanceof Error ? failure.message : "Financial outcome could not be confirmed. Keep the same reference.");
+export const pharmacyFinanceMessage = (failure: unknown) => apiErrorMessage(failure, "Financial outcome could not be confirmed. Keep the same reference.");
 function stored(storageKey: string): FinanceReference | null {
   const value = sessionStorage.getItem(storageKey); if (!value) return null; const ref = JSON.parse(value) as FinanceReference;
   if (!ref || !/^[a-zA-Z0-9_-]{8,100}$/.test(ref.key) || !financeKinds.includes(ref.kind) || typeof ref.sourceId !== "string" || !ref.sourceId) throw new Error("Financial reference needs review before another command"); return ref;

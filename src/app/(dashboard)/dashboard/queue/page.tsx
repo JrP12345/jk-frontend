@@ -18,7 +18,7 @@ import { authScopeKey } from "@/lib/authScope";
 import { hasAnyPermission } from "@/lib/permissions";
 import { useAuthStore } from "@/store/authStore";
 import { useLocationStore } from "@/store/locationStore";
-import { Alert, Card, CardContent, Button, Select, Input, DatePicker, useToast, Spinner, Badge, Textarea, Checkbox, Skeleton, SkeletonCard, ChartContainer, BarChart, cn, ConfirmDialog, Tabs, Dropdown, LogoLoader } from "@/components/ui";
+import { Alert, Card, CardContent, Button, Select, Input, DatePicker, useToast, Badge, Textarea, Checkbox, Skeleton, SkeletonCard, ChartContainer, BarChart, cn, ConfirmDialog, Tabs, Dropdown } from "@/components/ui";
 import Modal from "@/components/queue/QueueDialog";
 import dynamic from "next/dynamic";
 import type { UnifiedDocumentData } from "@/components/clinical/UnifiedDocumentModal";
@@ -75,6 +75,8 @@ import { DrugInteractionAlert, evaluateDrugInteractions } from "@/components/cli
 
 import styles from "./QueueWorkspace.module.css";
 import QueueLabResults from "@/components/queue/QueueLabResults";
+import { QueueActionModals } from "@/components/queue/QueueActionModals";
+import { QueueCloseOpdModal } from "@/components/queue/QueueCloseOpdModal";
 
 function hasVitalValue(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
@@ -2959,81 +2961,6 @@ function QueueWorkspace() {
         </form>
       </Modal>
 
-      {/* Doctor OPD Break Modal */}
-      <Modal
-        bodyClassName={styles.modalBody}
-        open={isBreakModalOpen}
-        onClose={() => !isTogglingBreak && setIsBreakModalOpen(false)}
-        title="Take a break"
-       footer={<>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setIsBreakModalOpen(false)}
-              disabled={isTogglingBreak}
-              className="font-semibold min-h-[44px] w-full sm:w-auto justify-center"
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={() => handleToggleDoctorBreak(true, breakReasonInput, breakMinutes)}
-              loading={isTogglingBreak}
-              className="font-bold bg-warning hover:bg-warning text-background min-h-[44px] w-full sm:w-auto justify-center"
-            >
-              Start Break ({breakMinutes}m)
-            </Button>
-          </>}>
-        <div className="space-y-4 pt-2">
-          <p className="text-xs text-text-muted">
-            This will pause queue calls and display a soothing informational notice on the <strong>Waiting Room TV</strong> so patients are informed of your expected return.
-          </p>
-
-          <div>
-            <label className="text-xs font-bold text-text mb-1.5 block">Expected Break Duration</label>
-            <div className="grid grid-cols-2 xs:grid-cols-4 gap-2">
-              {[10, 15, 20, 30].map((mins) => (
-                <button
-                  key={mins}
-                  type="button"
-                  onClick={() => setBreakMinutes(mins)}
-                  className={cn(
-                    "py-2.5 px-3 rounded-xl border text-xs font-bold transition-all text-center cursor-pointer min-h-[44px] flex items-center justify-center",
-                    breakMinutes === mins
-                      ? "border-warning bg-warning/15 text-warning-text dark:text-warning-text ring-2 ring-warning/20"
-                      : "border-border hover:bg-surface-hover text-text-secondary"
-                  )}
-                >
-                  {mins} mins
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <label className="text-xs font-bold text-text mb-1.5 block">Reason / Intermission Note</label>
-            <Select
-              value={breakReasonInput}
-              onChange={(e) => setBreakReasonInput(e.target.value)}
-              options={[
-                { value: "Tea / Short Refreshment", label: "☕ Tea / Short Refreshment" },
-                { value: "Emergency Ward Round", label: "🚨 Emergency Ward Round" },
-                { value: "Lunch Intermission", label: "🍽️ Lunch Intermission" },
-                { value: "Case Review / Discussion", label: "📋 Case Review / Discussion" },
-              ]}
-            />
-          </div>
-
-          <div className="p-3 rounded-xl bg-warning/10 border border-warning/20 text-[11px] text-warning-text dark:text-warning-text flex items-center gap-2">
-            <span>ℹ️</span>
-            <span>Patients in waiting lounge will be notified via TV chime and display banner.</span>
-          </div>
-
-
-        </div>
-      </Modal>
-
       {/* Token Slip Printable Modal */}
       <UnifiedDocumentModal
         open={tokenModalOpen}
@@ -3102,68 +3029,6 @@ function QueueWorkspace() {
         initialVitals={selectedVitalsAppt?.vitals}
         onSaved={fetchQueue}
       />
-
-      {/* STAT Emergency Interruption Modal */}
-      <Modal
-        bodyClassName={styles.modalBody}
-        open={statModalOpen}
-        onClose={() => {
-          setStatModalOpen(false);
-          setApptToStatEmergency(null);
-          setEmergencyReason("");
-        }}
-        title="STAT priority"
-        size="md"
-       footer={<>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setStatModalOpen(false);
-                setApptToStatEmergency(null);
-                setEmergencyReason("");
-              }}
-              className="min-h-[44px] w-full sm:w-auto justify-center"
-            >
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              variant="danger"
-              size="sm"
-              loading={Boolean(statEmergencyLoading)}
-              onClick={handleTriggerStatEmergency}
-              className="bg-danger hover:bg-danger text-background font-bold cursor-pointer min-h-[44px] w-full sm:w-auto justify-center"
-            >
-              🚨 Confirm STAT Priority
-            </Button>
-          </>}>
-        <div className="space-y-4 pt-1">
-          <div className="p-3.5 bg-danger/10 border border-danger/30 rounded-xl text-xs space-y-1 text-danger-text dark:text-danger-text">
-            <p className="font-bold flex items-center gap-1.5">
-              <AlertTriangle className="w-4 h-4 text-danger-text dark:text-danger-text" />
-              STAT Emergency Line Interruption
-            </p>
-            <p>
-              This action interrupts the scheduled queue sequence for Token #{apptToStatEmergency?.tokenNumber} (
-              {canonicalPatientName(apptToStatEmergency?.patientId)}), moving them to Position 0 (Stat Next) and sounding the waiting room emergency alert.
-            </p>
-          </div>
-
-          <div>
-            <label className="block text-xs font-bold text-text mb-1">Emergency Triage Reason / Medical Indication</label>
-            <Input
-              placeholder="e.g. Acute chest pain, respiratory distress, severe trauma"
-              value={emergencyReason}
-              onChange={(e) => setEmergencyReason(e.target.value)}
-              required
-            />
-          </div>
-
-
-        </div>
-      </Modal>
 
       {/* Doctor Availability Override Modal */}
       <Modal
@@ -3432,314 +3297,6 @@ function QueueWorkspace() {
         }}
       />
 
-      {/* Single Active Consultation Conflict Modal (Pillar 2 Guard) */}
-      <Modal
-        bodyClassName={styles.modalBody}
-        open={conflictModalOpen}
-        onClose={() => setConflictModalOpen(false)}
-        title="Active visit in progress"
-        size="sm"
-       footer={<>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setConflictModalOpen(false)}
-              className="font-semibold min-h-[44px] w-full sm:w-auto justify-center"
-            >
-              Keep Current & Dismiss
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={() => handleCallNext(true)}
-              loading={callingNext}
-              className="font-bold bg-primary-600 hover:bg-primary-700 min-h-[44px] w-full sm:w-auto justify-center"
-            >
-              Complete & Call Next
-            </Button>
-          </>}>
-        <div className="space-y-4 pt-1 font-sans text-xs">
-          <div className="p-3.5 rounded-xl bg-warning/10 border border-warning/25 text-warning-text dark:text-warning-text flex items-start gap-2.5">
-            <AlertTriangle className="w-5 h-5 text-warning-text shrink-0 mt-0.5" />
-            <div>
-              <p className="font-bold text-sm">Consultation Active</p>
-              <p className="mt-1 leading-relaxed">
-                Dr. {conflictDoctorName} currently has an ongoing consultation with a patient in room.
-                Platform safety rules mandate exactly one active consultation at a time.
-              </p>
-            </div>
-          </div>
-
-          <p className="text-text-secondary leading-relaxed">
-            Would you like to auto-complete the previous consultation and summon the next waiting patient now?
-           Save and sign required clinical notes first. This explicit close does not save or sign unsaved notes.</p>
-
-
-        </div>
-      </Modal>
-
-      {/* Resend Live Tracker Modal (P3) */}
-      <Modal
-        bodyClassName={styles.modalBody}
-        open={isResendTrackerModalOpen}
-        busy={resendingTracker}
-        onClose={() => { if (!resendBusy.current) setIsResendTrackerModalOpen(false); }}
-        title={`Resend Live Queue Tracker (Token #${resendTrackerAppt?.tokenNumber})`}
-        size="sm"
-       footer={<>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setIsResendTrackerModalOpen(false)}
-              disabled={resendingTracker}
-              className="font-semibold min-h-[44px] w-full sm:w-auto justify-center"
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={handleResendTrackerSubmit}
-              loading={resendingTracker}
-              disabled={!resendPhone.trim() || resendingTracker}
-              className="font-bold bg-success hover:bg-success text-background min-h-[44px] w-full sm:w-auto justify-center"
-            >
-              <Send className="w-3.5 h-3.5 mr-1.5" />
-              {resendLocked ? "Retry submitted tracker" : "Queue Live Tracker"}
-            </Button>
-          </>}>
-        <div className="space-y-4 pt-1 font-sans text-xs">
-          <div className="p-3.5 rounded-xl bg-success/10 border border-success/25 text-success-text dark:text-success-text flex items-start gap-2.5">
-            <Send className="w-5 h-5 text-success-text shrink-0 mt-0.5" />
-            <div>
-              <p className="font-bold text-sm">Live Token Tracking Link</p>
-              <p className="mt-0.5 leading-relaxed">
-                Queues a link for the current authorized patient recipient after checking consent. Delivery is reported separately.
-              </p>
-            </div>
-          </div>
-
-          <div className="space-y-1">
-            <span className="text-text-secondary font-medium">Patient:</span>{" "}
-            <strong className="text-text">
-              {resendTrackerAppt?.patientId?.userId?.name ||
-                (resendTrackerAppt?.patientId && typeof resendTrackerAppt.patientId === "object"
-                  ? (resendTrackerAppt.patientId as any).name
-                  : "Patient")}
-            </strong>
-            <span className="text-text-muted mx-2">&bull;</span>
-            <span className="text-text-secondary font-medium">Token:</span>{" "}
-            <strong className="text-text">#{resendTrackerAppt?.tokenNumber}</strong>
-          </div>
-
-          {resendError && <div ref={resendErrorRef} tabIndex={-1}><Alert variant="error">{resendError}</Alert></div>}
-          <p>WhatsApp uses the current authorized recipient and purpose-specific consent.</p>
-
-          <div className="space-y-1.5">
-            <Input
-              label="Recipient Mobile Phone"
-              type="tel"
-              placeholder="+919876543210"
-              value={resendPhone}
-              disabled={resendLocked || resendingTracker}
-              onChange={(e) => setResendPhone(e.target.value)}
-              className="text-xs"
-            />
-            <p className="text-[11px] text-text-muted">
-              Use the current patient recipient. Reception must review contact corrections before sending to a different number.
-            </p>
-          </div>
-
-
-        </div>
-      </Modal>
-
-      {/* Park Patient in Standby Modal */}
-      <Modal
-        bodyClassName={styles.modalBody}
-        open={isParkModalOpen}
-        onClose={() => setIsParkModalOpen(false)}
-        title={`Move Token #${parkingAppt?.tokenNumber} to Standby`}
-        size="sm"
-       footer={<>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setIsParkModalOpen(false)}
-              className="font-semibold min-h-[44px] w-full sm:w-auto justify-center"
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={handleParkPatient}
-              loading={submittingPark}
-              className="font-bold bg-warning hover:bg-warning text-background min-h-[44px] w-full sm:w-auto justify-center"
-            >
-              Hold in Standby
-            </Button>
-          </>}>
-        <div className="space-y-4 pt-1 font-sans text-xs">
-          <p className="text-text-secondary leading-relaxed">
-            Move <strong>{canonicalPatientName(parkingAppt?.patientId)}</strong> to Standby. This will temporarily hold their token without blocking the queue. When they return, you can resume them directly as <strong>Next Up</strong>.
-          </p>
-
-          <div className="space-y-1.5">
-            <label className="font-semibold text-text">Reason for Standby *</label>
-            <Select
-              value={parkReason}
-              onChange={(e) => setParkReason(e.target.value)}
-              options={[
-                { value: "Stepped out for lab / diagnostic tests", label: "🧪 Stepped out for lab / diagnostic tests" },
-                { value: "Did not respond to summon", label: "📢 Did not respond to summon" },
-                { value: "Restroom / Cafeteria", label: "🚶 Stepped out (Restroom / Cafeteria)" },
-                { value: "Billing / Pharmacy clearance", label: "💳 At billing or pharmacy" },
-                { value: "Other / Personal delay", label: "⏳ Other temporary delay" },
-              ]}
-            />
-          </div>
-
-
-        </div>
-      </Modal>
-
-      {/* Lab Diagnostic Investigation Modal */}
-      <Modal
-        bodyClassName={styles.modalBody}
-        open={isInvestigationModalOpen}
-        onClose={() => setIsInvestigationModalOpen(false)}
-        title={`Send Token #${investigationAppt?.tokenNumber} for Diagnostic Investigation`}
-        size="md"
-       footer={<>
-            <Button variant="ghost" size="sm" onClick={() => setIsInvestigationModalOpen(false)} className="min-h-[44px] w-full sm:w-auto justify-center">
-              Cancel
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={handleSendToInvestigation}
-              loading={isSubmittingInvestigation}
-              className="hover:bg-primary font-bold min-h-[44px] w-full sm:w-auto justify-center"
-            >
-              <span>🔬</span> Send for Tests & Free Room
-            </Button>
-          </>}>
-        <div className="space-y-4 p-1">
-          <p className="text-xs text-text-muted leading-relaxed">
-            This patient will be placed on <strong>Standby</strong> while lab tests/investigations are conducted. The consultation room will be freed immediately for the next patient. When they return with reports, click <strong>Resume for Report Review</strong> to call them Next Up without duplicate fees.
-          </p>
-
-          <div className="space-y-2">
-            <label className="text-xs font-bold text-text">Select Diagnostic Lab Investigations</label>
-            <div className="flex flex-wrap gap-1.5">
-              {COMMON_LAB_TESTS.map((test) => {
-                const isSelected = selectedLabTests.includes(test);
-                return (
-                  <button
-                    key={test}
-                    type="button"
-                    onClick={() => toggleLabTest(test)}
-                    className={cn(
-                      "px-2.5 py-1 text-xs rounded-xl font-medium border transition-all cursor-pointer",
-                      isSelected
-                        ? "bg-primary text-brand-mist border-accent shadow-xs"
-                        : "bg-surface-alt hover:bg-surface border-border text-text-secondary"
-                    )}
-                  >
-                    {isSelected ? "✓ " : "+ "}{test}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-
-            <Input type="text" placeholder="e.g. STAT Fasting sample, urgent lipid panel, fever workup" value={investigationNotes} onChange={(e) => setInvestigationNotes(e.target.value)} label="Additional Requisition Notes / Clinical Instructions" size="sm" />
-          </div>
-
-
-        </div>
-      </Modal>
-
-      {/* End OPD Reconciliation Modal */}
-      <Modal
-        bodyClassName={styles.modalBody}
-        open={isEndOpdModalOpen}
-        onClose={() => setIsEndOpdModalOpen(false)}
-        title="Close OPD session"
-        size="lg"
-       footer={!isLoadingEndOpdSummary && <>
-                <Button variant="ghost" size="sm" onClick={() => setIsEndOpdModalOpen(false)} className="min-h-[44px] w-full sm:w-auto justify-center">
-                  Keep OPD Open
-                </Button>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  onClick={handleExecuteEndOpdReconcile}
-                  loading={isSubmittingEndOpd}
-                  className="bg-danger hover:bg-danger text-background font-bold min-h-[44px] w-full sm:w-auto justify-center"
-                >
-                  <span>🛑</span> Confirm & Close OPD Shift
-                </Button>
-              </>}>
-        <div className="space-y-5 p-1">
-          {isLoadingEndOpdSummary ? (
-            <div className="py-12 text-center space-y-2">
-              <LogoLoader size="sm" label="Loading queue reconciliation summary..." />
-            </div>
-          ) : (
-            <>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="p-3 rounded-xl bg-surface-alt border border-border text-center">
-                  <p className="text-[10px] uppercase font-bold text-text-muted">Completed</p>
-                  <p className="text-xl font-black text-success-text">{endOpdSummary?.counts?.completed ?? 0}</p>
-                </div>
-                <div className="p-3 rounded-xl bg-surface-alt border border-border text-center">
-                  <p className="text-[10px] uppercase font-bold text-text-muted">In Consultation</p>
-                  <p className="text-xl font-black text-accent">{endOpdSummary?.counts?.inConsultation ?? 0}</p>
-                </div>
-                <div className="p-3 rounded-xl bg-warning/10 border border-warning/30 text-center">
-                  <p className="text-[10px] uppercase font-bold text-warning-text dark:text-warning-text">Unresumed Standby</p>
-                  <p className="text-xl font-black text-warning-text">{endOpdSummary?.counts?.standby ?? 0}</p>
-                </div>
-                <div className="p-3 rounded-xl bg-surface-alt border border-border text-center">
-                  <p className="text-[10px] uppercase font-bold text-text-muted">Unserved Waiting</p>
-                  <p className="text-xl font-black text-danger-text">{endOpdSummary?.counts?.waiting ?? 0}</p>
-                </div>
-              </div>
-
-              {(endOpdSummary?.counts?.inConsultation ?? 0) > 0 && <p role="status" className="text-xs text-warning-text">Consultations still in progress will remain open for clinician review after closing this shift.</p>}
-
-              {/* Standby Reconciliation Policy */}
-              <div className="p-4 rounded-2xl border border-border bg-surface-alt space-y-2.5">
-                <h4 className="text-xs font-bold text-text">
-                  1. Standby Patients ({endOpdSummary?.counts?.standby ?? 0} stranded)
-                </h4>
-                <p className="text-[11px] text-text-muted">
-                  Patients who stepped out need individual follow-up before their outcome is recorded.
-                </p>
-                <Select label="Standby outcome" value={standbyReconcileAction} onChange={event => setStandbyReconcileAction(event.target.value as "keep_unresolved" | "cancel")} options={[{ value: "keep_unresolved", label: "Keep unresolved for individual review" }, { value: "cancel", label: "Cancel appointments; review invoices separately" }]} />
-              </div>
-
-              {/* Waiting Reconciliation Policy */}
-              <div className="p-4 rounded-2xl border border-border bg-surface-alt space-y-2.5">
-                <h4 className="text-xs font-bold text-text">
-                  2. Unserved Waiting Patients ({endOpdSummary?.counts?.waiting ?? 0} remaining)
-                </h4>
-                <p className="text-[11px] text-text-muted">
-                  Registered patients who were not called before concluding consultations for today.
-                </p>
-                <Select label="Waiting outcome" value={waitingReconcileAction} onChange={event => setWaitingReconcileAction(event.target.value as "keep_unresolved" | "cancel")} options={[{ value: "keep_unresolved", label: "Keep unresolved for individual review" }, { value: "cancel", label: "Cancel appointments; review invoices separately" }]} />
-              </div>
-
-
-            </>
-          )}
-        </div>
-      </Modal>
-
       {/* Dynamic BharatPe / NPCI UPI QR Counter-Top Payment Modal */}
       {selectedUpiAppt && (() => {
         const activeLocationObj = locations.find(
@@ -3817,90 +3374,89 @@ function QueueWorkspace() {
         }}
       />
 
-      {/* ──────────────────────────────────────────────────────────────────────────
-          9. IN-CABIN 1-CLICK DIAGNOSTIC LAB REQUISITION MODAL
-         ────────────────────────────────────────────────────────────────────────── */}
-      {/* ──────────────────────────────────────────────────────────────────────────
-          10. 1-CLICK DIGITAL e-PRESCRIPTION RE-DISPATCH MODAL
-         ────────────────────────────────────────────────────────────────────────── */}
-      <Modal
+      <QueueActionModals
         bodyClassName={styles.modalBody}
-        open={isResendRxModalOpen}
-        onClose={() => {
+        isBreakModalOpen={isBreakModalOpen}
+        onCloseBreakModal={() => !isTogglingBreak && setIsBreakModalOpen(false)}
+        isTogglingBreak={isTogglingBreak}
+        breakMinutes={breakMinutes}
+        onBreakMinutesChange={setBreakMinutes}
+        breakReasonInput={breakReasonInput}
+        onBreakReasonChange={setBreakReasonInput}
+        onStartBreak={() => handleToggleDoctorBreak(true, breakReasonInput, breakMinutes)}
+        statModalOpen={statModalOpen}
+        onCloseStatModal={() => {
+          setStatModalOpen(false);
+          setApptToStatEmergency(null);
+          setEmergencyReason("");
+        }}
+        apptToStatEmergency={apptToStatEmergency}
+        emergencyReason={emergencyReason}
+        onEmergencyReasonChange={setEmergencyReason}
+        statEmergencyLoading={Boolean(statEmergencyLoading)}
+        onConfirmStatEmergency={handleTriggerStatEmergency}
+        conflictModalOpen={conflictModalOpen}
+        onCloseConflictModal={() => setConflictModalOpen(false)}
+        conflictDoctorName={conflictDoctorName}
+        callingNext={callingNext}
+        onCompleteAndCallNext={() => handleCallNext(true)}
+        isResendTrackerModalOpen={isResendTrackerModalOpen}
+        onCloseResendTrackerModal={() => { if (!resendBusy.current) setIsResendTrackerModalOpen(false); }}
+        resendingTracker={resendingTracker}
+        resendTrackerAppt={resendTrackerAppt}
+        resendError={resendError}
+        resendErrorRef={resendErrorRef}
+        resendPhone={resendPhone}
+        onResendPhoneChange={setResendPhone}
+        resendLocked={resendLocked}
+        onResendTrackerSubmit={handleResendTrackerSubmit}
+        isParkModalOpen={isParkModalOpen}
+        onCloseParkModal={() => setIsParkModalOpen(false)}
+        parkingAppt={parkingAppt}
+        parkReason={parkReason}
+        onParkReasonChange={setParkReason}
+        submittingPark={submittingPark}
+        onParkPatient={handleParkPatient}
+        isInvestigationModalOpen={isInvestigationModalOpen}
+        onCloseInvestigationModal={() => setIsInvestigationModalOpen(false)}
+        investigationAppt={investigationAppt}
+        commonLabTests={COMMON_LAB_TESTS}
+        selectedLabTests={selectedLabTests}
+        onToggleLabTest={toggleLabTest}
+        investigationNotes={investigationNotes}
+        onInvestigationNotesChange={setInvestigationNotes}
+        isSubmittingInvestigation={isSubmittingInvestigation}
+        onSendToInvestigation={handleSendToInvestigation}
+        isResendRxModalOpen={isResendRxModalOpen}
+        onCloseResendRxModal={() => {
           if (!resendingRx) {
             setIsResendRxModalOpen(false);
             setResendRxAppt(null);
           }
         }}
-        title="Send prescription"
-        description={
-          resendRxAppt
-            ? `Send official electronic prescription with medicines, dosage schedule, and direct printable PDF to ${
-                resendRxAppt.patientId?.userId?.name || (resendRxAppt.patientId as any)?.name || "Patient"
-              } (Token #${resendRxAppt.tokenNumber}).`
-            : "Send official electronic prescription to patient."
-        }
-        size="md"
-       footer={<>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setIsResendRxModalOpen(false);
-                setResendRxAppt(null);
-              }}
-              disabled={resendingRx}
-              className="font-semibold cursor-pointer min-h-[44px] w-full sm:w-auto justify-center"
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={handleResendRxSubmit}
-              disabled={!resendRxReviewed}
-              loading={resendingRx}
-              className="bg-success hover:bg-success text-background font-bold flex items-center gap-1.5 cursor-pointer min-h-[44px] w-full sm:w-auto justify-center"
-            >
-              <Send className="w-3.5 h-3.5" />
-              {resendRxLocked ? 'Retry submitted prescription message' : 'Queue reviewed prescription'}
-            </Button>
-          </>}>
-        <div className="space-y-4 pt-2">
-          <div className="p-3 rounded-2xl bg-success/10 border border-success/20 text-xs space-y-1">
-            <div className="font-bold text-success-text dark:text-success-text flex items-center gap-1.5">
-              <span>📄</span> Official Digital Rx WhatsApp Delivery
-            </div>
-            <p className="text-success-text/80 dark:text-success-text/80 text-[11px]">
-              The existing prescription is queued for the reviewed patient recipient. Provider acceptance, delivery and read states are recorded separately.
-            </p>
-          </div>
-
-          <div>
-            <label className="text-xs font-bold text-text mb-1.5 block">Delivery Channel</label>
-            <p className="text-sm">WhatsApp, subject to current recorded consent.</p>
-          </div>
-
-          <div>
-            <label className="text-xs font-bold text-text mb-1.5 block">
-              Recipient Mobile Number ({resendRxChannel.toUpperCase()})
-            </label>
-            <Input
-              disabled={resendRxLocked || resendingRx}
-              value={resendRxPhone}
-              onChange={(e) => setResendRxPhone(e.target.value)}
-              placeholder="e.g. 9876543210 (10 digits)"
-              className="font-mono text-sm"
-            />
-            <p className="text-[10px] text-text-muted mt-1">
-              Leave blank to use the current organization contact. Correct changed contacts through the patient record before sending.
-            </p>
-          </div>
-
-          <Checkbox disabled={resendRxLocked || resendingRx} checked={resendRxReviewed} onChange={event => setResendRxReviewed(event.target.checked)} label="I reviewed the selected patient and current prescription recipient." />
-
-        </div>
-      </Modal>
+        resendingRx={resendingRx}
+        resendRxAppt={resendRxAppt}
+        resendRxChannel={resendRxChannel}
+        resendRxPhone={resendRxPhone}
+        onResendRxPhoneChange={setResendRxPhone}
+        resendRxLocked={resendRxLocked}
+        resendRxReviewed={resendRxReviewed}
+        onResendRxReviewedChange={setResendRxReviewed}
+        onResendRxSubmit={handleResendRxSubmit}
+      />
+      <QueueCloseOpdModal
+        open={isEndOpdModalOpen}
+        onClose={() => setIsEndOpdModalOpen(false)}
+        bodyClassName={styles.modalBody}
+        loadingSummary={isLoadingEndOpdSummary}
+        submitting={isSubmittingEndOpd}
+        summary={endOpdSummary}
+        standbyAction={standbyReconcileAction}
+        onStandbyActionChange={setStandbyReconcileAction}
+        waitingAction={waitingReconcileAction}
+        onWaitingActionChange={setWaitingReconcileAction}
+        onConfirmClose={handleExecuteEndOpdReconcile}
+      />
     </div>
   );
 }

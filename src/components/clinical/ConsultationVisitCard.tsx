@@ -3,7 +3,7 @@ import { Phone } from "lucide-react";
 import { Badge } from "@/components/ui";
 import styles from "./Consultations.module.css";
 
-export const consultationStatusLabel = (status: string) => ({
+const consultationStatusLabel = (status: string) => ({
   "checked-in": "Waiting", "in-consultation": "In visit", completed: "Completed",
   confirmed: "Scheduled", pending: "Pending", pending_payment: "Payment pending",
   cancelled: "Cancelled", "no-show": "No-show",

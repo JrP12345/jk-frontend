@@ -46,3 +46,20 @@ it("keeps the request key across transport retries and does not show success aft
   expect(await screen.findByText("Request received")).toBeInTheDocument();
   expect(fixture.post.mock.calls[1][1].requestKey).toBe(key);
 });
+
+it("submits without a plan while the catalog is slow and keeps that choice on retry", async () => {
+  const plan = { id: "pro-id", slug: "professional", name: "Practice Pro", trialDays: 9 };
+  let resolvePlans!: (plans: (typeof plan)[]) => void;
+  fixture.plans.mockReturnValue(new Promise(resolve => { resolvePlans = resolve; }));
+  fixture.post.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce({ data: { data: null } });
+  render(<Onboarding />);
+  for (const [label, value] of [["Organization name", "Care"], ["City", "Pune"], ["Contact name", "Asha"], ["Contact email", "asha@example.test"]]) fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  fireEvent.submit(screen.getByRole("button", { name: "Submit without a plan" }).closest("form")!);
+  expect(await screen.findByText("Request not submitted")).toBeInTheDocument();
+  resolvePlans([plan]);
+  fireEvent.submit((await screen.findByRole("button", { name: "Submit setup request" })).closest("form")!);
+  expect(await screen.findByText("Request received")).toBeInTheDocument();
+  const firstRequest = fixture.post.mock.calls[0][1];
+  expect(firstRequest.planSlug).toBe("");
+  expect(fixture.post.mock.calls[1][1]).toEqual(firstRequest);
+});

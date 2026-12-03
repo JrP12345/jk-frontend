@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Search, ArrowRight, Info } from "lucide-react";
 import { Alert, Badge, Button, Card, Input, Select, Checkbox, Modal, Spinner, Table } from "@/components/ui";
 import { authScopeKey, referenceOwnerKey } from "@/lib/authScope";
+import { apiErrorMessage } from "@/lib/apiError";
 import { useAuthStore } from "@/store/authStore";
 import { useLatestRead } from "@/hooks/useLatestRead";
 import { returnInvoicePage, readReturnSource, previewReturn, submitReturn, recoverReturn, type ReturnSource, type ReturnQuote, type ReturnCommit, type ReturnResult } from "@/lib/pharmacyReturns";
@@ -12,7 +13,7 @@ import { money } from "./pharmacyWorkspace";
 import { PharmacyReturnDocumentButton } from "./PharmacyReturnDocumentButton";
 import { PharmacyUnlinkedExpiryReturnModal } from "./PharmacyUnlinkedExpiryReturnModal";
 
-const message = (failure: unknown) => (failure as { response?: { data?: { message?: string } } })?.response?.data?.message || (failure instanceof Error ? failure.message : "Return could not be confirmed. Keep the same reference.");
+const message = (failure: unknown) => apiErrorMessage(failure, "Return could not be confirmed. Keep the same reference.");
 type Reference = { key: string; invoiceId: string };
 function readReference(storageKey: string): Reference | null { const value = sessionStorage.getItem(storageKey); if (!value) return null; const ref = JSON.parse(value); if (!ref || !/^[a-zA-Z0-9_-]{8,100}$/.test(ref.key) || typeof ref.invoiceId !== "string" || !ref.invoiceId) throw new Error("Return reference requires review before another posting"); return ref; }
 export function PharmacyReturns(props: { initialInvoiceId?: string; locationId: string; canProcess: boolean; canApprove: boolean }) {

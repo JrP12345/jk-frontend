@@ -10,6 +10,7 @@ import { PharmacyTransfers } from "@/components/pharmacy/PharmacyTransfers";
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import api from "@/lib/api";
+import { apiErrorMessage } from "@/lib/apiError";
 import { hasAnyPermission } from "@/lib/permissions";
 import { isCounterSalesUser, parsePharmacyCapabilities, pharmacyEntryPermissions, type PharmacyCapabilities } from "@/lib/pharmacyCapabilities";
 import { authScopeKey } from "@/lib/authScope";
@@ -67,7 +68,7 @@ const blankMedicine = () => ({ name: "", genericName: "", batchNumber: "", expir
 const medicineForms = ["tablet", "capsule", "syrup", "injection", "ointment", "drops", "inhaler", "other"];
 const baseUnits = ["tablet", "capsule", "ml", "g", "piece", "dose"], packUnits = ["strip", "box", "bottle", "vial", "tube", "ampoule", "sachet", "pack", "piece"];
 const blankBatch = () => ({ unlinkedInwardReason: "", batchNumber: "", expiryDate: "", quantity: "", purchaseCost: "", sellingPrice: "", mrp: "" });
-const message = (error: unknown, fallback: string) => (error as { response?: { data?: { message?: string } } })?.response?.data?.message || fallback;
+const message = (error: unknown, fallback: string) => apiErrorMessage(error, fallback);
 
 export default function PharmacyPage() {
   const user = useAuthStore(state => state.user);

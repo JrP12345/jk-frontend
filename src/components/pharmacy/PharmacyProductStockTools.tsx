@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Badge, Button, Input, Modal, Select, Spinner } from "@/components/ui";
 import api from "@/lib/api";
+import { apiErrorMessage } from "@/lib/apiError";
 import { authScopeKey } from "@/lib/authScope";
 import { useAuthStore } from "@/store/authStore";
 import { createPharmacyLocalClient } from "@/lib/pharmacyDrafts";
@@ -24,7 +25,7 @@ type Movement = {
   wholesaleSupply?: { billedQuantity: number; freeQuantity: number; schemeLabel?: string };
   createdAt: string;
 };
-const errorMessage = (e: unknown) => (e as { response?: { data?: { message?: string } } })?.response?.data?.message || (e instanceof Error ? e.message : "Stock operation could not be confirmed. Keep the same reference.");
+const errorMessage = (e: unknown) => apiErrorMessage(e, "Stock operation could not be confirmed. Keep the same reference.");
 
 export function PharmacyProductStockTools({ medicineId, locationId, canAdjust, canReadMovements, onClose, onChanged, onPrintStickers }: {
   medicineId: string; locationId: string; canAdjust: boolean; canReadMovements: boolean; onClose: () => void; onChanged: () => void; onPrintStickers?: (seed: BatchStickerSeed) => void;

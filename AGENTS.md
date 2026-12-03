@@ -39,3 +39,13 @@ Classify the highest risk of the files changed before running checks. Use [the v
 - Level 5 (release/production): use the full CI/release gates, including full lint, types, tests, security checks, and production build.
 
 Finish a logical edit before its scoped verification. If a check passes and code it covers has not changed, do not repeat it. After a failure, fix the cause and rerun the failed/affected check; broaden only when the blast radius warrants it. Before a command, ask what risk it verifies, whether that risk is in the change, and whether CI can perform an unrelated broad check. Frontend and backend are separate repositories; verify each only when its code or shared contract changes. Never treat frontend `tsc` as test-file type coverage: `src/tests` is excluded by `tsconfig.json`.
+
+## Development workflow
+
+Follow [development-workflow.md](.agents/rules/development-workflow.md) and load matching workflows from `.agents/skills/` as needed:
+- `requirement-analysis`: inspect affected UI, stores, and sibling `backend` contracts before coding; clarify only genuine ambiguities.
+- `systematic-debugging`: investigate root cause across layers before any fix; avoid symptom patches.
+- `implementation-planning`: map exact files, interfaces, and risk level before multi-file edits; avoid scratch plan/spec docs unless asked.
+- `targeted-testing`: use targeted Red-Green-Refactor (`vitest` file/case filters) rather than running the full suite on minor changes.
+- `code-review`: verify security, tenant/RBAC scoping, `@/components/ui` usage, and YAGNI before completion or when acting on review feedback.
+- `verification-before-completion`: run fresh risk-tiered verification after the final edit before reporting success.

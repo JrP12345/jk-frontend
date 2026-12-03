@@ -1,0 +1,14 @@
+{
+  "servers": {
+    "ccusage": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@ccusage/mcp@latest"]
+    },
+    "claude-mem": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "claude-mem", "mcp"]
+    }
+  }
+}

@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { Alert, Button, Input, Select, DatePicker } from "@/components/ui";
 import Modal from "@/components/queue/QueueDialog";
 import { authScopeKey } from "@/lib/authScope";
+import { apiErrorMessage } from "@/lib/apiError";
 import { useAuthStore } from "@/store/authStore";
 import { acknowledgeStockReceiptReference, parseReceiptPaise, readStockReceiptReference, recoverStockReceipt, reserveStockReceiptReference, stockReceiptScope, submitStockReceipt, subscribeStockReceiptReferences, type StockReceiptPayload, type StockReceiptResult } from "@/lib/pharmacyStockReceipts";
 import type { BatchStickerSeed } from "./PharmacyBarcodeStickersModal";
@@ -13,7 +14,7 @@ import type { Medicine } from "./pharmacyWorkspace";
 import styles from "./PharmacyWorkspace.module.css";
 
 interface Props { medicine: Medicine | null; locationId: string; canReceive: boolean; canRecover: boolean; onClose: () => void; onCommitted: () => void; onPrintStickers?: (seed: BatchStickerSeed) => void }
-const message = (error: unknown) => (error as { response?: { data?: { message?: string } } })?.response?.data?.message || (error instanceof Error ? error.message : "Keep the same receipt reference and check its outcome.");
+const message = (error: unknown) => apiErrorMessage(error, "Keep the same receipt reference and check its outcome.");
 export function PharmacyStockReceipts({ medicine, locationId, canReceive, canRecover, onClose, onCommitted, onPrintStickers }: Props) {
   const user = useAuthStore(state => state.user), scope = stockReceiptScope(user, locationId), authScope = authScopeKey(user);
   const pending = useSyncExternalStore(subscribeStockReceiptReferences, () => readStockReceiptReference(scope), () => null);

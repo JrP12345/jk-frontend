@@ -3,6 +3,7 @@
 import { useCallback, useState } from "react";
 import { Download, FileCheck2, RotateCcw, SlidersHorizontal, Truck } from "lucide-react";
 import { Alert, Badge, Button, Card, CardTitle, Input, Select } from "@/components/ui";
+import { apiErrorMessage } from "@/lib/apiError";
 import { formatCurrency } from "@/lib/currency";
 import type { WholesaleCustomer, WholesaleQuoteInput } from "@/lib/pharmacyWholesale";
 import { triggerBlobDownload } from "@/lib/pharmacyWholesaleInvoice";
@@ -22,9 +23,7 @@ import {
   type WholesaleDeliveryChallan,
 } from "@/lib/pharmacyWholesaleCompliance";
 
-const errMsg = (err: unknown, fallback: string) =>
-  (err as { response?: { data?: { message?: string } } })?.response?.data?.message ||
-  (err instanceof Error ? err.message : fallback);
+const errMsg = (err: unknown, fallback: string) => apiErrorMessage(err, fallback);
 
 const inr = (paise: number) =>
   formatCurrency(paise / 100, "INR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });

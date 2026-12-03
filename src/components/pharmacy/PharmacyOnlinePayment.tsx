@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button } from "@/components/ui";
 import api from "@/lib/api";
+import { apiErrorMessage } from "@/lib/apiError";
 import { authScopeKey } from "@/lib/authScope";
 import { useAuthStore } from "@/store/authStore";
 import { loadRazorpayScript } from "@/lib/razorpay";
@@ -22,10 +23,10 @@ function OnlineSession({ invoice, disabled, onCollected }: { invoice: CounterInv
   const validate = (row: Intent) => { if (!row || row.locationId !== invoice.locationId || row.invoiceId !== invoice.id || !row.id || !/^rzp_(test|live)_/.test(row.keyId) || row.currency !== "INR" || !Number.isSafeInteger(row.amountPaise) || row.amountPaise <= 0 || !["creating", "ready", "unknown", "captured", "posted", "review"].includes(row.state)) throw Error("Online checkout could not be confirmed"); return row; };
   useEffect(() => { alive.current = true; const controller = new AbortController();
     try { const saved = sessionStorage.getItem(storageKey); if (saved && !/^[a-zA-Z0-9_-]{8,100}$/.test(saved)) throw Error("Online checkout reference needs review"); setPendingKey(saved); } catch (failure) { setError((failure as Error).message); }
-    void api.get("/pharmacy/payment-intents", { params: { locationId: invoice.locationId, invoiceId: invoice.id }, signal: controller.signal }).then(response => { const data = response.data?.data; if (!data || data.locationId !== invoice.locationId || data.intent !== null && !data.intent) throw Error("Online checkout history could not be confirmed"); if (current()) { setIntent(data.intent ? validate(data.intent) : null); setReady(true); } }).catch(failure => { if (!controller.signal.aborted && current()) setError(failure?.response?.data?.message || failure.message); });
+    void api.get("/pharmacy/payment-intents", { params: { locationId: invoice.locationId, invoiceId: invoice.id }, signal: controller.signal }).then(response => { const data = response.data?.data; if (!data || data.locationId !== invoice.locationId || data.intent !== null && !data.intent) throw Error("Online checkout history could not be confirmed"); if (current()) { setIntent(data.intent ? validate(data.intent) : null); setReady(true); } }).catch(failure => { if (!controller.signal.aborted && current()) setError(apiErrorMessage(failure, "Online checkout history could not be confirmed")); });
     return () => { alive.current = false; controller.abort(); popup.current?.close(); };
   }, [invoice.id, invoice.locationId, scope, storageKey]);
-  function showError(failure: unknown) { if (current()) setError((failure as { response?: { data?: { message?: string } } })?.response?.data?.message || (failure as Error).message || "Payment needs reconciliation; do not collect again"); }
+  function showError(failure: unknown) { if (current()) setError(apiErrorMessage(failure, "Payment needs reconciliation; do not collect again")); }
   async function confirm(row = intent) {
     if (!row || lock.current || disabled) return; lock.current = true; setBusy(true); setError("");
     try {

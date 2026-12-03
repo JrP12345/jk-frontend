@@ -1,4 +1,5 @@
 import api from "./api";
+import { apiErrorMessage } from "./apiError";
 import { organizationPath } from "@/services/organization.service";
 import { parsePickupTicket, type StaffPickup } from "./publicPharmacy";
 
@@ -38,4 +39,4 @@ export async function readStaffPickupAttachment(locationId: string, pickupId: st
   });
   return response.data as Blob;
 }
-export const pickupError = (failure: unknown) => (failure as { response?: { data?: { message?: string } } })?.response?.data?.message || (failure instanceof Error ? failure.message : "The pickup operation could not be confirmed. Refresh before trying again");
+export const pickupError = (failure: unknown) => apiErrorMessage(failure, "The pickup operation could not be confirmed. Refresh before trying again");

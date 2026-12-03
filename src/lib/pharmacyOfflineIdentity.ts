@@ -6,7 +6,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 
 // Durable browser-profile identity, separate from drafts/auth-session cleanup.
 // No RAM/localStorage fallback, no private-key export, no automatic deletion.
-export function offlineIdentityRequest<T>(value: IDBRequest<T>) { return new Promise<T>((resolve, reject) => { value.onsuccess = () => resolve(value.result); value.onerror = () => reject(value.error); }); }
+function offlineIdentityRequest<T>(value: IDBRequest<T>) { return new Promise<T>((resolve, reject) => { value.onsuccess = () => resolve(value.result); value.onerror = () => reject(value.error); }); }
 export function offlineIdentityCompletion(tx: IDBTransaction) {
   const result = new Promise<void>((resolve, reject) => { tx.oncomplete = () => resolve(); tx.onabort = () => reject(tx.error ?? new Error("Device identity storage failed.")); tx.onerror = () => { /* Abort owns rejection. */ }; });
   void result.catch(() => {}); // A request may reject before its transaction finishes aborting.

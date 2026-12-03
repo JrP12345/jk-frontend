@@ -24,8 +24,7 @@ import { hasAnyPermission, isRootUser } from "@/lib/permissions";
 import { RotateCw, Plus, Building2, Phone, Mail, QrCode, MoreHorizontal, Edit3, Archive, RotateCcw, Clock, Link2, Search } from "lucide-react";
 import LocationQrPosterModal from "@/components/dashboard/LocationQrPosterModal";
 import { PharmacyCapabilitySettings } from "@/components/pharmacy/PharmacyCapabilitySettings";
-
-const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+import { EMAIL_REGEX } from "@/lib/validation";
 
 interface Location {
   id: string;

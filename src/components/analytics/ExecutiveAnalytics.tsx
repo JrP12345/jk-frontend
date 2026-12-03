@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import api from "@/lib/api";
+import { formatCurrency } from "@/lib/currency";
 import { Alert, Card, CardHeader, CardTitle, CardContent, CardDescription, StatCard, Badge, Button, ChartContainer, AreaChart, DonutChart, Skeleton, SkeletonStats } from "@/components/ui";
 
 export function ExecutiveAnalytics() {
@@ -155,7 +156,7 @@ export function ExecutiveAnalytics() {
         />
         <StatCard
           label="Billed amount"
-          value={`₹${(metrics?.totalRevenue || 0).toLocaleString()}`}
+          value={formatCurrency(metrics?.totalRevenue)}
           icon={
             <svg className="w-5 h-5 text-success-text" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
@@ -164,7 +165,7 @@ export function ExecutiveAnalytics() {
         />
         <StatCard
           label="Billed / visit"
-          value={`₹${metrics?.avgRevenuePerVisit || 0}`}
+          value={formatCurrency(metrics?.avgRevenuePerVisit)}
           description="Per completed visit"
           icon={
             <svg className="w-5 h-5 text-accent" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -244,7 +245,7 @@ export function ExecutiveAnalytics() {
   );
 }
 
-export function ExecutiveAnalyticsSkeleton() {
+function ExecutiveAnalyticsSkeleton() {
   return (
     <div role="status" aria-label="Loading executive analytics" aria-busy="true" className="space-y-6 animate-fade-in">
       {/* Header Skeleton */}

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Camera, FileText, Upload, X } from "lucide-react";
 import { Alert, Button, Card, Input, QuantityInput, Textarea } from "@/components/ui";
 import { useLatestRead } from "@/hooks/useLatestRead";
+import { apiErrorMessage } from "@/lib/apiError";
 import { MAX_PICKUP_FILES, makePickupSecret, preparePickupAttachment, publicMedicines, requestPickup, type PublicMedicine, type PickupRequest, type PickupUploadAttachment } from "@/lib/publicPharmacy";
 import { getLocationOperationalStatus } from "@/lib/timing/locationStatus";
 import styles from "./PublicPharmacyCatalogue.module.css";
@@ -12,7 +13,7 @@ import styles from "./PublicPharmacyCatalogue.module.css";
 type StagedAttachment = { id: string; upload: PickupUploadAttachment; previewUrl?: string; sizeBytes: number };
 const MAX_TOTAL_UPLOAD_BYTES = 8 * 1024 * 1024;
 const formatFileSize = (bytes: number) => bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
-const message = (failure: unknown) => (failure as { response?: { data?: { message?: string } } })?.response?.data?.message || (failure instanceof Error ? failure.message : "The pharmacy could not confirm this request");
+const message = (failure: unknown) => apiErrorMessage(failure, "The pharmacy could not confirm this request");
 export function PublicPharmacyCatalogue({ slug, locationId, published, allowPickup, timings, timezone, countryCode, sidebar }: { slug?: string; locationId: string; published: boolean; allowPickup: boolean; timings?: string; timezone?: string; countryCode?: string; sidebar?: ReactNode }) {
   const router = useRouter(), begin = useLatestRead();
   const [search, setSearch] = useState(""), [query, setQuery] = useState("");

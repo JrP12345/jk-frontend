@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronDown, FileText } from "lucide-react";
 import { Alert, Badge, Button, Card, Checkbox, Input, Spinner } from "@/components/ui";
 import api from "@/lib/api";
+import { apiErrorMessage } from "@/lib/apiError";
 import { authScopeKey } from "@/lib/authScope";
 import { useAuthStore } from "@/store/authStore";
 import { useMobileViewport } from "@/hooks/useMobileViewport";
@@ -37,9 +38,7 @@ type Extraction = {
   } | null;
 };
 
-const errorMessage = (failure: unknown) =>
-  (failure as { response?: { data?: { message?: string } } })?.response?.data?.message ||
-  (failure instanceof Error ? failure.message : "Invoice extraction is unavailable");
+const errorMessage = (failure: unknown) => apiErrorMessage(failure, "Invoice extraction is unavailable");
 
 const cell = (value: string) => `"${value.replaceAll('"', '""')}"`;
 

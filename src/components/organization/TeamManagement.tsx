@@ -18,9 +18,8 @@ import { useLatestRead } from "@/hooks/useLatestRead";
 import { InviteOrganizationMember } from "./InviteOrganizationMember";
 import { RBACPermissionMatrix } from "@/components/clinical/RBACPermissionMatrix";
 import { ExecutiveAnalytics } from "@/components/analytics/ExecutiveAnalytics";
+import { EMAIL_REGEX } from "@/lib/validation";
 import { RotateCw, UserPlus, UserCheck, MoreHorizontal, Edit3, Trash2, Building2, Mail, Phone, Eye, EyeOff, CalendarOff, Search } from "lucide-react";
-
-const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 
 export interface Doctor {
   id: string;
