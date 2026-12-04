@@ -178,7 +178,6 @@ export function EncounterWorkspace({
       setIsOrderModalOpen(false);
       setSelectedTestId("");
       setClinicalReason("");
-      refreshOrders();
     } catch (err: any) {
       toast({ title: "Order Error", description: err.response?.data?.message || "Failed to place order", variant: "error" });
     } finally {
