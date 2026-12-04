@@ -31,16 +31,45 @@ describe("platform messaging ownership", () => {
   it("keeps Root's selected shared organization health scoped to that organization", async () => {
     mount(<WhatsAppConnectionPanel isRoot organizationId="org-a" mode="shared" />);
     await screen.findByText("connected");
-    expect(api.get).toHaveBeenCalledWith("/organization/whatsapp/health", { params: { organizationId: "org-a" } });
+    expect(api.get).toHaveBeenCalledWith("/organization/whatsapp/health", expect.objectContaining({ params: { organizationId: "org-a" } }));
     expect(screen.queryByLabelText("Platform WABA ID")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Save platform credentials" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Last webhook")).not.toBeInTheDocument();
+  });
+
+  it("keeps organization delivery history available while sending is disabled", async () => {
+    vi.mocked(api.get).mockResolvedValue({ data: { data: {
+      ...health,
+      connection: { enabled: false, connectionStatus: "disconnected", verifyToken: null },
+      messages: [{ _id: "message-1", recipientPhone: "••••3210", status: "delivered", createdAt: "2026-10-17T10:00:00Z" }],
+    } } });
+    mount(<WhatsAppConnectionPanel isRoot organizationId="org-a" mode="disabled" />);
+    await screen.findByText("Recent message delivery");
+    expect(api.get).toHaveBeenCalledWith("/organization/whatsapp/health", expect.objectContaining({ params: { organizationId: "org-a" } }));
+    expect(screen.getByText("Disabled")).toBeInTheDocument();
+    expect(screen.queryByText("Webhook setup")).not.toBeInTheDocument();
+    expect(screen.queryByText("Last webhook")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Test connection" })).not.toBeInTheDocument();
+  });
+
+  it("recovery guidance refreshes when a sender connection test fails", async () => {
+    vi.mocked(api.get).mockResolvedValueOnce({ data: { data: health } }).mockResolvedValue({ data: { data: {
+      ...health,
+      connection: { ...health.connection, connectionStatus: "error" },
+    } } });
+    vi.spyOn(api, "post").mockRejectedValue(new Error("Invalid token"));
+    mount(<WhatsAppConnectionPanel isRoot organizationId="org-a" mode="dedicated" />);
+    await screen.findByText("connected");
+    fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+    expect(await screen.findByText("Connection failed")).toBeInTheDocument();
+    expect(screen.getByText("Check the sender credentials in Meta, save any changes, and test the connection again.")).toBeInTheDocument();
   });
 
   it("allows shared platform credentials only in explicit Root platform settings", async () => {
     mount(<SettingsPage />);
     const save = await screen.findByRole("button", { name: "Save platform credentials" });
     await waitFor(() => expect(save).toBeEnabled());
-    expect(api.get).toHaveBeenCalledWith("/admin/whatsapp/health", { params: undefined });
+    expect(api.get).toHaveBeenCalledWith("/admin/whatsapp/health", expect.objectContaining({ params: undefined }));
     fireEvent.change(screen.getByLabelText("Platform WABA ID"), { target: { value: "new-waba" } });
     fireEvent.click(save);
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith("/admin/whatsapp", expect.objectContaining({ enabled: true, wabaId: "new-waba" })));
@@ -67,7 +96,7 @@ describe("platform messaging ownership", () => {
     mount(<SettingsPage />);
     expect(screen.getByRole("link", { name: /Choose an organization/ })).toHaveAttribute("href", "/dashboard/organizations");
     expect(router.replace).not.toHaveBeenCalled();
-    expect(api.get).toHaveBeenCalledWith("/admin/whatsapp/health", { params: undefined });
+    expect(api.get).toHaveBeenCalledWith("/admin/whatsapp/health", expect.objectContaining({ params: undefined }));
   });
 
   it("links an organization admin to their signed-in workspace without duplicate editors", () => {
@@ -106,6 +135,33 @@ describe("platform messaging ownership", () => {
     expect(screen.getByRole("button", { name: "Retry WhatsApp settings" })).toBeInTheDocument();
   });
 
+  it("defaults appointment reminders off and saves an explicit preference for the selected organization", async () => {
+    const config = {
+      mode: "shared",
+      creditsBalance: 500,
+      monthlyQuota: 1000,
+      notifications: { sendBookingConfirmation: true },
+    };
+    vi.mocked(api.get).mockImplementation(async (url) => ({
+      data: { data: url === "/organization/whatsapp" ? config : health },
+    }));
+    vi.mocked(api.patch).mockImplementation(async (_url, body) => {
+      config.notifications = body.notifications;
+      return { data: { message: "Saved" } };
+    });
+    mount(<WhatsAppSettingsCard selectedOrgId="org-a" isRoot />);
+    const reminders = await screen.findByRole("switch", { name: "Appointment reminders" });
+    expect(reminders).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(reminders);
+    fireEvent.click(screen.getByRole("button", { name: "Save Settings" }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith("/organization/whatsapp", expect.objectContaining({
+      organizationId: "org-a",
+      notifications: expect.objectContaining({ sendAppointmentReminder: true, sendBookingConfirmation: true }),
+    })));
+    await screen.findByText("WhatsApp Settings Saved");
+    expect(reminders).toHaveAttribute("aria-checked", "true");
+  });
+
   it("uses keyboard tabs to select personal alerts without changing organization scope", async () => {
     mount(<SettingsPage />);
     const tab = screen.getByRole("tab", { name: "WhatsApp" });
@@ -140,6 +196,8 @@ describe("platform messaging ownership", () => {
     expect(screen.getByLabelText("System user access token")).toHaveAttribute("type", "password");
     expect(screen.getByLabelText("Meta app secret")).toHaveAttribute("type", "password");
     fireEvent.change(screen.getByLabelText("Platform WABA ID"), { target: { value: " replacement-waba " } });
+    expect(screen.getByRole("button", { name: "Test connection" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Sync templates" })).toBeDisabled();
     fireEvent.submit(save.closest("form")!);
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith("/admin/whatsapp", { enabled: true, wabaId: "replacement-waba", phoneNumberId: undefined, accessToken: undefined, appSecret: undefined }));
     expect(post).not.toHaveBeenCalled();

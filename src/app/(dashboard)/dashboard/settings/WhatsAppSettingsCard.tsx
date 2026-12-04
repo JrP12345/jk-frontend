@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Alert, Card, CardHeader, CardTitle, CardDescription, CardContent, Button, Input, Toggle, Badge, useToast, cn, SkeletonForm, LoadingState, ProgressBar } from "@/components/ui";
+import { Alert, Card, CardHeader, CardTitle, CardDescription, CardContent, Button, Input, Toggle, useToast, cn, SkeletonForm, LoadingState, ProgressBar } from "@/components/ui";
 import Modal from "@/components/ui/Modal";
 import WhatsAppConnectionPanel from "./WhatsAppConnectionPanel";
 import { whatsappSettingsService } from "@/services/whatsappSettings.service";
@@ -38,6 +38,7 @@ export default function WhatsAppSettingsCard({
   const [lowBalanceThreshold, setLowBalanceThreshold] = useState(50);
   const [notifications, setNotifications] = useState({
     sendBookingConfirmation: true,
+    sendAppointmentReminder: false,
     sendConsultationComplete: true,
     sendAppointmentCancellation: true,
     sendTurnApproaching: false,
@@ -60,6 +61,7 @@ export default function WhatsAppSettingsCard({
       if (config.notifications) {
         setNotifications({
           sendBookingConfirmation: config.notifications.sendBookingConfirmation ?? true,
+          sendAppointmentReminder: config.notifications.sendAppointmentReminder ?? false,
           sendConsultationComplete: config.notifications.sendConsultationComplete ?? true,
           sendAppointmentCancellation: config.notifications.sendAppointmentCancellation ?? true,
           sendTurnApproaching: config.notifications.sendTurnApproaching ?? false,
@@ -84,10 +86,12 @@ export default function WhatsAppSettingsCard({
         },
         selectedOrgId
       ),
-    onSuccess: () => {
+    onSuccess: async () => {
       setAccessToken(""); setAppSecret("");
-      queryClient.invalidateQueries({ queryKey: ["whatsapp-settings"] });
-      queryClient.invalidateQueries({ queryKey: ["whatsapp-health"] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["whatsapp-settings"] }),
+        queryClient.invalidateQueries({ queryKey: ["whatsapp-health"] }),
+      ]);
       toast({
         title: "WhatsApp Settings Saved",
         description: "Notification preferences and gateway routing updated.",
@@ -135,6 +139,10 @@ export default function WhatsAppSettingsCard({
   const creditsUsedThisMonth = config?.creditsUsedThisMonth ?? 0;
   const isLowBalance = config?.isLowBalance || creditsBalance <= lowBalanceThreshold;
   const usagePercentage = Math.min(100, Math.round((creditsUsedThisMonth / (monthlyQuota || 1)) * 100));
+  const dedicatedCredentialsChanged = mode === "dedicated" && (
+    wabaId !== (config.wabaId ?? "") || phoneNumberId !== (config.phoneNumberId ?? "") || !!accessToken.trim() || !!appSecret.trim()
+  );
+  const senderChangesPending = saveMutation.isPending || mode !== config.mode || dedicatedCredentialsChanged;
 
   return (
     <div className="space-y-4">
@@ -152,14 +160,6 @@ export default function WhatsAppSettingsCard({
                 <CardTitle className="text-base font-bold text-text">
                   Meta WhatsApp Business Cloud Gateway
                 </CardTitle>
-                <Badge
-                  variant={mode === "disabled" ? "neutral" : isLowBalance ? "warning" : "success"}
-                  size="sm"
-                  dot
-                  className="font-semibold text-[10px]"
-                >
-                  {mode === "disabled" ? "Disabled" : isLowBalance ? "Low Credits" : "Active"}
-                </Badge>
                 <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border bg-success/10 text-success-text dark:text-success-text border-success/20">
                   WhatsApp Cloud API
                 </span>
@@ -352,7 +352,7 @@ export default function WhatsAppSettingsCard({
                   )}
                 </div>
                 <p className="text-[11px] text-text-muted leading-relaxed">
-                  Turn off WhatsApp notifications. Patient alerts will fall back to Email and SMS.
+                  Pause WhatsApp sending by saving this mode. Saved credentials and delivery history remain available.
                 </p>
                 <span className="inline-block text-[10px] font-semibold text-warning-text dark:text-warning-text mt-1">
                   No Outbound
@@ -398,22 +398,15 @@ export default function WhatsAppSettingsCard({
             )}
           </div>
 
-          <WhatsAppConnectionPanel key={`${selectedOrgId}:${config?.mode || mode}`} organizationId={selectedOrgId} isRoot={isRoot} mode={config?.mode || mode} />
-          {/* Lean 2-Message Notification Rules & Toggles */}
+          <WhatsAppConnectionPanel
+            key={`${selectedOrgId}:${config.mode}`}
+            organizationId={selectedOrgId}
+            isRoot={isRoot}
+            mode={config.mode}
+            hasUnsavedSenderChanges={senderChangesPending}
+          />
           <div className="space-y-3 pt-2 border-t border-border/60">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-              <div>
-                <h4 className="text-xs font-bold text-text uppercase tracking-wider">
-                  Lean Automated Notification Triggers
-                </h4>
-                <p className="text-xs text-text-muted mt-0.5">
-                  Controlled messaging policy to safeguard patient privacy and eliminate notification spam.
-                </p>
-              </div>
-              <span className="text-[10px] font-medium text-text-muted bg-surface-alt px-2.5 py-1 rounded-full border border-border/70 w-fit">
-                Tracking Link Included
-              </span>
-            </div>
+            <h4 className="text-xs font-bold text-text uppercase tracking-wider">Automated notifications</h4>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {/* Trigger 1 */}
@@ -437,6 +430,15 @@ export default function WhatsAppSettingsCard({
                   disabled={mode === "disabled"}
                 />
               </div>
+
+              <Toggle
+                label="Appointment reminders"
+                description="Send a WhatsApp reminder to eligible patients about 24 hours before a confirmed time-slot appointment."
+                checked={notifications.sendAppointmentReminder}
+                onChange={(sendAppointmentReminder) => setNotifications({ ...notifications, sendAppointmentReminder })}
+                disabled={mode === "disabled"}
+                className="w-full items-center justify-between rounded-2xl border border-border/70 bg-surface-alt/40 p-3.5 [&>button]:order-last [&>button]:after:absolute [&>button]:after:-inset-3"
+              />
 
               {/* Trigger 2 */}
               <div className="flex items-center justify-between p-3.5 border border-border/70 rounded-2xl bg-surface-alt/40 hover:bg-surface-alt transition-colors">

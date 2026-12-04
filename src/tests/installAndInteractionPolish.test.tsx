@@ -67,15 +67,21 @@ describe("On-demand copilot", () => {
 });
 
 describe("Production install assets", () => {
-  it("provides opaque icons at their declared sizes and keeps maskable artwork in its safe circle", async () => {
+  it("provides round desktop icons and keeps maskable artwork in its safe circle", async () => {
     const manifest = JSON.parse(readFileSync("public/manifest.json", "utf8"));
-    // The supplied monochrome kit uses opaque white installation backgrounds.
     const background = [255, 255, 255, 255];
     expect(manifest.background_color).toBe("#FFFFFF");
     for (const icon of [...manifest.icons, { src: "/app-icon-180.png", sizes: "180x180" }]) {
       const size = Number(icon.sizes.split("x")[0]);
       const { data, info } = await sharp(`public${icon.src.split("?")[0]}`).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
       expect([info.width, info.height]).toEqual([size, size]);
+      if (icon.purpose === "any") {
+        for (const [x, y] of [[0, 0], [size - 1, 0], [0, size - 1], [size - 1, size - 1]]) {
+          expect(data[(y * size + x) * 4 + 3]).toBe(0);
+        }
+        expect(data[((size / 2) * size + size / 2) * 4 + 3]).toBe(255);
+        continue;
+      }
       let minimumAlpha = 255;
       for (let offset = 3; offset < data.length; offset += 4) minimumAlpha = Math.min(minimumAlpha, data[offset]);
       expect(minimumAlpha).toBe(255);

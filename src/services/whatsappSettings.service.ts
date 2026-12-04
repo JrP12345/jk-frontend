@@ -25,6 +25,7 @@ export interface WhatsAppSettingsData {
   phoneNumberId: string | null;
   notifications: {
     sendBookingConfirmation: boolean;
+    sendAppointmentReminder?: boolean;
     sendConsultationComplete: boolean;
     sendAppointmentCancellation: boolean;
     sendTurnApproaching: boolean;

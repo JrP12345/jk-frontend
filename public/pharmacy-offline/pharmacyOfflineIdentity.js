@@ -3,7 +3,7 @@ import { offlineLedgerCanonical } from "./pharmacyOfflineLedger.js";
 const hex = (value) => Array.from(new Uint8Array(value)).map(byte => byte.toString(16).padStart(2, "0")).join("");
 const bytes = (value) => new TextEncoder().encode(value);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-export function offlineIdentityRequest(value) { return new Promise((resolve, reject) => { value.onsuccess = () => resolve(value.result); value.onerror = () => reject(value.error); }); }
+function offlineIdentityRequest(value) { return new Promise((resolve, reject) => { value.onsuccess = () => resolve(value.result); value.onerror = () => reject(value.error); }); }
 export function offlineIdentityCompletion(tx) {
     const result = new Promise((resolve, reject) => { tx.oncomplete = () => resolve(); tx.onabort = () => reject(tx.error ?? new Error("Device identity storage failed.")); tx.onerror = () => { }; });
     void result.catch(() => { });
