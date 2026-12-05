@@ -15,13 +15,34 @@ export interface PharmacyComplianceConfig {
 
 export type PharmacyDispensaryMode = "licensed_pharmacy" | "schedule_k_practitioner";
 
-export type DrugLicenceFormCode = "20" | "21" | "20B" | "21B" | "20A" | "21A" | "20F" | "20G" | "other";
+export type DrugLicenceFormCode =
+  | "20"
+  | "21"
+  | "20B"
+  | "21B"
+  | "20A"
+  | "21A"
+  | "20F"
+  | "20G"
+  | "ndps_chemist"
+  | "ndps_dealer"
+  | "ndps_rmi"
+  | "other";
 
 export interface SellerDrugLicenceRecord {
   formType: DrugLicenceFormCode;
   number: string;
   validUntil?: string;
+  retentionPaidAt?: string;
+  retentionReceiptRef?: string;
+  nextRetentionDue?: string;
+  continuationKind?: "retention_pending" | "renewal_pending";
+  continuationRef?: string;
+  continuationSubmittedOn?: string;
   stateCode?: string;
+  locationId?: string;
+  premisesAddress?: string;
+  status?: "active" | "suspended" | "cancelled";
 }
 
 export interface PharmacyIssuerFields {
@@ -33,7 +54,17 @@ export interface PharmacyIssuerFields {
   registrationHistory?: Array<{ previousRegistration: string; newRegistration: string; effectiveFrom: string; itc01ClaimReference?: string; openingStockValuePaise?: number }>;
   complianceConfig?: PharmacyComplianceConfig;
 }
-export interface PharmacyIssuerProfile extends PharmacyIssuerFields { organizationId: string; locationId: string; revision: number; issueSupported: boolean; wholesaleSupported?: boolean; wholesaleIssueSupported?: boolean }
+export interface PharmacyIssuerProfile extends PharmacyIssuerFields {
+  organizationId: string;
+  locationId: string;
+  revision: number;
+  issueSupported: boolean;
+  retailSupported?: boolean;
+  retailIssueSupported?: boolean;
+  clinicalSupported?: boolean;
+  wholesaleSupported?: boolean;
+  wholesaleIssueSupported?: boolean;
+}
 export function parsePharmacyIssuer(value: unknown, locationId: string, organizationId: string): PharmacyIssuerProfile | null {
   if (value === null) return null;
   const row = value as PharmacyIssuerProfile;
@@ -46,7 +77,14 @@ export function parsePharmacyIssuer(value: unknown, locationId: string, organiza
       (!isScheduleK && (row.drugLicenceNumbers.length < 1 || row.drugLicenceNumbers.length > 10 || row.drugLicenceNumbers.some(item => typeof item !== "string" || item.length < 3 || item.length > 500))) ||
       (isScheduleK && (!row.medicalPractitionerRegNo || typeof row.medicalPractitionerRegNo !== "string" || row.medicalPractitionerRegNo.trim().length < 3)) ||
       typeof row.pricesIncludeTax !== "boolean" || typeof row.electronicReportingRequired !== "boolean" || ![4, 6, 8].includes(row.minimumHsnDigits) ||
-      row.issueSupported !== (row.pricesIncludeTax && !row.electronicReportingRequired)) throw new Error("Issuer response does not match this organization and branch");
+      typeof row.issueSupported !== "boolean" ||
+      (row.retailSupported !== undefined && typeof row.retailSupported !== "boolean") ||
+      (row.clinicalSupported !== undefined && typeof row.clinicalSupported !== "boolean") ||
+      (row.retailSupported !== undefined && row.clinicalSupported !== undefined
+        ? row.issueSupported !== (row.pricesIncludeTax && !row.electronicReportingRequired && Boolean(row.retailSupported || row.clinicalSupported))
+        : row.issueSupported !== (row.pricesIncludeTax && !row.electronicReportingRequired))) {
+    throw new Error("Issuer response does not match this organization and branch");
+  }
   return row;
 }
 const path = (locationId: string, organizationId: string) => organizationPath(`/pharmacy/locations/${encodeURIComponent(locationId)}/tax-profile`, organizationId);

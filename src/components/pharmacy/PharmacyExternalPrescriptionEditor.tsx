@@ -186,7 +186,8 @@ export function PharmacyExternalPrescriptionEditor({
 
         <p className="rounded-xl border border-border/70 bg-surface-alt/40 px-3 py-2.5 text-xs text-text-secondary">
           Enter the total quantity currently permitted for supply, accounting for any earlier supplies written on the prescription. Do not
-          infer quantities from dosage text. Repeat authorizations, substitutions, Schedule X and narcotic supplies are not supported here.
+          infer quantities from dosage text. Repeat authorizations and substitutions are not supported here; Schedule X and narcotic supplies
+          additionally require branch controlled-workflow qualification and a retained copy before billing.
         </p>
 
         <fieldset disabled={busy || pending} className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">

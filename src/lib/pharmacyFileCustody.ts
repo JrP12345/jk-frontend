@@ -1,7 +1,16 @@
 import api from "./api";
 export interface FileCustody { revision: number; state: "retained" | "purging" | "purged"; retainUntil: string | null; legalHold: boolean; pendingUploads: number; purgedAt: string | null }
 export interface FileRemovalInput { locationId: string; expectedRevision: number; confirmedIrreversibleRemoval: true; reviewReference: string }
-export interface FileCustodyRecord extends FileCustody { fileId: string; locationId: string; policyReference: string; reviewReference: string; holdReason: string; removal?: { key: string; input: FileRemovalInput } | null }
+export interface FileCustodyRecord extends FileCustody {
+  fileId: string;
+  locationId: string;
+  policyReference: string;
+  reviewReference: string;
+  holdReason: string;
+  statutoryMinimumYears?: number;
+  statutoryMinimumRetainUntil?: string | null;
+  removal?: { key: string; input: FileRemovalInput } | null;
+}
 const iso = (value: unknown): value is string => typeof value === "string" && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
 export function verifiedFileCustody(value: unknown): FileCustody {
   const row = value as FileCustody;

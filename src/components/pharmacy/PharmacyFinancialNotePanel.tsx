@@ -4,6 +4,14 @@ import { useState } from "react";
 import { Alert, Badge, Button, Checkbox, DatePicker, Input, Select } from "@/components/ui";
 import { pharmacyFinanceMessage } from "@/hooks/usePharmacyFinanceCommand";
 import { issueFinancialNote, type FinancialNoteSummary } from "@/lib/pharmacyFinance";
+import {
+  cancelFinancialNoteIrn,
+  fetchFinancialNoteEinvoiceJson,
+  generateFinancialNoteIrn,
+  reconcileFinancialNoteIrn,
+  recordManualFinancialNoteIrn,
+} from "@/lib/pharmacyWholesaleCompliance";
+import { triggerBlobDownload } from "@/lib/pharmacyWholesaleInvoice";
 import { parseReceiptPaise } from "@/lib/pharmacyStockReceipts";
 import { money } from "./pharmacyWorkspace";
 
@@ -49,6 +57,32 @@ export function PharmacyFinancialNotePanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const [irnTargetId, setIrnTargetId] = useState<string | null>(null);
+  const [cancelTargetId, setCancelTargetId] = useState<string | null>(null);
+  const [manualIrn, setManualIrn] = useState("");
+  const [manualAckNo, setManualAckNo] = useState("");
+  const [manualAckDt, setManualAckDt] = useState("");
+  const [manualQr, setManualQr] = useState("");
+  const [reconcileProvider, setReconcileProvider] = useState(false);
+  const [cancelReasonCode, setCancelReasonCode] = useState<"1" | "2" | "3" | "4">("1");
+  const [cancelRemarks, setCancelRemarks] = useState("");
+  const [noteBusy, setNoteBusy] = useState(false);
+
+  async function runNoteCompliance(successMsg: string, action: () => Promise<void>) {
+    if (noteBusy) return;
+    setNoteBusy(true);
+    setError("");
+    setSuccess("");
+    try {
+      await action();
+      setSuccess(successMsg);
+      onIssued();
+    } catch (failure) {
+      setError(pharmacyFinanceMessage(failure));
+    } finally {
+      setNoteBusy(false);
+    }
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -196,6 +230,7 @@ export function PharmacyFinancialNotePanel({
                     { value: "cgst_utgst", label: "CGST + UTGST" },
                     { value: "igst", label: "IGST (Inter-state)" },
                   ]}
+                  hint={partyRole === "customer" && sourceId ? "Linked customer notes lock GST mode and place of supply to the source invoice." : undefined}
                 />
               </>
             )}
@@ -236,32 +271,204 @@ export function PharmacyFinancialNotePanel({
       {existingNotes.length > 0 && (
         <div className="space-y-1.5">
           <strong className="text-xs font-semibold text-text">Issued Financial Debit / Credit Notes</strong>
-          {existingNotes.map(n => (
-            <div key={n.financialNoteId || n.id || n.noteNumber} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 p-2.5">
-              <div>
-                <strong>{n.noteNumber}</strong>{" "}
-                <Badge variant={n.noteKind === "debit_note" ? "warning" : "info"}>
-                  {n.noteKind === "debit_note" ? "Debit Note" : "Credit Note"}
-                </Badge>{" "}
-                <Badge variant="neutral">
-                  {n.taxTreatment === "gst_adjusted" ? `GST ${n.gstRate}%` : "Commercial (No GST)"}
-                </Badge>
-                {n.sourceInvoiceNumber ? ` · Bill ${n.sourceInvoiceNumber}` : n.sourceSupplierInvoiceNumber ? ` · Purchase ${n.sourceSupplierInvoiceNumber}` : ""}
-                <p className="mt-0.5 text-[11px] text-text-secondary">
-                  {n.reasonCategory.replaceAll("_", " ")} · {n.reason} · {n.sourceDate}
-                </p>
-              </div>
-              <div className="text-right tabular-nums">
-                <strong>{money(n.totalPaise / 100)}</strong>
-                {(n.availableToAllocatePaise ?? 0) > 0 && (
-                  <p className="text-[11px] text-primary">Unallocated {money((n.availableToAllocatePaise ?? 0) / 100)}</p>
+          {existingNotes.map(n => {
+            const noteId = n.financialNoteId || n.id || "";
+            const eInv = n.eInvoice;
+            const showIrn = Boolean(noteId && partyRole === "customer" && n.taxTreatment === "gst_adjusted" && eInv?.applicable);
+            return (
+              <div key={noteId || n.noteNumber} className="space-y-2 rounded-lg border border-border/70 p-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <strong>{n.noteNumber}</strong>{" "}
+                    <Badge variant={n.noteKind === "debit_note" ? "warning" : "info"}>
+                      {n.noteKind === "debit_note" ? "Debit Note" : "Credit Note"}
+                    </Badge>{" "}
+                    <Badge variant="neutral">
+                      {n.taxTreatment === "gst_adjusted" ? `GST ${n.gstRate}%` : "Commercial (No GST)"}
+                    </Badge>
+                    {showIrn && eInv && (
+                      <>
+                        {" "}
+                        <Badge
+                          variant={
+                            eInv.status === "irn_generated" && eInv.verificationStatus === "verified"
+                              ? "success"
+                              : eInv.status === "failed" || eInv.status === "cancelled"
+                                ? "danger"
+                                : "warning"
+                          }
+                        >
+                          IRN: {eInv.status.replaceAll("_", " ")}
+                        </Badge>
+                      </>
+                    )}
+                    {n.sourceInvoiceNumber ? ` · Bill ${n.sourceInvoiceNumber}` : n.sourceSupplierInvoiceNumber ? ` · Purchase ${n.sourceSupplierInvoiceNumber}` : ""}
+                    <p className="mt-0.5 text-[11px] text-text-secondary">
+                      {n.reasonCategory.replaceAll("_", " ")} · {n.reason} · {n.sourceDate}
+                    </p>
+                    {showIrn && eInv?.irn && (
+                      <p className="mt-0.5 break-all text-[11px] text-text-secondary">
+                        IRN: {eInv.irn} · Ack {eInv.ackNo || "-"}
+                      </p>
+                    )}
+                  </div>
+                  <div className="text-right tabular-nums">
+                    <strong>{money(n.totalPaise / 100)}</strong>
+                    {(n.availableToAllocatePaise ?? 0) > 0 && (
+                      <p className="text-[11px] text-primary">Unallocated {money((n.availableToAllocatePaise ?? 0) / 100)}</p>
+                    )}
+                    {(n.remainingClaimPaise ?? 0) > 0 && (
+                      <p className="text-[11px] text-warning-text">Open claim {money((n.remainingClaimPaise ?? 0) / 100)}</p>
+                    )}
+                  </div>
+                </div>
+                {showIrn && eInv && (
+                  <div className="flex flex-wrap items-center gap-1.5 border-t border-border/50 pt-1.5">
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={noteBusy}
+                      onClick={() => {
+                        void runNoteCompliance("Downloaded NIC note JSON.", async () => {
+                          const res = await fetchFinancialNoteEinvoiceJson(noteId, locationId);
+                          triggerBlobDownload(new Blob([JSON.stringify(res.payload, null, 2)], { type: "application/json;charset=utf-8" }), res.filename);
+                        });
+                      }}
+                    >
+                      NIC JSON
+                    </Button>
+                    {eInv.status !== "irn_generated" && eInv.status !== "cancelled" && (
+                      <>
+                        {(eInv.providerMode === "gsp_api" || eInv.status === "reconciliation_required") && (
+                          <>
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              loading={noteBusy}
+                              onClick={() => {
+                                void runNoteCompliance(`Generated IRN for ${n.noteNumber}.`, async () => {
+                                  await generateFinancialNoteIrn(noteId, locationId);
+                                });
+                              }}
+                            >
+                              {eInv.status === "reconciliation_required" ? "Reconcile & Complete" : "Generate IRN"}
+                            </Button>
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              disabled={noteBusy}
+                              onClick={() => {
+                                void runNoteCompliance(`Reconciled IRN for ${n.noteNumber}.`, async () => {
+                                  await reconcileFinancialNoteIrn(noteId, locationId);
+                                });
+                              }}
+                            >
+                              Reconcile
+                            </Button>
+                          </>
+                        )}
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          disabled={noteBusy}
+                          onClick={() => {
+                            setCancelTargetId(null);
+                            setIrnTargetId(irnTargetId === noteId ? null : noteId);
+                          }}
+                        >
+                          {irnTargetId === noteId ? "Hide Portal IRN" : "Record Portal IRN"}
+                        </Button>
+                      </>
+                    )}
+                    {eInv.status === "irn_generated" && (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={noteBusy}
+                        onClick={() => {
+                          setIrnTargetId(null);
+                          setCancelTargetId(cancelTargetId === noteId ? null : noteId);
+                        }}
+                      >
+                        Cancel IRN (24h)
+                      </Button>
+                    )}
+                  </div>
                 )}
-                {(n.remainingClaimPaise ?? 0) > 0 && (
-                  <p className="text-[11px] text-warning-text">Open claim {money((n.remainingClaimPaise ?? 0) / 100)}</p>
+                {irnTargetId === noteId && (
+                  <div className="grid grid-cols-1 gap-2 rounded-lg border border-border/60 bg-surface-alt/20 p-2 sm:grid-cols-2">
+                    <Input size="sm" label="64-hex IRN *" maxLength={64} value={manualIrn} onChange={e => setManualIrn(e.target.value)} />
+                    <Input size="sm" label="NIC Ack No *" maxLength={40} value={manualAckNo} onChange={e => setManualAckNo(e.target.value)} />
+                    <Input size="sm" label="Ack Date/Time *" placeholder="2026-11-29 10:30:00" value={manualAckDt} onChange={e => setManualAckDt(e.target.value)} />
+                    <Input size="sm" label="Signed QR Payload *" value={manualQr} onChange={e => setManualQr(e.target.value)} />
+                    <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2">
+                      <Checkbox label="Reconcile via IRP gateway" checked={reconcileProvider} onChange={e => setReconcileProvider(e.target.checked)} />
+                      <Button
+                        size="xs"
+                        loading={noteBusy}
+                        disabled={!reconcileProvider && (!manualIrn.trim() || !manualAckNo.trim() || !manualAckDt.trim() || !manualQr.trim())}
+                        onClick={() => {
+                          void runNoteCompliance(`Verified portal IRN saved for ${n.noteNumber}.`, async () => {
+                            await recordManualFinancialNoteIrn(noteId, {
+                              locationId,
+                              irn: manualIrn.trim(),
+                              ackNo: manualAckNo.trim(),
+                              ackDt: manualAckDt.trim(),
+                              signedQrCode: manualQr.trim(),
+                              ...(reconcileProvider ? { reconcileWithProvider: true } : {}),
+                            });
+                            setIrnTargetId(null);
+                          });
+                        }}
+                      >
+                        Save Verified IRN
+                      </Button>
+                    </div>
+                  </div>
+                )}
+                {cancelTargetId === noteId && (
+                  <div className="grid grid-cols-1 gap-2 rounded-lg border border-warning/40 bg-warning/5 p-2 sm:grid-cols-3">
+                    <Select
+                      size="sm"
+                      label="Cancel Reason *"
+                      value={cancelReasonCode}
+                      onChange={e => setCancelReasonCode(e.target.value as "1" | "2" | "3" | "4")}
+                      options={[
+                        { value: "1", label: "1 - Duplicate" },
+                        { value: "2", label: "2 - Data entry mistake" },
+                        { value: "3", label: "3 - Order cancelled" },
+                        { value: "4", label: "4 - Others" },
+                      ]}
+                    />
+                    <Input size="sm" label="Remarks *" value={cancelRemarks} onChange={e => setCancelRemarks(e.target.value)} />
+                    <div className="flex items-end gap-2">
+                      <Button
+                        size="xs"
+                        variant="danger"
+                        loading={noteBusy}
+                        disabled={cancelRemarks.trim().length < 3}
+                        onClick={() => {
+                          void runNoteCompliance(`Cancelled IRN for ${n.noteNumber}.`, async () => {
+                            await cancelFinancialNoteIrn(noteId, {
+                              locationId,
+                              cancelReasonCode,
+                              cancelRemarks: cancelRemarks.trim(),
+                              manualPortalConfirmed: eInv?.providerMode !== "gsp_api",
+                            });
+                            setCancelTargetId(null);
+                            setCancelRemarks("");
+                          });
+                        }}
+                      >
+                        Confirm Cancel
+                      </Button>
+                      <Button size="xs" variant="ghost" onClick={() => setCancelTargetId(null)}>Close</Button>
+                    </div>
+                  </div>
                 )}
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

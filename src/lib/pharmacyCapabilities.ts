@@ -17,6 +17,9 @@ export interface PharmacyCapabilities {
   enabled: boolean;
   retailEnabled?: boolean;
   wholesaleEnabled?: boolean;
+  scheduleXEnabled?: boolean;
+  ndpsEnabled?: boolean;
+  controlledWorkflowsAvailable?: boolean;
   moduleEnabled: boolean;
   mode: "configured" | "legacy_included";
   inventoryMode?: "tracked" | "billing_only";
@@ -30,6 +33,9 @@ export function parsePharmacyCapabilities(value: unknown, locationId: string): P
   if (!result || result.locationId !== locationId || typeof result.enabled !== "boolean" || typeof result.moduleEnabled !== "boolean" ||
       (result.retailEnabled !== undefined && typeof result.retailEnabled !== "boolean") ||
       (result.wholesaleEnabled !== undefined && typeof result.wholesaleEnabled !== "boolean") ||
+      (result.scheduleXEnabled !== undefined && typeof result.scheduleXEnabled !== "boolean") ||
+      (result.ndpsEnabled !== undefined && typeof result.ndpsEnabled !== "boolean") ||
+      (result.controlledWorkflowsAvailable !== undefined && typeof result.controlledWorkflowsAvailable !== "boolean") ||
       !Number.isSafeInteger(result.revision) || result.revision < 0 || !["configured", "legacy_included"].includes(result.mode) ||
       !result.actions || pharmacyActions.some(action => typeof result.actions[action] !== "boolean")) throw new Error("Pharmacy access response is incomplete");
   if ([result.actions.wardSupply, result.actions.readFiles, result.actions.manageRecords, result.actions.manageCustomers, result.actions.externalDispense, result.actions.viewExternalPrescriptions, result.actions.transferStock, result.actions.viewPurchases, result.actions.managePurchases, result.actions.viewSales, result.actions.sell, result.actions.collect, result.actions.viewReturns, result.actions.processReturn, result.actions.approveReturn, result.actions.settle, result.actions.viewSettlements, result.actions.openingBalances, result.actions.viewTill, result.actions.openTill, result.actions.closeTill, result.actions.moveTillCash, result.actions.viewReports, result.actions.viewWholesale, result.actions.sellWholesale, result.actions.manageWholesaleParties, result.actions.overrideWholesalePrice, result.actions.overrideCreditPolicy].some(value => value !== undefined && typeof value !== "boolean")) throw new Error("Pharmacy action response is incomplete");

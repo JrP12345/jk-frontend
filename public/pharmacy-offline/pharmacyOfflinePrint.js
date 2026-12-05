@@ -39,9 +39,10 @@ export function printOfflinePharmacyReceipt(original, paperSize = readPharmacyPa
     });
     paper.append(table);
     const totals = text("dl", "", "paper-totals"), add = (label, value) => { const row = text("div", ""); row.append(text("dt", label), text("dd", amount(value))); totals.append(row); };
+    const isUt = invoice.calculation?.taxMode === "utgst" || (invoice.utgstTotal ?? 0) > 0;
     add("Taxable value", invoice.subtotal);
     add("CGST", invoice.cgstTotal);
-    add("SGST", invoice.sgstTotal);
+    add(isUt ? "UTGST" : "SGST", isUt ? (invoice.utgstTotal ?? 0) : invoice.sgstTotal);
     add("Discount", ((invoice.calculation?.totals.lineDiscountPaise || 0) + (invoice.calculation?.totals.invoiceDiscountPaise || 0)) / 100);
     add("Round off", (invoice.calculation?.totals.roundOffPaise || 0) / 100);
     add("Total", invoice.totalAmount);

@@ -205,6 +205,7 @@ function SampleReversalModal({
   const [taxableRupees, setTaxableRupees] = useState("");
   const [cgstRupees, setCgstRupees] = useState("");
   const [sgstRupees, setSgstRupees] = useState("");
+  const [utgstRupees, setUtgstRupees] = useState("");
   const [igstRupees, setIgstRupees] = useState("");
   const [invoiceNumber, setInvoiceNumber] = useState("");
   const [reason, setReason] = useState("Physician free sample distribution");
@@ -216,9 +217,10 @@ function SampleReversalModal({
     setError("");
     const cgstPaise = parseReceiptPaise(cgstRupees || "0") ?? 0;
     const sgstPaise = parseReceiptPaise(sgstRupees || "0") ?? 0;
+    const utgstPaise = parseReceiptPaise(utgstRupees || "0") ?? 0;
     const igstPaise = parseReceiptPaise(igstRupees || "0") ?? 0;
-    if (cgstPaise + sgstPaise + igstPaise <= 0) {
-      setError("Enter CGST/SGST or IGST amount to reverse.");
+    if (cgstPaise + sgstPaise + utgstPaise + igstPaise <= 0) {
+      setError("Enter CGST/SGST, UTGST or IGST amount to reverse.");
       return;
     }
     setBusy(true);
@@ -228,6 +230,7 @@ function SampleReversalModal({
         taxablePaise: parseReceiptPaise(taxableRupees || "0") ?? 0,
         cgstPaise,
         sgstPaise,
+        utgstPaise,
         igstPaise,
         reason: reason.trim(),
         invoiceNumber: invoiceNumber.trim() || undefined,
@@ -249,6 +252,7 @@ function SampleReversalModal({
           <Input size="sm" label="Source invoice #" value={invoiceNumber} onChange={e => setInvoiceNumber(e.target.value)} />
           <Input size="sm" label="CGST (₹)" value={cgstRupees} onChange={e => setCgstRupees(e.target.value)} />
           <Input size="sm" label="SGST (₹)" value={sgstRupees} onChange={e => setSgstRupees(e.target.value)} />
+          <Input size="sm" label="UTGST (₹)" value={utgstRupees} onChange={e => setUtgstRupees(e.target.value)} />
           <Input size="sm" label="IGST (₹)" value={igstRupees} onChange={e => setIgstRupees(e.target.value)} />
         </div>
         <Input size="sm" label="Reason" value={reason} onChange={e => setReason(e.target.value)} />

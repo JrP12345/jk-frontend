@@ -12,12 +12,13 @@ export function validateOfflineLedgerPricing(invoice: Omit<IssuedPharmacyInvoice
   const claimed = invoice?.calculation, issuer = invoice?.taxDocument?.issuer;
   if (!claimed || claimed.policy !== PHARMACY_CALCULATION_POLICY || claimed.currency !== "INR" || claimed.priceMode !== "inclusive" ||
       !issuer || !["regular", "unregistered", "composition"].includes(issuer.registration) ||
-      claimed.taxMode !== (issuer.registration === "regular" ? "sgst" : "none") || !claimed.totals ||
+      claimed.taxMode !== (issuer.registration !== "regular" ? "none" : new Set(["04", "26", "31", "35", "38", "97"]).has(issuer.stateCode) ? "utgst" : "sgst") || !claimed.totals ||
       !Array.isArray(invoice.items) || !Array.isArray(intent) || invoice.items.length !== intent.length || !intent.length || intent.length > 100 ||
       intent.some(row => !row || !/^[a-zA-Z0-9_-]{8,100}$/.test(row.lineId) || !row.medicineId || !paise(row.discountPaise)) ||
       new Set(intent.map(row => row.medicineId)).size !== intent.length) return fail();
+  const offlineTaxMode = issuer.registration !== "regular" ? "none" as const : new Set(["04", "26", "31", "35", "38", "97"]).has(issuer.stateCode) ? "utgst" as const : "sgst" as const;
   const input = { policy: PHARMACY_CALCULATION_POLICY, currency: "INR" as const, priceMode: "inclusive" as const,
-    taxMode: issuer.registration === "regular" ? "sgst" as const : "none" as const,
+    taxMode: offlineTaxMode,
     invoiceDiscountPaise: claimed.totals.invoiceDiscountPaise, roundOffPaise: claimed.totals.roundOffPaise,
     lines: invoice.items.map((item, index) => {
       if (!item || !Number.isSafeInteger(item.quantity) || item.quantity < 1 || !Number.isFinite(item.gstRate) ||
@@ -40,8 +41,11 @@ export function validateOfflineLedgerPricing(invoice: Omit<IssuedPharmacyInvoice
       invoice.taxDocument.kind !== expectedKind || invoice.items.some((item, index) => fields.some(field => item[field] !== computed.lines[index][field]) ||
       item.amount !== computed.lines[index].baseAmountPaise / item.quantity / 100) ||
       Object.entries(computed.totals).some(([field, value]) => (claimed.totals as unknown as Record<string, unknown>)[field] !== value) ||
-      invoice.subtotal !== computed.totals.baseAmountPaise / 100 || invoice.tax !== (computed.totals.cgstPaise + computed.totals.sgstPaise) / 100 ||
-      invoice.cgstTotal !== computed.totals.cgstPaise / 100 || invoice.sgstTotal !== computed.totals.sgstPaise / 100 || invoice.totalAmount !== computed.totals.payablePaise / 100 ||
+      invoice.subtotal !== computed.totals.baseAmountPaise / 100 || invoice.tax !== (computed.totals.cgstPaise + computed.totals.sgstPaise + computed.totals.utgstPaise + computed.totals.igstPaise) / 100 ||
+      invoice.cgstTotal !== computed.totals.cgstPaise / 100 || invoice.sgstTotal !== computed.totals.sgstPaise / 100 ||
+      ((invoice as { utgstTotal?: number }).utgstTotal ?? 0) !== computed.totals.utgstPaise / 100 ||
+      ((invoice as { igstTotal?: number }).igstTotal ?? 0) !== computed.totals.igstPaise / 100 ||
+      invoice.totalAmount !== computed.totals.payablePaise / 100 ||
       computed.totals.payablePaise >= 5_000_000) return fail();
   return computed;
 }

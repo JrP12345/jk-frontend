@@ -40,7 +40,7 @@ export function PharmacyPrescriptionRecords({
         <header className="border-b border-border/70 px-3 py-3 md:px-4">
           <h2 className="text-sm font-semibold text-text md:text-base">Prescription records</h2>
           <p className="mt-0.5 hidden text-xs text-text-secondary sm:block">
-            Schedule H1 and Schedule H registers, original prescription files, retention and legal holds.
+            Schedule H1, Schedule H, Schedule X, and NDPS registers, original prescription files, retention and legal holds.
           </p>
         </header>
 

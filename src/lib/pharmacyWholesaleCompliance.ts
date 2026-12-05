@@ -12,16 +12,30 @@ export type ChallanMovementReason =
 
 export interface WholesaleEinvoiceState {
   applicable: boolean;
-  status: "not_applicable" | "pending_irp" | "pending_manual" | "irn_generated" | "failed" | "cancelled";
+  status:
+    | "not_applicable"
+    | "pending_irp"
+    | "pending_manual"
+    | "reconciliation_required"
+    | "irn_generated"
+    | "failed"
+    | "cancelled";
   providerMode?: "blocked" | "manual_portal" | "gsp_api";
+  docType?: "INV" | "CRN" | "DBN";
   irn?: string;
   ackNo?: string;
   ackDt?: string;
   signedQrCode?: string;
+  signedInvoice?: string;
+  verificationStatus?: "unverified" | "verified";
+  verificationMethod?: "nic_qr_signature" | "provider_reconciliation";
+  verifiedAt?: string;
+  outcomeUncertain?: boolean;
   errorMessage?: string;
   retryCount?: number;
   cancelReasonCode?: string;
   cancelRemarks?: string;
+  cancelledAt?: string;
 }
 
 export interface WholesaleEwayBillState {
@@ -174,7 +188,15 @@ export async function reconcileEinvoiceIrn(invoiceId: string, locationId: string
 
 export async function recordManualEinvoiceIrn(
   invoiceId: string,
-  payload: { locationId: string; irn: string; ackNo: string; ackDt: string; signedQrCode: string },
+  payload: {
+    locationId: string;
+    irn: string;
+    ackNo: string;
+    ackDt: string;
+    signedQrCode: string;
+    signedInvoice?: string;
+    reconcileWithProvider?: boolean;
+  },
   idempotencyKey = `mirn_${crypto.randomUUID()}`,
 ) {
   const res = await api.post(`/pharmacy/wholesale/invoices/${encodeURIComponent(invoiceId)}/e-invoice/manual`, payload, { headers: { "Idempotency-Key": idempotencyKey } });
@@ -224,14 +246,81 @@ export async function generateCreditNoteIrn(creditNoteId: string, locationId: st
   return { applicable: true, status: "irn_generated", ...data } as WholesaleEinvoiceState;
 }
 
+export async function reconcileCreditNoteIrn(creditNoteId: string, locationId: string) {
+  const res = await api.post(`/pharmacy/returns/credit-notes/${encodeURIComponent(creditNoteId)}/e-invoice/reconcile`, { locationId });
+  const data = (res.data?.data || {}) as Partial<WholesaleEinvoiceState>;
+  return { applicable: true, ...data } as WholesaleEinvoiceState;
+}
+
 export async function recordManualCreditNoteIrn(
   creditNoteId: string,
-  payload: { locationId: string; irn: string; ackNo: string; ackDt: string; signedQrCode: string },
+  payload: {
+    locationId: string;
+    irn: string;
+    ackNo: string;
+    ackDt: string;
+    signedQrCode: string;
+    signedInvoice?: string;
+    reconcileWithProvider?: boolean;
+  },
   idempotencyKey: string,
 ) {
   const res = await api.post(`/pharmacy/returns/credit-notes/${encodeURIComponent(creditNoteId)}/e-invoice/manual`, payload, { headers: { "Idempotency-Key": idempotencyKey } });
   const data = (res.data?.data || {}) as Partial<WholesaleEinvoiceState>;
   return { applicable: true, status: "irn_generated", ...data } as WholesaleEinvoiceState;
+}
+
+export async function cancelCreditNoteIrn(
+  creditNoteId: string,
+  payload: { locationId: string; cancelReasonCode: "1" | "2" | "3" | "4"; cancelRemarks: string; manualPortalConfirmed?: boolean },
+) {
+  const res = await api.post(`/pharmacy/returns/credit-notes/${encodeURIComponent(creditNoteId)}/e-invoice/cancel`, payload);
+  return res.data?.data as WholesaleEinvoiceState;
+}
+
+export async function getFinancialNoteCompliance(financialNoteId: string, locationId: string) {
+  const res = await api.get(`/pharmacy/financial-notes/${encodeURIComponent(financialNoteId)}/compliance?locationId=${encodeURIComponent(locationId)}`);
+  return res.data?.data as WholesaleEinvoiceState | null;
+}
+
+export async function fetchFinancialNoteEinvoiceJson(financialNoteId: string, locationId: string) {
+  const res = await api.get(`/pharmacy/financial-notes/${encodeURIComponent(financialNoteId)}/e-invoice/json?locationId=${encodeURIComponent(locationId)}`);
+  return res.data?.data as { filename: string; payload: Record<string, unknown> };
+}
+
+export async function generateFinancialNoteIrn(financialNoteId: string, locationId: string, idempotencyKey = `fn_irn_${crypto.randomUUID()}`) {
+  const res = await api.post(`/pharmacy/financial-notes/${encodeURIComponent(financialNoteId)}/e-invoice/generate`, { locationId }, { headers: { "Idempotency-Key": idempotencyKey } });
+  return res.data?.data as WholesaleEinvoiceState;
+}
+
+export async function reconcileFinancialNoteIrn(financialNoteId: string, locationId: string) {
+  const res = await api.post(`/pharmacy/financial-notes/${encodeURIComponent(financialNoteId)}/e-invoice/reconcile`, { locationId });
+  return res.data?.data as WholesaleEinvoiceState;
+}
+
+export async function recordManualFinancialNoteIrn(
+  financialNoteId: string,
+  payload: {
+    locationId: string;
+    irn: string;
+    ackNo: string;
+    ackDt: string;
+    signedQrCode: string;
+    signedInvoice?: string;
+    reconcileWithProvider?: boolean;
+  },
+  idempotencyKey = `fn_mirn_${crypto.randomUUID()}`,
+) {
+  const res = await api.post(`/pharmacy/financial-notes/${encodeURIComponent(financialNoteId)}/e-invoice/manual`, payload, { headers: { "Idempotency-Key": idempotencyKey } });
+  return res.data?.data as WholesaleEinvoiceState;
+}
+
+export async function cancelFinancialNoteIrn(
+  financialNoteId: string,
+  payload: { locationId: string; cancelReasonCode: "1" | "2" | "3" | "4"; cancelRemarks: string; manualPortalConfirmed?: boolean },
+) {
+  const res = await api.post(`/pharmacy/financial-notes/${encodeURIComponent(financialNoteId)}/e-invoice/cancel`, payload);
+  return res.data?.data as WholesaleEinvoiceState;
 }
 
 export async function updateEwayBillPartB(

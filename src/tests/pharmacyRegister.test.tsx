@@ -58,3 +58,76 @@ it("applies selected range dates cleanly from the shared range picker", async ()
   expect(api.get.mock.calls[0][0]).toContain("startDate=2026-11-01");
   expect(api.get.mock.calls[0][0]).toContain("endDate=2026-11-20");
 });
+
+it("routes Schedule X and NDPS registers to separate statutory endpoints", async () => {
+  const sxRes = {
+    data: {
+      data: [{
+        ...entry(),
+        doctorName: undefined,
+        doctorRegNumber: undefined,
+        doctorAddress: undefined,
+        dispensedByName: undefined,
+        scheduleType: "schedule_x",
+        channel: "retail",
+        medicineName: "Ketamine 50mg",
+        prescriberName: "Dr. Meera",
+        prescriberRegNo: "KMC-4001",
+        prescriberAddress: "MG Road Clinic",
+        pharmacistName: "Pharma Rajesh",
+        pharmacistRegNumber: "RPH-901",
+        sellerLicenceForm: "20F",
+        sellerLicenceNumber: "MH-20F-01",
+        vaultCustodyVerified: true,
+        requiresReview: false,
+        missingEvidence: [],
+      }],
+      pagination: { total: 1, page: 1, limit: 25, totalPages: 1 },
+    },
+  };
+  const ndpsRes = {
+    data: {
+      data: [{
+        ...entry(),
+        doctorName: undefined,
+        doctorRegNumber: undefined,
+        doctorAddress: undefined,
+        dispensedByName: undefined,
+        scheduleType: "narcotic",
+        channel: "wholesale",
+        medicineName: "Morphine 10mg",
+        pharmacistName: "Pharma Rajesh",
+        pharmacistRegNumber: "RPH-901",
+        buyerLicenceForm: "20B",
+        buyerLicenceNumber: "MH-20B-88",
+        signedIndentRef: "IND-88",
+        ndpsAuthorityMode: "ndps_chemist",
+        ndpsLicenceNumber: "MH-NDPS-01",
+        form3ERef: "3E-0088",
+        consignmentNoteRef: "52D-99",
+        vaultCustodyVerified: true,
+        requiresReview: false,
+        missingEvidence: [],
+      }],
+      pagination: { total: 1, page: 1, limit: 25, totalPages: 1 },
+    },
+  };
+  api.get.mockImplementation(async (url: string) => url.includes("ndps-register") ? ndpsRes : url.includes("schedule-x-register") ? sxRes : page());
+  mount();
+  const trigger = screen.getByLabelText("Register type");
+  const select = document.getElementById(trigger.id.replace(/-trigger$/, ""))!;
+  fireEvent.change(select, { target: { value: "schedule_x" } });
+  await load();
+  expect(api.get.mock.calls[0][0]).toContain("/pharmacy/schedule-x-register?");
+  expect(screen.getByText("Ketamine 50mg")).toBeInTheDocument();
+  expect(screen.getByText(/Dr\. Meera.*KMC-4001/)).toBeInTheDocument();
+  expect(screen.queryByText("222222222222222222222222")).not.toBeInTheDocument();
+
+  fireEvent.change(select, { target: { value: "narcotic" } });
+  await load();
+  expect(api.get.mock.calls[1][0]).toContain("/pharmacy/ndps-register?");
+  expect(screen.getByText("Morphine 10mg")).toBeInTheDocument();
+  expect(screen.getAllByText(/MH-20B-88/).length).toBeGreaterThan(0);
+  expect(screen.getAllByText(/52D-99/).length).toBeGreaterThan(0);
+  expect(registerCsv([{ ...entry(), scheduleType: "narcotic", ndpsAuthorityMode: "ndps_chemist", ndpsLicenceNumber: "MH-NDPS-01", consignmentNoteRef: "52D-99" } as RegisterEntry])).toContain('"ndpsAuthorityMode"');
+});

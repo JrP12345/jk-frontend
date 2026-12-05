@@ -17,7 +17,29 @@ interface ComplianceGatewayState {
   username: string;
   enabled: boolean;
   revision: number;
+  lastVerifiedAt?: string | null;
+  lastAuthError?: string | null;
+  lastAuthFailedAt?: string | null;
+  authFailureCount?: number;
 }
+
+const ENDPOINT_SUGGESTIONS: Record<
+  ComplianceGatewayState["providerType"],
+  Record<ComplianceGatewayState["environment"], string[]>
+> = {
+  nic_irp_v1: {
+    sandbox: ["https://einv-apisandbox.nic.in", "https://einvoice1-trial.nic.in"],
+    production: ["https://einvoice1.gst.gov.in", "https://einvoice2.gst.gov.in"],
+  },
+  cleartax_compatible: {
+    sandbox: ["https://api-sandbox.clear.in"],
+    production: ["https://api.clear.in"],
+  },
+  generic_gsp_rest: {
+    sandbox: ["https://gstsandbox.charteredinfo.com", "https://einv-apisandbox.nic.in"],
+    production: ["https://einvapi.charteredinfo.com", "https://einvapimum1.charteredinfo.com"],
+  },
+};
 
 const msg = (error: unknown, fallback: string) =>
   (error as { response?: { data?: { message?: string } } }).response?.data?.message || fallback;
@@ -61,8 +83,8 @@ export function PharmacyComplianceGatewaySettings({ locationId }: { locationId: 
         if (!data || data.locationId !== locationId || controller.signal.aborted) return;
         setError("");
         setSettings(data);
-        setProviderType(data.providerType);
-        setEnvironment(data.environment);
+        setProviderType(data.providerType || "generic_gsp_rest");
+        setEnvironment(data.environment || "sandbox");
         setBaseUrl(data.baseUrl || "");
         setGstin(data.gstin || "");
         setClientId(data.clientId || "");
@@ -142,6 +164,12 @@ export function PharmacyComplianceGatewaySettings({ locationId }: { locationId: 
         </Alert>
       )}
       {notice && <Alert variant="info" title="Compliance gateway updated">{notice}</Alert>}
+      {settings?.lastAuthError && (
+        <Alert variant="warning" title={`Last IRP authentication error (${settings.authFailureCount || 1})`}>
+          {settings.lastAuthError}
+          {settings.lastAuthFailedAt ? ` (${new Date(settings.lastAuthFailedAt).toLocaleString("en-IN")})` : ""}
+        </Alert>
+      )}
       {settings && (
         <fieldset disabled={busy} className="space-y-2.5">
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -167,7 +195,26 @@ export function PharmacyComplianceGatewaySettings({ locationId }: { locationId: 
               ]}
             />
           </div>
-          <Input size="sm" label="GSP / IRP HTTPS Base URL *" value={baseUrl} placeholder="https://api.gsp-provider.in" onChange={e => { setBaseUrl(e.target.value); setConfirmed(false); }} />
+          <div className="space-y-1">
+            {(() => {
+              const hints = ENDPOINT_SUGGESTIONS[providerType]?.[environment] || ENDPOINT_SUGGESTIONS.generic_gsp_rest.sandbox;
+              return (
+                <Input
+                  size="sm"
+                  label="GSP / IRP HTTPS Base URL *"
+                  value={baseUrl}
+                  placeholder={hints[0]}
+                  onChange={e => { setBaseUrl(e.target.value); setConfirmed(false); }}
+                  hint={`Approved hosts (${environment}): ${hints.join(", ")}`}
+                />
+              );
+            })()}
+            {settings.lastVerifiedAt && (
+              <p className="text-[11px] text-text-secondary">
+                Last verified IRP session: {new Date(settings.lastVerifiedAt).toLocaleString("en-IN")}
+              </p>
+            )}
+          </div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
             <Input size="sm" label="Branch GSTIN *" value={gstin} maxLength={15} onChange={e => { setGstin(e.target.value.toUpperCase()); setConfirmed(false); }} />
             <Input size="sm" label="API Client ID *" value={clientId} autoComplete="off" onChange={e => { setClientId(e.target.value); setConfirmed(false); }} />

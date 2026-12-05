@@ -10,10 +10,27 @@ export type DrugLicenceFormType =
   | "21A"
   | "20F"
   | "20G"
+  | "ndps_chemist"
+  | "ndps_dealer"
+  | "ndps_rmi"
   | "20B_21B"
   | "20_21"
   | "institutional"
   | "other";
+
+export interface PartyDrugLicence {
+  number: string;
+  validUntil?: string;
+  formType?: DrugLicenceFormType;
+  stateCode?: string;
+  retentionPaidAt?: string;
+  retentionReceiptRef?: string;
+  nextRetentionDue?: string;
+  continuationKind?: "retention_pending" | "renewal_pending";
+  continuationRef?: string;
+  continuationSubmittedOn?: string;
+  status?: "active" | "suspended" | "cancelled";
+}
 
 export interface PharmacyParty {
   memberDiscountBps?: number;
@@ -24,8 +41,8 @@ export interface PharmacyParty {
   shippingAddress?: string; shippingCity?: string; shippingPincode?: string; shippingStateCode?: string;
   phone: string; email: string;
   creditPolicy?: { limitPaise?: number; termsDays?: number; blockOverdue: boolean } | null;
-  gstRegistration: "registered" | "unregistered"; gstin?: string;
-  licence?: { number: string; validUntil?: string; formType?: DrugLicenceFormType };
+  gstRegistration: "registered" | "composition" | "unregistered"; gstin?: string;
+  licence?: PartyDrugLicence;
   archived: boolean; revision: number;
 }
 export interface PurchaseLine {

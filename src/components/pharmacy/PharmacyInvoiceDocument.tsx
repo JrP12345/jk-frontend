@@ -6,6 +6,9 @@ import styles from "./PharmacyPrint.module.css";
 /** Print only saved issuer, recipient, lots and calculation; never substitute current catalogue data. */
 export function PharmacyInvoiceDocument({ invoice }: { invoice: IssuedPharmacyInvoice }) {
   const document = invoice.taxDocument, issuer = document.issuer;
+  const taxMode = invoice.calculation?.taxMode || ((invoice.igstTotal ?? 0) > 0 ? "igst" : (invoice.utgstTotal ?? 0) > 0 ? "utgst" : "sgst");
+  const isUt = taxMode === "utgst";
+  const isIgst = taxMode === "igst";
   const currency = invoice.currency || "INR", amount = (value: number) => formatCurrency(value, currency, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const money = (paise: number) => amount(paise / 100);
   const issued = new Date(invoice.issuedAt);
@@ -31,7 +34,7 @@ export function PharmacyInvoiceDocument({ invoice }: { invoice: IssuedPharmacyIn
     {document.notice && <p className={styles.documentNotice}>{document.notice}</p>}
     <table className={styles.items} aria-label="Billed medicines and tax">
       <colgroup><col style={{ width: "4%" }} /><col style={{ width: "26%" }} /><col style={{ width: "8%" }} /><col style={{ width: "10%" }} /><col style={{ width: "13%" }} /><col style={{ width: "6%" }} /><col style={{ width: "10%" }} /><col style={{ width: "10%" }} /><col style={{ width: "13%" }} /></colgroup>
-      <thead><tr><th scope="col">#</th><th scope="col">Item / HSN</th><th scope="col">Qty</th><th scope="col">Rate*</th><th scope="col">Value</th><th scope="col">GST</th><th scope="col">CGST</th><th scope="col">SGST</th><th scope="col">Amount</th></tr></thead>
+      <thead><tr><th scope="col">#</th><th scope="col">Item / HSN</th><th scope="col">Qty</th><th scope="col">Rate*</th><th scope="col">Value</th><th scope="col">GST</th><th scope="col">CGST</th><th scope="col">{isIgst ? "IGST" : isUt ? "UTGST" : "SGST"}</th><th scope="col">Amount</th></tr></thead>
       <tbody>{invoice.items.map((item, index) => {
         const rates = [...new Set(item.batches?.map(lot => lot.sellingPricePaise) || [])];
         return <Fragment key={index}><tr className={styles.itemRow}>
@@ -39,7 +42,7 @@ export function PharmacyInvoiceDocument({ invoice }: { invoice: IssuedPharmacyIn
           <td data-label="Quantity">{item.quantity}<small>{item.unitSnapshot?.baseUnit || item.unitCode}</small></td>
           <td data-label="Rate (tax inclusive)">{rates.length === 1 ? money(rates[0]) : rates.length > 1 ? "See batches" : item.quantity > 0 ? money(item.grossAmountPaise / item.quantity) : "—"}</td>
           <td data-label="Value before GST">{money(item.baseAmountPaise)}</td><td data-label="GST rate">{item.gstRate}%</td>
-          <td data-label="CGST">{money(item.cgstPaise)}<small>{item.gstRate / 2}%</small></td><td data-label="SGST">{money(item.sgstPaise)}<small>{item.gstRate / 2}%</small></td><td data-label="Amount"><strong>{money(item.grossAmountPaise)}</strong></td>
+          <td data-label="CGST">{money(isIgst ? 0 : item.cgstPaise)}<small>{isIgst ? 0 : item.gstRate / 2}%</small></td><td data-label={isIgst ? "IGST" : isUt ? "UTGST" : "SGST"}>{money(isIgst ? (item.igstPaise ?? 0) : isUt ? (item.utgstPaise ?? 0) : item.sgstPaise)}<small>{isIgst ? item.gstRate : item.gstRate / 2}%</small></td><td data-label="Amount"><strong>{money(item.grossAmountPaise)}</strong></td>
         </tr>{item.batches?.map((lot, lotIndex) => <tr key={lotIndex} className={styles.batchRow}><td /><td colSpan={8} data-label="Batch details"><div>
           <span>Batch <strong>{lot.batchNumber}</strong></span><span>Expiry {lot.expiryValue}</span><span>{lot.quantity} {item.unitSnapshot?.baseUnit || item.unitCode}</span><span>MRP / unit {money(lot.mrpPaise)}</span>{rates.length > 1 && <span>Rate / unit {money(lot.sellingPricePaise)}</span>}
         </div></td></tr>)}</Fragment>;
@@ -50,7 +53,7 @@ export function PharmacyInvoiceDocument({ invoice }: { invoice: IssuedPharmacyIn
         <div className={styles.documentNotes}><h3>Billing notes</h3><p>* Rates include applicable GST. Item values and amounts include applied discounts.</p>
           {invoice.calculation && <p>Discount included: {money(invoice.calculation.totals.lineDiscountPaise + invoice.calculation.totals.invoiceDiscountPaise)}</p>}
           <p>Batch and expiry details reflect the goods supplied. Retain this bill for your records.</p></div>
-        <dl className={styles.documentTotals}><div><dt>Value before GST</dt><dd>{amount(invoice.subtotal)}</dd></div><div><dt>CGST</dt><dd>{amount(invoice.cgstTotal)}</dd></div><div><dt>SGST</dt><dd>{amount(invoice.sgstTotal)}</dd></div>
+        <dl className={styles.documentTotals}><div><dt>Value before GST</dt><dd>{amount(invoice.subtotal)}</dd></div>{isIgst ? <div><dt>IGST</dt><dd>{amount(invoice.igstTotal ?? 0)}</dd></div> : <><div><dt>CGST</dt><dd>{amount(invoice.cgstTotal)}</dd></div><div><dt>{isUt ? "UTGST" : "SGST"}</dt><dd>{amount(isUt ? (invoice.utgstTotal ?? 0) : invoice.sgstTotal)}</dd></div></>}
           {invoice.calculation && <div><dt>Round-off</dt><dd>{money(invoice.calculation.totals.roundOffPaise)}</dd></div>}
           <div className={styles.grandTotal}><dt>Total ({currency})</dt><dd>{amount(invoice.totalAmount)}</dd></div>
           {hasPayment && <><div><dt>Amount received</dt><dd>{amount(invoice.amountPaid!)}</dd></div><div><dt>Balance due</dt><dd>{amount(invoice.balanceDue!)}</dd></div></>}

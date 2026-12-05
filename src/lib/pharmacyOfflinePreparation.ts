@@ -64,7 +64,7 @@ export async function verifyOfflinePreparation(value: unknown, scope: OfflinePre
   validateOfflineNumberLease(lease);
   if (!Number.isFinite(now) || now < Date.parse(raw.preparedAt) - 60_000 || now > Date.parse(raw.validUntil) || raw.preparedAt < lease.validFrom || raw.preparedAt >= lease.validUntil || raw.validUntil !== lease.validUntil || lease.id !== scope.enrollmentId ||
       !objectId(raw.drawer.id) || !text(raw.drawer.code, 40) || !whole(raw.drawer.openingFloatPaise) ||
-      !text(raw.issuer.legalName) || !text(raw.issuer.address) || !text(raw.issuer.authorisedSignatory) || !/^(0[1-9]|[12][0-9]|3[0-8])$/.test(String(raw.issuer.stateCode)) ||
+      !text(raw.issuer.legalName) || !text(raw.issuer.address) || !text(raw.issuer.authorisedSignatory) || !/^(0[1-9]|[12][0-9]|3[0-8]|97)$/.test(String(raw.issuer.stateCode)) || String(raw.issuer.stateCode) === "25" ||
       !["regular", "composition", "unregistered"].includes(String(raw.issuer.registration)) || !Array.isArray(raw.issuer.drugLicenceNumbers) || !raw.issuer.drugLicenceNumbers.length || raw.issuer.drugLicenceNumbers.length > 10 ||
       raw.issuer.drugLicenceNumbers.some(value => !text(value)) || (raw.issuer.registration === "unregistered" ? Boolean(raw.issuer.gstin) : !/^[0-9A-Z]{15}$/.test(String(raw.issuer.gstin)))) return fail();
   const products: PreparedOfflineProduct[] = [], lots: OfflinePreparedData["lots"] = [], productIds = new Set<string>(), lotIds = new Set<string>();
@@ -82,7 +82,7 @@ export async function verifyOfflinePreparation(value: unknown, scope: OfflinePre
         if (productIds.has(value.id) || !text(value.name, 200) || !text(value.genericName) || !record(unit) || !whole(unit.version, 1) || !text(unit.baseUnit, 40) || !text(unit.packUnit, 40) || !whole(unit.unitsPerPack, 1, 1000000) ||
             !whole(value.stockQuantity) || !whole(value.availableQuantity, 1) || value.availableQuantity > value.stockQuantity || !whole(value.stockRevision) || !whole(value.dispensingRevision, 1) || !whole(value.taxRevision, 1) ||
             !/^\d{4}(\d{2})?(\d{2})?$/.test(String(value.hsnSacCode)) || !/^[A-Z]{3}$/.test(String(value.unitCode)) || !whole(value.gstRateBps, 0, 10000) || !whole(value.classificationGstRateBps, 0, 10000) || (raw.issuer.registration === "regular" ? value.gstRateBps !== value.classificationGstRateBps : value.gstRateBps !== 0) ||
-            !["taxable", "exempt", "nil_rated"].includes(String(value.taxTreatment)) || !text(value.taxReviewReference) || !Array.isArray(value.barcodes) || value.barcodes.length > 100 || value.barcodes.some(code => !text(code, 100))) return fail();
+            !["taxable", "exempt", "nil_rated", "zero_rated", "non_gst"].includes(String(value.taxTreatment)) || !text(value.taxReviewReference) || !Array.isArray(value.barcodes) || value.barcodes.length > 100 || value.barcodes.some(code => !text(code, 100))) return fail();
         validatePharmacyUnits(unit as unknown as PharmacyUnitDefinition);
         productIds.add(value.id); const product = { ...value }; delete product.kind; products.push(product as unknown as PreparedOfflineProduct);
       } else if (value.kind === "lot") {

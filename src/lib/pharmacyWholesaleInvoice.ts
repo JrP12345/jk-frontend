@@ -4,12 +4,25 @@ import type { WholesaleDispatchDetails, WholesaleEinvoiceState, WholesaleEwayBil
 
 export interface WholesaleB2BTaxDocument {
   version: 4;
-  kind: "tax_invoice" | "bill_of_supply" | "invoice_cum_bill_of_supply";
+  kind: "tax_invoice" | "bill_of_supply" | "invoice_cum_bill_of_supply" | "ordinary_bill";
   pricingPolicy: string;
   supplyMode: "wholesale_b2b";
   signatureMode: "manual_on_print";
   supplyType?: "intra_state" | "intra_ut" | "inter_state";
-  supplyBasis?: "billing_state" | "shipping_state";
+  supplyNature?: "ordinary_delivery" | "third_party_bill_to_ship_to" | "counter_pickup";
+  placeOfSupplyRule?: "igst_sec_10_1_a" | "igst_sec_10_1_b" | "igst_sec_10_1_c";
+  supplyBasis?: "billing_state" | "shipping_state" | "seller_location";
+  thirdPartyShipTo?: {
+    legalName?: string;
+    gstin?: string;
+    address?: string;
+    city?: string;
+    pincode?: string;
+    stateCode?: string;
+    licenceNumber?: string;
+    licenceFormType?: string;
+    directionReference?: string;
+  };
   ewayBillAdvisory?: boolean;
   issuer: {
     legalName: string;
@@ -172,11 +185,11 @@ export function canPrintWholesaleInvoice(value: unknown): value is IssuedWholesa
     !doc ||
     doc.version !== 4 ||
     doc.supplyMode !== "wholesale_b2b" ||
-    !["tax_invoice", "bill_of_supply", "invoice_cum_bill_of_supply"].includes(doc.kind) ||
-    doc.issuer?.registration !== "regular" ||
+    !["tax_invoice", "bill_of_supply", "invoice_cum_bill_of_supply", "ordinary_bill"].includes(doc.kind) ||
+    !["regular", "composition", "unregistered"].includes(doc.issuer?.registration) ||
     !doc.issuer?.legalName ||
     !doc.issuer?.address ||
-    !doc.issuer?.gstin ||
+    (doc.issuer?.registration === "unregistered" ? Boolean(doc.issuer?.gstin) : !doc.issuer?.gstin) ||
     !doc.issuer?.authorisedSignatory ||
     !doc.issuer?.wholesaleDrugLicenceNumbers?.length ||
     !doc.recipient?.name ||
@@ -195,7 +208,7 @@ export function canPrintWholesaleInvoice(value: unknown): value is IssuedWholesa
     calc.policy !== "pharmacy-paise-v2" ||
     calc.currency !== "INR" ||
     calc.priceMode !== "exclusive" ||
-    !["sgst", "utgst", "igst"].includes(calc.taxMode)
+    !["sgst", "utgst", "igst", "none"].includes(calc.taxMode)
   ) {
     return false;
   }

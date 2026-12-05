@@ -16,10 +16,12 @@ import {
   serializeWholesaleSchemeOption,
   WHOLESALE_SCHEME_PRESETS,
   type LocalWholesaleDraftLine,
+  type ThirdPartyShipToInput,
   type WholesaleCustomer,
   type WholesalePriceBasis,
   type WholesaleProduct,
   type WholesaleQuoteResult,
+  type WholesaleSupplyNature,
 } from "@/lib/pharmacyWholesale";
 import { parseReceiptPaise } from "@/lib/pharmacyStockReceipts";
 import { useAuthStore } from "@/store/authStore";
@@ -46,11 +48,22 @@ export function PharmacyWholesaleQuotation({
   const orgId = organizationId || user?.organization_id || "";
 
   const [sellerStateCode, setSellerStateCode] = useState("");
+  const [sellerRegistration, setSellerRegistration] = useState<"regular" | "composition" | "unregistered">("regular");
   const [customers, setCustomers] = useState<WholesaleCustomer[]>([]);
   const [customerSearch, setCustomerSearch] = useState("");
   const [selectedCustomer, setSelectedCustomer] = useState<WholesaleCustomer | null>(null);
+  const [supplyNature, setSupplyNature] = useState<WholesaleSupplyNature>("ordinary_delivery");
   const [shippingStateOverride, setShippingStateOverride] = useState("");
   const [shippingAddressOverride, setShippingAddressOverride] = useState("");
+  const [tpLegalName, setTpLegalName] = useState("");
+  const [tpGstin, setTpGstin] = useState("");
+  const [tpAddress, setTpAddress] = useState("");
+  const [tpCity, setTpCity] = useState("");
+  const [tpPinCode, setTpPinCode] = useState("");
+  const [tpStateCode, setTpStateCode] = useState("");
+  const [tpLicenceNumber, setTpLicenceNumber] = useState("");
+  const [tpLicenceFormType, setTpLicenceFormType] = useState("20B");
+  const [tpDirectionRef, setTpDirectionRef] = useState("");
 
   const [products, setProducts] = useState<WholesaleProduct[]>([]);
   const [productSearch, setProductSearch] = useState("");
@@ -90,7 +103,14 @@ export function PharmacyWholesaleQuotation({
     if (orgId) {
       readPharmacyIssuer(locationId, orgId, controller.signal)
         .then(profile => {
-          if (!controller.signal.aborted && profile?.stateCode) setSellerStateCode(profile.stateCode);
+          if (!controller.signal.aborted && profile?.stateCode) {
+            setSellerStateCode(profile.stateCode);
+            setSellerRegistration(
+              profile.registration === "composition" || profile.registration === "unregistered"
+                ? profile.registration
+                : "regular",
+            );
+          }
         })
         .catch(() => { /* seller profile check is enforced authoritatively by the quote API */ });
     }
@@ -143,8 +163,26 @@ export function PharmacyWholesaleQuotation({
       buyerBillingStateCode: billingState,
       buyerShippingStateCode: selectedCustomer.shippingStateCode,
       overrideShippingStateCode: shippingStateOverride,
+      supplyNature,
+      thirdPartyShipStateCode: tpStateCode,
+      sellerRegistration,
     });
-  }, [selectedCustomer, sellerStateCode, shippingStateOverride]);
+  }, [selectedCustomer, sellerStateCode, shippingStateOverride, supplyNature, tpStateCode, sellerRegistration]);
+
+  const thirdPartyPayload: ThirdPartyShipToInput | undefined =
+    supplyNature === "third_party_bill_to_ship_to"
+      ? {
+          legalName: tpLegalName.trim(),
+          ...(tpGstin.trim() ? { gstin: tpGstin.trim().toUpperCase() } : {}),
+          address: tpAddress.trim(),
+          ...(tpCity.trim() ? { city: tpCity.trim() } : {}),
+          ...(tpPinCode.trim() ? { pincode: tpPinCode.trim() } : {}),
+          stateCode: tpStateCode.trim(),
+          licenceNumber: tpLicenceNumber.trim(),
+          ...(tpLicenceFormType.trim() ? { licenceFormType: tpLicenceFormType.trim() } : {}),
+          directionReference: tpDirectionRef.trim(),
+        }
+      : undefined;
 
   const invoiceDiscountPaise = parseReceiptPaise(invoiceDiscount) ?? 0;
   const roundOffPaise = /^-?\d+$/.test(roundOff.trim()) && Math.abs(Number(roundOff.trim())) <= 99 ? Number(roundOff.trim()) : 0;
@@ -203,8 +241,10 @@ export function PharmacyWholesaleQuotation({
         locationId,
         customerId: selectedCustomer.id,
         expectedInventoryMode: inventoryMode,
-        ...(shippingStateOverride.trim() ? { shippingStateCode: shippingStateOverride.trim() } : {}),
-        ...(shippingAddressOverride.trim() ? { shippingAddress: shippingAddressOverride.trim() } : {}),
+        supplyNature,
+        ...(thirdPartyPayload ? { thirdPartyShipTo: thirdPartyPayload } : {}),
+        ...(supplyNature !== "counter_pickup" && shippingStateOverride.trim() ? { shippingStateCode: shippingStateOverride.trim() } : {}),
+        ...(supplyNature !== "counter_pickup" && shippingAddressOverride.trim() ? { shippingAddress: shippingAddressOverride.trim() } : {}),
         invoiceDiscountPaise,
         roundOffPaise,
         lines: lines.map(line => ({
@@ -303,37 +343,73 @@ export function PharmacyWholesaleQuotation({
                   {selectedCustomer.eligibilityReasons.join(" ")}
                 </Alert>
               )}
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <Input
-                  size="sm"
-                  label="Ship-to state code (optional)"
-                  value={shippingStateOverride}
-                  maxLength={2}
-                  placeholder={selectedCustomer.shippingStateCode || selectedCustomer.stateCode || ""}
-                  onChange={event => {
-                    invalidateQuote();
-                    setShippingStateOverride(event.target.value);
-                  }}
-                />
-                <Input
-                  size="sm"
-                  label="Ship-to address (optional)"
-                  value={shippingAddressOverride}
-                  placeholder={selectedCustomer.shippingAddress || selectedCustomer.address}
-                  onChange={event => {
-                    invalidateQuote();
-                    setShippingAddressOverride(event.target.value);
-                  }}
-                />
-              </div>
+              <Select
+                size="sm"
+                label="Supply & GST rule *"
+                value={supplyNature}
+                onChange={event => {
+                  invalidateQuote();
+                  setSupplyNature(event.target.value as WholesaleSupplyNature);
+                }}
+                options={[
+                  { value: "ordinary_delivery", label: "Ordinary delivery (Sec 10(1)(a) Ship-To / Bill-To)" },
+                  { value: "third_party_bill_to_ship_to", label: "Third-party Bill-To / Ship-To (Sec 10(1)(b))" },
+                  { value: "counter_pickup", label: "Ex-works / Counter pickup (Sec 10(1)(c))" },
+                ]}
+              />
+              {supplyNature === "ordinary_delivery" && (
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <Input
+                    size="sm"
+                    label="Ship-to state code (optional)"
+                    value={shippingStateOverride}
+                    maxLength={2}
+                    placeholder={selectedCustomer.shippingStateCode || selectedCustomer.stateCode || ""}
+                    onChange={event => {
+                      invalidateQuote();
+                      setShippingStateOverride(event.target.value);
+                    }}
+                  />
+                  <Input
+                    size="sm"
+                    label="Ship-to address (optional)"
+                    value={shippingAddressOverride}
+                    placeholder={selectedCustomer.shippingAddress || selectedCustomer.address}
+                    onChange={event => {
+                      invalidateQuote();
+                      setShippingAddressOverride(event.target.value);
+                    }}
+                  />
+                </div>
+              )}
+              {supplyNature === "third_party_bill_to_ship_to" && (
+                <div className="grid grid-cols-1 gap-2 rounded-lg border border-border/60 bg-surface p-2 sm:grid-cols-2">
+                  <Input size="sm" label="Consignee legal name *" value={tpLegalName} onChange={e => { invalidateQuote(); setTpLegalName(e.target.value); }} />
+                  <Input size="sm" label="Consignee state code *" maxLength={2} value={tpStateCode} onChange={e => { invalidateQuote(); setTpStateCode(e.target.value); }} />
+                  <Input size="sm" label="Consignee GSTIN (optional)" maxLength={15} value={tpGstin} onChange={e => { invalidateQuote(); setTpGstin(e.target.value.toUpperCase()); }} />
+                  <Input size="sm" label="Consignee DL number *" value={tpLicenceNumber} onChange={e => { invalidateQuote(); setTpLicenceNumber(e.target.value); }} />
+                  <Input size="sm" label="Consignee DL form (e.g. 20B)" value={tpLicenceFormType} onChange={e => { invalidateQuote(); setTpLicenceFormType(e.target.value); }} />
+                  <Input size="sm" label="Buyer written direction ref *" value={tpDirectionRef} onChange={e => { invalidateQuote(); setTpDirectionRef(e.target.value); }} />
+                  <Input size="sm" label="Consignee PIN" maxLength={6} value={tpPinCode} onChange={e => { invalidateQuote(); setTpPinCode(e.target.value.replace(/\D/g, "").slice(0, 6)); }} />
+                  <Input size="sm" label="Consignee city" value={tpCity} onChange={e => { invalidateQuote(); setTpCity(e.target.value); }} />
+                  <Input size="sm" label="Consignee delivery address *" className="sm:col-span-2" value={tpAddress} onChange={e => { invalidateQuote(); setTpAddress(e.target.value); }} />
+                </div>
+              )}
+              {sellerRegistration === "composition" && activeTaxContext?.supplyType === "inter_state" && (
+                <Alert variant="error" title="Composition inter-state blocked">
+                  CGST Section 10(2)(c) prohibits inter-state outward supply by a composition taxpayer.
+                </Alert>
+              )}
               {activeTaxContext && (
                 <p className="font-medium text-text">
-                  Place of Supply: State {activeTaxContext.placeOfSupplyStateCode} ({activeTaxContext.supplyBasis === "shipping_state" ? "Shipping" : "Billing"}) ·{" "}
-                  {activeTaxContext.taxMode === "igst"
-                    ? "Inter-state IGST"
-                    : activeTaxContext.taxMode === "utgst"
-                      ? "Intra-UT CGST + UTGST"
-                      : "Intra-state CGST + SGST"}
+                  Place of Supply: State {activeTaxContext.placeOfSupplyStateCode} ({activeTaxContext.supplyBasis === "seller_location" ? "Seller location · Sec 10(1)(c)" : activeTaxContext.supplyNature === "third_party_bill_to_ship_to" ? "Bill-To · Sec 10(1)(b)" : activeTaxContext.supplyBasis === "shipping_state" ? "Shipping" : "Billing"}) ·{" "}
+                  {activeTaxContext.taxMode === "none"
+                    ? "Bill of Supply / Non-GST (0%)"
+                    : activeTaxContext.taxMode === "igst"
+                      ? "Inter-state IGST"
+                      : activeTaxContext.taxMode === "utgst"
+                        ? "Intra-UT CGST + UTGST"
+                        : "Intra-state CGST + SGST"}
                 </p>
               )}
             </div>
@@ -696,18 +772,22 @@ export function PharmacyWholesaleQuotation({
                   </div>
                   <div>
                     <dt className="text-text-secondary">
-                      {activeTaxContext?.taxMode === "igst"
-                        ? "IGST"
-                        : activeTaxContext?.taxMode === "utgst"
-                          ? "CGST + UTGST"
-                          : "CGST + SGST"}
+                      {activeTaxContext?.taxMode === "none"
+                        ? "GST (Exempt / Comp.)"
+                        : activeTaxContext?.taxMode === "igst"
+                          ? "IGST"
+                          : activeTaxContext?.taxMode === "utgst"
+                            ? "CGST + UTGST"
+                            : "CGST + SGST"}
                     </dt>
                     <dd className="font-semibold tabular-nums">
-                      {activeTaxContext?.taxMode === "igst"
-                        ? inr(activeCalculation.totals.igstPaise)
-                        : activeTaxContext?.taxMode === "utgst"
-                          ? `${inr(activeCalculation.totals.cgstPaise)} + ${inr(activeCalculation.totals.utgstPaise)}`
-                          : `${inr(activeCalculation.totals.cgstPaise)} + ${inr(activeCalculation.totals.sgstPaise)}`}
+                      {activeTaxContext?.taxMode === "none"
+                        ? inr(0)
+                        : activeTaxContext?.taxMode === "igst"
+                          ? inr(activeCalculation.totals.igstPaise)
+                          : activeTaxContext?.taxMode === "utgst"
+                            ? `${inr(activeCalculation.totals.cgstPaise)} + ${inr(activeCalculation.totals.utgstPaise)}`
+                            : `${inr(activeCalculation.totals.cgstPaise)} + ${inr(activeCalculation.totals.sgstPaise)}`}
                     </dd>
                   </div>
                   <div>

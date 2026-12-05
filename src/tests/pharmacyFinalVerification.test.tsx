@@ -7,6 +7,8 @@ import { PharmacyProductStockTools } from "@/components/pharmacy/PharmacyProduct
 import { PharmacyProductReview } from "@/components/pharmacy/PharmacyProductReview";
 import { PharmacyInternationalPanel } from "@/components/pharmacy/PharmacyInternationalPanel";
 import { PharmacyCounter } from "@/components/pharmacy/PharmacyCounter";
+import { PharmacyFileCustody } from "@/components/pharmacy/PharmacyFileCustody";
+import { PharmacyDpcoPanel } from "@/components/pharmacy/PharmacyDpcoPanel";
 import { datePickerInput } from "./datePickerTestUtils";
 
 vi.mock("@/lib/api", () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }));
@@ -73,9 +75,33 @@ it("configures structured drug licences (Form 20F/20G/Rule 62A) in PharmacyIssue
   expect(vi.mocked(api.put)).toHaveBeenCalledWith(
     "/pharmacy/locations/loc-1/tax-profile?organizationId=org-1",
     expect.objectContaining({
-      drugLicences: [{ formType: "20F", number: "GJ-20F-77", validUntil: "2030-12-31" }],
+      drugLicences: [{ formType: "20F", number: "GJ-20F-77", validUntil: "2030-12-31", stateCode: "24", status: "active" }],
     }),
   );
+});
+
+it("displays statutory minimum retention floor on PharmacyFileCustody records", async () => {
+  vi.mocked(api.get).mockResolvedValue(
+    wrap({
+      fileId: "2".repeat(24),
+      locationId: "1".repeat(24),
+      revision: 1,
+      state: "retained",
+      retainUntil: "2029-12-04T00:00:00.000Z",
+      legalHold: false,
+      pendingUploads: 0,
+      purgedAt: null,
+      policyReference: "Statutory H1",
+      reviewReference: "Review 1",
+      holdReason: "",
+      statutoryMinimumYears: 3,
+      statutoryMinimumRetainUntil: "2029-12-04T00:00:00.000Z",
+    }),
+  );
+  render(<PharmacyFileCustody locationId={"1".repeat(24)} fileId={"2".repeat(24)} onChanged={() => {}} />);
+  fireEvent.click(screen.getByText("Retention, legal hold and file removal"));
+  fireEvent.click(screen.getByRole("button", { name: "Load file custody" }));
+  await screen.findByText(/Statutory floor: retain until at least 2029-12-04 \(3 yr\)\./);
 });
 
 it("logs a batch cold-chain excursion from PharmacyProductStockTools and refreshes status", async () => {
@@ -202,7 +228,7 @@ it("renders non-IN multi-currency checkout, quote and refund table in PharmacyIn
   await screen.findByText(/Refund recorded \(refunded\)/);
 });
 
-it("displays veterinary withdrawal warnings and enforces Schedule X Rule 65(9) vault controls in PharmacyCounter", async () => {
+it("displays veterinary withdrawal warnings and blocks walk-in Schedule X dispensing in PharmacyCounter", async () => {
   const sxProd = {
     id: "med-sx-1",
     name: "Ketamine Vet 50mg",
@@ -246,18 +272,83 @@ it("displays veterinary withdrawal warnings and enforces Schedule X Rule 65(9) v
   expect(screen.getByText(/Vet · Withdrawal 7d/)).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: /Add Ketamine Vet 50mg/ }));
-  await screen.findByText("Schedule X / NDPS Vault Custody (Rule 65(9))");
+  await screen.findByText("Schedule X / NDPS blocked in walk-in POS");
   expect(screen.getByText(/Vet withdrawal advisory: 7 days \(Canine\)/)).toBeInTheDocument();
+  expect(screen.queryByRole("checkbox", { name: "Double-lock vault custody verified" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Save counter bill" })).toBeDisabled();
-
-  fireEvent.click(screen.getByRole("checkbox", { name: "Double-lock vault custody verified" }));
-  fireEvent.change(screen.getByLabelText("Duplicate Rx copy reference *"), { target: { value: "RX-DUP-2026-88" } });
-  fireEvent.click(screen.getByRole("button", { name: "Refresh prices" }));
-  await waitFor(() => expect(vi.mocked(api.post)).toHaveBeenCalledWith(
-    "/pharmacy/sales/quote",
-    expect.objectContaining({
-      scheduleXControl: expect.objectContaining({ vaultCustodyVerified: true, prescriptionCopyRef: "RX-DUP-2026-88" }),
-    }),
+  expect(vi.mocked(api.post)).not.toHaveBeenCalledWith(
     expect.anything(),
-  ));
+    expect.objectContaining({ scheduleXControl: expect.anything() }),
+    expect.anything(),
+  );
+});
+
+it("renders separate Schedule X and NDPS registers in PharmacyDpcoPanel", async () => {
+  vi.mocked(api.get).mockImplementation(async url => {
+    const s = String(url);
+    if (s.includes("/dpco-ceilings")) return wrap({ items: [] });
+    if (s.includes("/schedule-x-register")) {
+      return wrap({
+        items: [
+          {
+            _id: "sx-1",
+            channel: "retail",
+            medicineName: "Ketamine HCl 50mg",
+            scheduleType: "schedule_x",
+            batchNumber: "SX-B1",
+            quantityDispensed: 2,
+            sellerLicenceForm: "20F",
+            sellerLicenceNumber: "GJ-20F-01",
+            retentionUntil: "2028-12-04T00:00:00.000Z",
+            dispensedAt: "2026-12-04T10:00:00.000Z",
+            createdAt: "2026-12-04T10:00:00.000Z",
+          },
+        ],
+      });
+    }
+    if (s.includes("/ndps-register")) {
+      return wrap({
+        items: [
+          {
+            _id: "nd-1",
+            channel: "clinical",
+            medicineName: "Morphine Sulphate 10mg",
+            batchNumber: "ND-B1",
+            quantityDispensed: 4,
+            ndpsAuthorityMode: "recognized_medical_institution",
+            ndpsLicenceForm: "ndps_rmi",
+            ndpsLicenceNumber: "GJ-RMI-01",
+            form3ERef: "3E-77",
+            consignmentNoteRef: "52D-77",
+            retentionUntil: "2028-12-04T00:00:00.000Z",
+            dispensedAt: "2026-12-04T10:00:00.000Z",
+            createdAt: "2026-12-04T10:00:00.000Z",
+          },
+        ],
+      });
+    }
+    return wrap({ items: [] });
+  });
+
+  render(<PharmacyDpcoPanel locationId="loc-1" canManage={true} />);
+  await screen.findByText("Schedule X Register (Form 20F/20G · Rule 65(9) · 2-Year Retention)");
+  expect(screen.getByText("NDPS Register (Form 3E / Rule 52D / Form 3F · 2-Year Retention)")).toBeInTheDocument();
+  expect(screen.getAllByText("Ketamine HCl 50mg").length).toBeGreaterThan(0);
+  expect(screen.getAllByText("Morphine Sulphate 10mg").length).toBeGreaterThan(0);
+  expect(screen.getAllByText("52D-77").length).toBeGreaterThan(0);
+});
+
+it("keeps NPPA DPCO ceilings visible when the user lacks register read permission", async () => {
+  vi.mocked(api.get).mockImplementation(async url => {
+    const s = String(url);
+    if (s.includes("/dpco-ceilings")) {
+      return wrap({ items: [{ id: "dpco-1", genericName: "Amoxicillin 500", ceilingPricePaise: 900, gstRatePercent: 12, notificationRef: "S.O. 111" }] });
+    }
+    const err = Object.assign(new Error("Forbidden"), { response: { status: 403 } });
+    throw err;
+  });
+
+  render(<PharmacyDpcoPanel locationId="loc-1" canManage={true} canReadRegister={false} />);
+  expect((await screen.findAllByText("Amoxicillin 500")).length).toBeGreaterThan(0);
+  expect(screen.queryByText(/Schedule X Register/)).not.toBeInTheDocument();
 });

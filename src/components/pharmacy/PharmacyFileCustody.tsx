@@ -233,6 +233,9 @@ export function PharmacyFileCustody({
           <div className="space-y-3">
             <p className="rounded-lg border border-border/60 bg-surface-alt/40 px-3 py-2 text-xs font-medium text-text">
               State: {data.state}. Revision {data.revision}. Unresolved storage requests: {data.pendingUploads}.
+              {data.statutoryMinimumRetainUntil
+                ? ` Statutory floor: retain until at least ${data.statutoryMinimumRetainUntil.slice(0, 10)} (${data.statutoryMinimumYears} yr).`
+                : ""}
             </p>
 
             {data.state === "retained" ? (

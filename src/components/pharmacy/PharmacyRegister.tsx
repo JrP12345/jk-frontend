@@ -17,32 +17,44 @@ import {
 import { orderError } from "@/lib/pharmacyPurchaseOrders";
 
 const evidenceLabels: Record<string, string> = {
-  _id: "Register reference",
   patientName: "Recipient name",
   patientAddress: "Recipient address",
   doctorName: "Prescriber name",
+  prescriberName: "Prescriber name",
   doctorAddress: "Prescriber address",
   doctorRegNumber: "Prescriber registration",
+  prescriberRegNo: "Prescriber registration",
   dispensedByName: "Pharmacist name",
+  pharmacistName: "Pharmacist name",
   pharmacistRegNumber: "Pharmacist registration",
   batchNumber: "Batch",
   captured_supply_evidence: "Original supply linkage",
+  vaultCustodyVerified: "Double-lock vault custody",
   expiryDate: "Expiry cutoff",
   manufacturer: "Manufacturer",
+  channel: "Supply channel",
   doctorCouncil: "Prescriber council",
+  prescriberCouncil: "Prescriber council",
   doctorReviewReference: "Prescriber review",
   pharmacistCouncil: "Pharmacist council",
   pharmacistReviewReference: "Pharmacist review",
   classificationReviewReference: "Medicine classification review",
   signatureMode: "Signature evidence",
-  invoiceId: "Bill reference",
-  dispenseId: "Supply reference",
-  prescriptionId: "Clinic prescription reference",
-  externalPrescriptionId: "Outside prescription reference",
+  prescriptionCopyRef: "Prescription copy reference",
+  sellerLicenceForm: "Seller licence form",
+  sellerLicenceNumber: "Seller drug licence",
+  ndpsAuthorityMode: "NDPS authority mode",
+  ndpsLicenceForm: "NDPS licence form",
+  ndpsLicenceNumber: "NDPS licence number",
+  form3ERef: "Form 3E register reference",
+  consignmentNoteRef: "Rule 52D consignment note",
+  signedIndentRef: "Signed buyer indent",
+  buyerLicenceForm: "Buyer licence form",
+  buyerLicenceNumber: "Buyer drug licence",
+  retentionUntil: "Statutory retain-until date",
 };
 
-const EVIDENCE_KEYS = [
-  "_id",
+const BASE_EVIDENCE_KEYS = [
   "expiryDate",
   "manufacturer",
   "doctorCouncil",
@@ -51,10 +63,27 @@ const EVIDENCE_KEYS = [
   "pharmacistReviewReference",
   "classificationReviewReference",
   "signatureMode",
-  "invoiceId",
-  "dispenseId",
-  "prescriptionId",
-  "externalPrescriptionId",
+] as const;
+
+const CONTROLLED_EVIDENCE_KEYS = [
+  "channel",
+  "sellerLicenceForm",
+  "sellerLicenceNumber",
+  "ndpsAuthorityMode",
+  "ndpsLicenceForm",
+  "ndpsLicenceNumber",
+  "form3ERef",
+  "consignmentNoteRef",
+  "signedIndentRef",
+  "buyerLicenceForm",
+  "buyerLicenceNumber",
+  "prescriptionCopyRef",
+  "prescriberCouncil",
+  "retentionUntil",
+  "pharmacistCouncil",
+  "pharmacistReviewReference",
+  "expiryDate",
+  "manufacturer",
 ] as const;
 
 export function PharmacyRegister(props: { locationId: string; canExport: boolean; embedded?: boolean }) {
@@ -134,7 +163,7 @@ function RegisterSession({ locationId, canExport, embedded = false }: { location
     <div className="space-y-4">
       {embedded && (
         <p className="text-xs text-text-secondary">
-          Read captured dispensing records. Schedule H1 and Schedule H are separate registers. Entries cannot be edited here; missing
+          Read captured dispensing records. Schedule H1, Schedule H, Schedule X, and NDPS are separate statutory registers. Entries cannot be edited here; missing
           evidence stays flagged for review.
         </p>
       )}
@@ -155,6 +184,8 @@ function RegisterSession({ locationId, canExport, embedded = false }: { location
             options={[
               { value: "schedule_h1", label: "Schedule H1" },
               { value: "schedule_h", label: "Schedule H prescription register" },
+              { value: "schedule_x", label: "Schedule X register (Rule 65(9))" },
+              { value: "narcotic", label: "NDPS Essential Narcotics register (Ch. VA)" },
             ]}
           />
           <DatePicker
@@ -230,17 +261,39 @@ function RegisterSession({ locationId, canExport, embedded = false }: { location
                   </div>
 
                   <div className="grid grid-cols-1 gap-1.5 rounded-lg border border-border/60 bg-surface-alt/25 p-2.5 text-xs text-text-secondary sm:grid-cols-2">
-                    <span>
-                      Recipient: {entry.patientName} · {entry.patientAddress || "Address not recorded"}
-                    </span>
-                    <span>
-                      Prescriber: {entry.doctorName || "Not recorded"} · {entry.doctorRegNumber || "Registration not recorded"}
-                    </span>
-                    <span>Prescriber address: {entry.doctorAddress || "Not recorded"}</span>
-                    <span>
-                      Supplied by: {entry.dispensedByName || "Not recorded"} ·{" "}
-                      {entry.pharmacistRegNumber || "Registration not recorded"}
-                    </span>
+                    {entry.channel === "wholesale" ? (
+                      <>
+                        <span>
+                          Buyer: Form {String(entry.buyerLicenceForm || "-")} · {entry.buyerLicenceNumber || "Not recorded"}
+                        </span>
+                        <span>Signed indent: {entry.signedIndentRef ? String(entry.signedIndentRef) : "Not recorded"}</span>
+                        <span>
+                          Statutory record:{" "}
+                          {entry.scheduleType === "narcotic"
+                            ? `Form 3E ${entry.form3ERef || "-"} · Rule 52D ${entry.consignmentNoteRef || "Not recorded"}`
+                            : `Form ${entry.sellerLicenceForm || "20G"} · ${entry.sellerLicenceNumber || "Not recorded"}`}
+                        </span>
+                        <span>
+                          Supplied by: {String(entry.dispensedByName || entry.pharmacistName || "Not recorded")} ·{" "}
+                          {entry.pharmacistRegNumber || "Registration not recorded"}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <span>
+                          Recipient: {entry.patientName || "Not recorded"} · {entry.patientAddress || "Address not recorded"}
+                        </span>
+                        <span>
+                          Prescriber: {String(entry.doctorName || entry.prescriberName || "Not recorded")} ·{" "}
+                          {String(entry.doctorRegNumber || entry.prescriberRegNo || "Registration not recorded")}
+                        </span>
+                        <span>Prescriber address: {String(entry.doctorAddress || entry.prescriberAddress || "Not recorded")}</span>
+                        <span>
+                          Supplied by: {String(entry.dispensedByName || entry.pharmacistName || "Not recorded")} ·{" "}
+                          {entry.pharmacistRegNumber || "Registration not recorded"}
+                        </span>
+                      </>
+                    )}
                   </div>
 
                   {entry.requiresReview && (
@@ -259,10 +312,17 @@ function RegisterSession({ locationId, canExport, embedded = false }: { location
                       />
                     </summary>
                     <dl className="mt-2 grid grid-cols-1 gap-2 border-t border-border/60 pt-2 text-[11px] sm:grid-cols-2 lg:grid-cols-3">
-                      {EVIDENCE_KEYS.map(key => (
+                      {(entry.scheduleType === "schedule_x" || entry.scheduleType === "narcotic"
+                        ? CONTROLLED_EVIDENCE_KEYS.filter(key => entry[key] !== undefined && entry[key] !== null && entry[key] !== "")
+                        : BASE_EVIDENCE_KEYS
+                      ).map(key => (
                         <div key={key} className="min-w-0">
                           <dt className="font-medium text-text-secondary">{evidenceLabels[key]}</dt>
-                          <dd className="mt-0.5 break-all font-mono text-text">{String(entry[key] ?? "Not recorded")}</dd>
+                          <dd className="mt-0.5 break-all font-mono text-text">
+                            {(key === "retentionUntil" || key === "expiryDate") && entry[key]
+                              ? String(entry[key]).slice(0, 10)
+                              : String(entry[key] ?? "Not recorded")}
+                          </dd>
                         </div>
                       ))}
                     </dl>
@@ -353,7 +413,7 @@ function RegisterSession({ locationId, canExport, embedded = false }: { location
         <header className="border-b border-border/70 px-3 py-3 md:px-4">
           <h2 className="text-sm font-semibold text-text md:text-base">Prescription registers</h2>
           <p className="mt-0.5 text-xs text-text-secondary">
-            Read captured dispensing records. Schedule H1 and Schedule H are separate registers. Entries cannot be edited here; missing
+            Read captured dispensing records. Schedule H1, Schedule H, Schedule X, and NDPS are separate statutory registers. Entries cannot be edited here; missing
             evidence stays flagged for review.
           </p>
         </header>

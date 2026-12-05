@@ -262,6 +262,7 @@ it("creates a B2B distributor customer with state codes, shipping address, and d
   fireEvent.change(within(dialog).getByLabelText("GSTIN *"), { target: { value: "24AABCU9603R1ZM" } });
   change("Drug licence form", "20B_21B");
   fireEvent.change(within(dialog).getByLabelText("Buyer drug licence / reg. no. *"), { target: { value: "GJ-20B-5544" } });
+  fireEvent.change(datePickerInput(within(dialog).getByLabelText("Buyer licence valid until *")), { target: { value: "2099-12-31" } });
   fireEvent.click(within(dialog).getByRole("button", { name: "Save business party" }));
   await waitFor(() => expect(fixture.post).toHaveBeenCalledWith(
     "/pharmacy/parties",
@@ -274,8 +275,24 @@ it("creates a B2B distributor customer with state codes, shipping address, and d
       shippingAddress: "Bhiwandi Depot, Thane",
       gstRegistration: "registered",
       gstin: "24AABCU9603R1ZM",
-      licence: expect.objectContaining({ number: "GJ-20B-5544", formType: "20B_21B" }),
+      licence: expect.objectContaining({ number: "GJ-20B-5544", formType: "20B_21B", validUntil: "2099-12-31", stateCode: "27" }),
     }),
     expect.anything(),
   ));
+});
+
+it("blocks saving a B2B wholesale buyer in the party modal when buyer licence validity is missing", async () => {
+  mount();
+  fireEvent.click(screen.getByRole("button", { name: "Add supplier / customer" }));
+  const dialog = await screen.findByRole("dialog", { name: "Add supplier / customer" });
+  fireEvent.change(within(dialog).getByLabelText("Business name *"), { target: { value: "Missing Validity Chemists" } });
+  change("Party roles", "customer");
+  change("Customer business type", "chemist");
+  fireEvent.change(within(dialog).getByLabelText("Business address *"), { target: { value: "12 MG Road" } });
+  change("Drug licence form", "20_21");
+  fireEvent.change(within(dialog).getByLabelText("Buyer drug licence / reg. no. *"), { target: { value: "GJ-20-9900" } });
+  fireEvent.change(within(dialog).getByLabelText("Licence state code"), { target: { value: "24" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save business party" }));
+  await within(dialog).findByText("Record the B2B buyer drug licence validity date.");
+  expect(fixture.post).not.toHaveBeenCalled();
 });

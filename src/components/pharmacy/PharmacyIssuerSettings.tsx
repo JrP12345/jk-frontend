@@ -87,6 +87,10 @@ function IssuerForm({ locationId, organizationId, disabled, onBusyChange, onRelo
       setError("Choose a valid GST registration status.");
       return;
     }
+    if (fields.stateCode.trim() === "25" || !/^(0[1-9]|[12][0-9]|3[0-8]|97)$/.test(fields.stateCode.trim())) {
+      setError("Enter a valid 2-digit Indian GST state code (01–38 or 97; 25 merged into 26).");
+      return;
+    }
     if (isScheduleK) {
       if (!fields.medicalPractitionerRegNo?.trim() || fields.medicalPractitionerRegNo.trim().length < 3) {
         setError("Enter a valid Registered Medical Practitioner (RMP) registration number for Schedule K Item 5 clinic dispensing.");
@@ -113,12 +117,29 @@ function IssuerForm({ locationId, organizationId, disabled, onBusyChange, onRelo
           formType: item.formType,
           number: item.number.trim(),
           ...(item.validUntil ? { validUntil: item.validUntil } : {}),
-          ...(item.stateCode?.trim() ? { stateCode: item.stateCode.trim() } : {}),
+          stateCode: item.stateCode?.trim() || fields.stateCode.trim(),
+          ...(item.locationId ? { locationId: item.locationId } : {}),
+          ...(item.premisesAddress?.trim() ? { premisesAddress: item.premisesAddress.trim() } : {}),
+          ...(item.status ? { status: item.status } : {}),
+          ...(item.retentionPaidAt ? { retentionPaidAt: item.retentionPaidAt } : {}),
+          ...(item.retentionReceiptRef?.trim() ? { retentionReceiptRef: item.retentionReceiptRef.trim() } : {}),
+          ...(item.nextRetentionDue ? { nextRetentionDue: item.nextRetentionDue } : {}),
+          ...(item.continuationKind ? { continuationKind: item.continuationKind } : {}),
+          ...(item.continuationRef?.trim() ? { continuationRef: item.continuationRef.trim() } : {}),
+          ...(item.continuationSubmittedOn ? { continuationSubmittedOn: item.continuationSubmittedOn } : {}),
         }));
+      const { drugLicences: _staleDrugLicences, ...cleanFields } = fields;
+      const shouldSendClearedStructured = isScheduleK || (fields.drugLicences?.length ?? 0) > 0;
       const result = await savePharmacyIssuer(locationId, organizationId, revision, {
-        ...fields,
+        ...cleanFields,
         drugLicenceNumbers: effectiveLicences,
-        ...(validStructured.length > 0 ? { drugLicences: validStructured } : {}),
+        ...(isScheduleK
+          ? { drugLicences: [] }
+          : validStructured.length > 0
+            ? { drugLicences: validStructured }
+            : shouldSendClearedStructured
+              ? { drugLicences: [] }
+              : {}),
         ...(initialRegistration && initialRegistration !== fields.registration
           ? {
               effectiveFrom,
@@ -192,13 +213,13 @@ function IssuerForm({ locationId, organizationId, disabled, onBusyChange, onRelo
       {fields.dispensaryMode !== "schedule_k_practitioner" && (
         <div className="space-y-2 rounded-xl border border-border/70 bg-surface-alt/30 p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs font-semibold text-text">Structured Drug Licences (Forms 20, 21, 20B, 21B, 20A/21A Rule 62A, 20F/20G)</p>
+            <p className="text-xs font-semibold text-text">Structured Drug Licences & NDPS Authorities (Premises State {fields.stateCode || "--"})</p>
             <Button
               type="button"
               size="xs"
               variant="outline"
               onClick={() => {
-                setStructuredLicences(prev => [...prev, { formType: "20", number: "", validUntil: "" }]);
+                setStructuredLicences(prev => [...prev, { formType: "20", number: "", validUntil: "", stateCode: fields.stateCode.trim(), status: "active" }]);
                 setConfirmed(false);
               }}
             >
@@ -206,59 +227,103 @@ function IssuerForm({ locationId, organizationId, disabled, onBusyChange, onRelo
             </Button>
           </div>
           {structuredLicences.map((row, idx) => (
-            <div key={idx} className="grid grid-cols-1 gap-2 sm:grid-cols-4 sm:items-end">
-              <Select
-                size="sm"
-                label="Form type"
-                value={row.formType}
-                onChange={e => {
-                  const formType = e.target.value as DrugLicenceFormCode;
-                  setStructuredLicences(prev => prev.map((r, i) => (i === idx ? { ...r, formType } : r)));
-                  setConfirmed(false);
-                }}
-                options={[
-                  { value: "20", label: "Form 20 (Retail General)" },
-                  { value: "21", label: "Form 21 (Retail Bio/Sch C)" },
-                  { value: "20B", label: "Form 20B (Wholesale General)" },
-                  { value: "21B", label: "Form 21B (Wholesale Bio)" },
-                  { value: "20A", label: "Form 20A (Rule 62A Restricted)" },
-                  { value: "21A", label: "Form 21A (Rule 62A Restricted)" },
-                  { value: "20F", label: "Form 20F (Retail Sch X)" },
-                  { value: "20G", label: "Form 20G (Wholesale Sch X)" },
-                  { value: "other", label: "Other Licence" },
-                ]}
-              />
-              <Input
-                size="sm"
-                label="Licence number"
-                value={row.number}
-                maxLength={80}
-                onChange={e => {
-                  const number = e.target.value;
-                  setStructuredLicences(prev => prev.map((r, i) => (i === idx ? { ...r, number } : r)));
-                  setConfirmed(false);
-                }}
-              />
-              <DatePicker
-                size="sm"
-                label="Valid until"
-                value={row.validUntil || ""}
-                onChange={validUntil => {
-                  setStructuredLicences(prev => prev.map((r, i) => (i === idx ? { ...r, validUntil } : r)));
-                  setConfirmed(false);
-                }}
-              />
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                onClick={() => {
-                  setStructuredLicences(prev => prev.filter((_, i) => i !== idx));
-                  setConfirmed(false);
-                }}
-              >
-                Remove
-              </Button>
+            <div key={idx} className="space-y-2 rounded-lg border border-border/60 bg-surface/60 p-2.5">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-5 sm:items-end">
+                <Select
+                  size="sm"
+                  label="Form type"
+                  value={row.formType}
+                  onChange={e => {
+                    const formType = e.target.value as DrugLicenceFormCode;
+                    setStructuredLicences(prev => prev.map((r, i) => (i === idx ? { ...r, formType } : r)));
+                    setConfirmed(false);
+                  }}
+                  options={[
+                    { value: "20", label: "Form 20 (Retail General)" },
+                    { value: "21", label: "Form 21 (Retail Bio/Sch C)" },
+                    { value: "20B", label: "Form 20B (Wholesale General)" },
+                    { value: "21B", label: "Form 21B (Wholesale Bio/Sch C)" },
+                    { value: "20A", label: "Form 20A (Rule 62A Restricted)" },
+                    { value: "21A", label: "Form 21A (Rule 62A Restricted Bio)" },
+                    { value: "20F", label: "Form 20F (Retail Sch X)" },
+                    { value: "20G", label: "Form 20G (Wholesale Sch X)" },
+                    { value: "ndps_chemist", label: "NDPS Licensed Chemist (Retail)" },
+                    { value: "ndps_dealer", label: "NDPS Licensed Dealer (Wholesale)" },
+                    { value: "ndps_rmi", label: "NDPS RMI (Form 3F Clinical/IPD)" },
+                    { value: "other", label: "Other Licence (Non-dispensing)" },
+                  ]}
+                />
+                <Input
+                  size="sm"
+                  label="Licence number"
+                  value={row.number}
+                  maxLength={80}
+                  onChange={e => {
+                    const number = e.target.value;
+                    setStructuredLicences(prev => prev.map((r, i) => (i === idx ? { ...r, number } : r)));
+                    setConfirmed(false);
+                  }}
+                />
+                <DatePicker
+                  size="sm"
+                  label="Valid until"
+                  value={row.validUntil || ""}
+                  onChange={validUntil => {
+                    setStructuredLicences(prev => prev.map((r, i) => (i === idx ? { ...r, validUntil } : r)));
+                    setConfirmed(false);
+                  }}
+                />
+                <Input
+                  size="sm"
+                  label="State"
+                  maxLength={2}
+                  value={row.stateCode ?? fields.stateCode ?? ""}
+                  onChange={e => {
+                    const stateCode = e.target.value.replace(/\D/g, "").slice(0, 2);
+                    setStructuredLicences(prev => prev.map((r, i) => (i === idx ? { ...r, stateCode } : r)));
+                    setConfirmed(false);
+                  }}
+                />
+                <div className="flex items-end gap-1.5">
+                  <Select
+                    size="sm"
+                    label="Status"
+                    value={row.status || "active"}
+                    onChange={e => {
+                      const status = e.target.value as "active" | "suspended" | "cancelled";
+                      setStructuredLicences(prev => prev.map((r, i) => (i === idx ? { ...r, status } : r)));
+                      setConfirmed(false);
+                    }}
+                    options={[
+                      { value: "active", label: "Active" },
+                      { value: "suspended", label: "Suspended" },
+                      { value: "cancelled", label: "Cancelled" },
+                    ]}
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setStructuredLicences(prev => prev.filter((_, i) => i !== idx));
+                      setConfirmed(false);
+                    }}
+                  >
+                    Remove
+                  </Button>
+                </div>
+              </div>
+              <details className="text-[11px] text-text-secondary">
+                <summary className="cursor-pointer select-none font-medium">Rule 63 retention fee / 6-month continuation evidence</summary>
+                <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <DatePicker size="sm" label="Retention paid date" value={row.retentionPaidAt || ""} onChange={retentionPaidAt => { setStructuredLicences(prev => prev.map((r, i) => (i === idx ? { ...r, retentionPaidAt } : r))); setConfirmed(false); }} />
+                  <Input size="sm" label="Retention challan ref" maxLength={80} value={row.retentionReceiptRef || ""} onChange={e => { const retentionReceiptRef = e.target.value; setStructuredLicences(prev => prev.map((r, i) => (i === idx ? { ...r, retentionReceiptRef } : r))); setConfirmed(false); }} />
+                  <DatePicker size="sm" label="Next 5-yr retention due" value={row.nextRetentionDue || ""} onChange={nextRetentionDue => { setStructuredLicences(prev => prev.map((r, i) => (i === idx ? { ...r, nextRetentionDue } : r))); setConfirmed(false); }} />
+                  <Select size="sm" label="Rule 63(3) grace type" value={row.continuationKind || ""} onChange={e => { const v = e.target.value as "" | "retention_pending" | "renewal_pending"; setStructuredLicences(prev => prev.map((r, i) => (i === idx ? { ...r, continuationKind: v || undefined } : r))); setConfirmed(false); }} options={[{ value: "", label: "None" }, { value: "retention_pending", label: "Retention pending (<=6m)" }, { value: "renewal_pending", label: "Renewal pending (<=6m)" }]} />
+                  <Input size="sm" label="Continuation app ref" maxLength={80} value={row.continuationRef || ""} onChange={e => { const continuationRef = e.target.value; setStructuredLicences(prev => prev.map((r, i) => (i === idx ? { ...r, continuationRef } : r))); setConfirmed(false); }} />
+                  <DatePicker size="sm" label="Submitted on" value={row.continuationSubmittedOn || ""} onChange={continuationSubmittedOn => { setStructuredLicences(prev => prev.map((r, i) => (i === idx ? { ...r, continuationSubmittedOn } : r))); setConfirmed(false); }} />
+                </div>
+              </details>
             </div>
           ))}
         </div>

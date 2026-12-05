@@ -1,10 +1,24 @@
 import api from "./api";
 import { calculatePharmacyDocument, PHARMACY_CALCULATION_POLICY, type PharmacyTaxMode } from "./generated/pharmacyCalculation";
-import type { DrugLicenceFormType, PharmacyCustomerType } from "@/services/pharmacyPurchase.service";
+import type { PartyDrugLicence, PharmacyCustomerType } from "@/services/pharmacyPurchase.service";
 import type { CollectionInput, CollectionReceipt } from "./pharmacyCollections";
 import type { IssuedWholesaleInvoice } from "./pharmacyWholesaleInvoice";
 
-export const UTGST_STATE_CODES = new Set(["04", "25", "26", "31", "35", "38"]);
+export const UTGST_STATE_CODES = new Set(["04", "26", "31", "35", "38", "97"]);
+
+export type WholesaleSupplyNature = "ordinary_delivery" | "third_party_bill_to_ship_to" | "counter_pickup";
+
+export interface ThirdPartyShipToInput {
+  legalName: string;
+  gstin?: string;
+  address: string;
+  city?: string;
+  pincode?: string;
+  stateCode: string;
+  licenceNumber: string;
+  licenceFormType?: string;
+  directionReference: string;
+}
 
 export type WholesalePriceBasis = "ptr" | "pts" | "wholesale_default" | "contract" | "manual";
 export type ContractPriceBasis = "contract_rate" | "ptr" | "pts" | "wholesale_default";
@@ -90,6 +104,7 @@ export interface WholesaleSpecialtyProfile {
 export interface WholesaleScheduleXControl {
   vaultCustodyVerified?: boolean;
   signedIndentRef?: string;
+  consignmentNoteRef?: string;
   buyerLicenceNumber?: string;
 }
 
@@ -115,6 +130,7 @@ export interface WholesaleProduct {
   gstRate: number;
   taxTreatment: string;
   scheduleType: string;
+  requiresScheduleC?: boolean;
   specialtyProfile?: WholesaleSpecialtyProfile;
   retailPricePaise?: number;
   mrpPaise?: number;
@@ -147,9 +163,9 @@ export interface WholesaleCustomer {
   shippingStateCode?: string;
   phone?: string;
   email?: string;
-  gstRegistration: "registered" | "unregistered";
+  gstRegistration: "registered" | "composition" | "unregistered";
   gstin?: string;
-  licence?: { number: string; validUntil?: string; formType?: DrugLicenceFormType };
+  licence?: PartyDrugLicence;
   creditPolicy?: { limitPaise?: number; termsDays?: number; blockOverdue: boolean } | null;
   revision: number;
   wholesaleEligible: boolean;
@@ -161,9 +177,12 @@ export interface WholesaleTaxContext {
   buyerBillingStateCode: string;
   shippingStateCode?: string;
   placeOfSupplyStateCode: string;
-  supplyBasis: "shipping_state" | "billing_state";
+  supplyNature?: WholesaleSupplyNature;
+  placeOfSupplyRule?: "igst_sec_10_1_a" | "igst_sec_10_1_b" | "igst_sec_10_1_c";
+  supplyBasis: "billing_state" | "shipping_state" | "seller_location";
   supplyType: "intra_state" | "intra_ut" | "inter_state";
-  taxMode: "sgst" | "utgst" | "igst";
+  taxMode: "sgst" | "utgst" | "igst" | "none";
+  sellerRegistration?: "regular" | "composition" | "unregistered";
 }
 
 export interface WholesaleBatchAllocationInput {
@@ -195,6 +214,8 @@ export interface WholesaleQuoteInput {
   locationId: string;
   customerId: string;
   expectedInventoryMode?: "tracked" | "billing_only";
+  supplyNature?: WholesaleSupplyNature;
+  thirdPartyShipTo?: ThirdPartyShipToInput;
   shippingStateCode?: string;
   shippingAddress?: string;
   shippingCity?: string;
@@ -249,6 +270,8 @@ export interface WholesaleIssueInput {
   payment?: CollectionInput;
   dispatch?: WholesaleIssueDispatchInput;
   scheduleXControl?: WholesaleScheduleXControl;
+  supplyNature?: WholesaleSupplyNature;
+  thirdPartyShipTo?: ThirdPartyShipToInput;
   shippingStateCode?: string;
   shippingAddress?: string;
   shippingCity?: string;
@@ -412,24 +435,77 @@ export function resolveClientPlaceOfSupply(params: {
   buyerBillingStateCode: string;
   buyerShippingStateCode?: string;
   overrideShippingStateCode?: string;
+  supplyNature?: WholesaleSupplyNature;
+  thirdPartyShipStateCode?: string;
+  sellerRegistration?: "regular" | "composition" | "unregistered";
 }): WholesaleTaxContext | null {
-  const valid = (v?: string) => Boolean(v && /^(0[1-9]|[12][0-9]|3[0-8])$/.test(v.trim()));
+  const valid = (v?: string) => Boolean(v && v.trim() !== "25" && /^(0[1-9]|[12][0-9]|3[0-8]|97)$/.test(v.trim()));
   if (!valid(params.sellerStateCode) || !valid(params.buyerBillingStateCode)) return null;
   const sellerStateCode = params.sellerStateCode.trim();
   const buyerBillingStateCode = params.buyerBillingStateCode.trim();
+  const supplyNature: WholesaleSupplyNature = params.supplyNature || "ordinary_delivery";
   const override = params.overrideShippingStateCode?.trim();
   const partyShip = params.buyerShippingStateCode?.trim();
-  const shippingStateCode = override && valid(override) ? override : partyShip && valid(partyShip) ? partyShip : undefined;
-  const placeOfSupplyStateCode = shippingStateCode || buyerBillingStateCode;
-  const supplyBasis = shippingStateCode ? "shipping_state" : "billing_state";
+  const thirdPartyShip = params.thirdPartyShipStateCode?.trim();
 
-  if (placeOfSupplyStateCode !== sellerStateCode) {
-    return { sellerStateCode, buyerBillingStateCode, ...(shippingStateCode ? { shippingStateCode } : {}), placeOfSupplyStateCode, supplyBasis, supplyType: "inter_state", taxMode: "igst" };
-  }
-  if (UTGST_STATE_CODES.has(sellerStateCode)) {
-    return { sellerStateCode, buyerBillingStateCode, ...(shippingStateCode ? { shippingStateCode } : {}), placeOfSupplyStateCode, supplyBasis, supplyType: "intra_ut", taxMode: "utgst" };
-  }
-  return { sellerStateCode, buyerBillingStateCode, ...(shippingStateCode ? { shippingStateCode } : {}), placeOfSupplyStateCode, supplyBasis, supplyType: "intra_state", taxMode: "sgst" };
+  const shippingStateCode =
+    supplyNature === "counter_pickup"
+      ? undefined
+      : supplyNature === "third_party_bill_to_ship_to"
+        ? (thirdPartyShip && valid(thirdPartyShip) ? thirdPartyShip : override && valid(override) ? override : partyShip && valid(partyShip) ? partyShip : undefined)
+        : (override && valid(override) ? override : partyShip && valid(partyShip) ? partyShip : undefined);
+
+  const placeOfSupplyStateCode =
+    supplyNature === "counter_pickup"
+      ? sellerStateCode
+      : supplyNature === "third_party_bill_to_ship_to"
+        ? buyerBillingStateCode
+        : shippingStateCode || buyerBillingStateCode;
+
+  const supplyBasis: WholesaleTaxContext["supplyBasis"] =
+    supplyNature === "counter_pickup"
+      ? "seller_location"
+      : supplyNature === "third_party_bill_to_ship_to"
+        ? "billing_state"
+        : shippingStateCode
+          ? "shipping_state"
+          : "billing_state";
+
+  const placeOfSupplyRule: WholesaleTaxContext["placeOfSupplyRule"] =
+    supplyNature === "counter_pickup"
+      ? "igst_sec_10_1_c"
+      : supplyNature === "third_party_bill_to_ship_to"
+        ? "igst_sec_10_1_b"
+        : "igst_sec_10_1_a";
+
+  const supplyType: WholesaleTaxContext["supplyType"] =
+    placeOfSupplyStateCode !== sellerStateCode
+      ? "inter_state"
+      : UTGST_STATE_CODES.has(sellerStateCode)
+        ? "intra_ut"
+        : "intra_state";
+
+  const taxMode: WholesaleTaxContext["taxMode"] =
+    params.sellerRegistration === "composition" || params.sellerRegistration === "unregistered"
+      ? "none"
+      : supplyType === "inter_state"
+        ? "igst"
+        : supplyType === "intra_ut"
+          ? "utgst"
+          : "sgst";
+
+  return {
+    sellerStateCode,
+    buyerBillingStateCode,
+    ...(shippingStateCode ? { shippingStateCode } : {}),
+    placeOfSupplyStateCode,
+    supplyNature,
+    placeOfSupplyRule,
+    supplyBasis,
+    supplyType,
+    taxMode,
+    ...(params.sellerRegistration ? { sellerRegistration: params.sellerRegistration } : {}),
+  };
 }
 
 export function resolveLocalWholesaleRatePaise(
@@ -779,7 +855,10 @@ export function computeLocalWholesalePreview(params: {
     const calcInputLines = params.lines.map(line => {
       const prepared = prepareLocalWholesaleCalcLine(line, params.costVisibility);
       resolvedCosts.push(prepared.lineCostPaise);
-      return prepared.calcInputLine;
+      return {
+        ...prepared.calcInputLine,
+        ...(params.taxMode === "none" ? { gstRateBps: 0 } : {}),
+      };
     });
 
     const calculation = calculatePharmacyDocument({

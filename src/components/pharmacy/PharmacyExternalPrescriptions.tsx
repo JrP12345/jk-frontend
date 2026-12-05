@@ -951,7 +951,7 @@ function PrescriptionSession({
                         Current bill · {money(quote.calculation.totals.payablePaise)}
                       </h4>
                       <p className="mt-0.5 text-[11px] text-text-secondary">
-                        GST {money(quote.calculation.totals.cgstPaise + quote.calculation.totals.sgstPaise)} · Stock and prices are checked
+                        GST {money(quote.calculation.totals.cgstPaise + quote.calculation.totals.sgstPaise + (quote.calculation.totals.utgstPaise ?? 0) + (quote.calculation.totals.igstPaise ?? 0))} · Stock and prices are checked
                         again when saved.
                       </p>
                     </div>

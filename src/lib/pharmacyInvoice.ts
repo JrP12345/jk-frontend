@@ -14,11 +14,11 @@ export interface IssuedPharmacyInvoice {
     totals: { lineDiscountPaise: number; invoiceDiscountPaise: number; roundOffPaise: number; grossAmountPaise: number; payablePaise: number } };
   invoiceNumber: string; issuedAt: string; financialYear: string; documentVersion: number;
   numberingVersion?: number; numberingSnapshot?: PharmacyNumberSnapshot; invoiceSeries?: string;
-  currency?: string; status: string; subtotal: number; tax: number; totalAmount: number; cgstTotal: number; sgstTotal: number;
+  currency?: string; status: string; subtotal: number; tax: number; totalAmount: number; cgstTotal: number; sgstTotal: number; utgstTotal?: number; igstTotal?: number;
   amountPaid?: number; balanceDue?: number;
   taxDocument: PharmacyTaxDocument;
   items: Array<{ description: string; amount: number; quantity: number; hsnSacCode: string; unitCode: string; gstRate: number;
-    baseAmountPaise: number; cgstPaise: number; sgstPaise: number; grossAmountPaise: number;
+    baseAmountPaise: number; cgstPaise: number; sgstPaise: number; utgstPaise?: number; igstPaise?: number; grossAmountPaise: number;
     unitSnapshot?: { baseUnit: string; packUnit: string; unitsPerPack: number };
     batches?: Array<{ batchNumber: string; quantity: number; expiryValue: string; expiryPrecision: string; mrpPaise: number; sellingPricePaise: number }> }>;
 }
@@ -38,14 +38,15 @@ export function canPrintPharmacyInvoice(value: unknown): value is IssuedPharmacy
     : !["regular", "composition"].includes(document.issuer.registration) || !document.issuer.gstin) return false;
   const fields = ["baseAmountPaise", "cgstPaise", "sgstPaise", "grossAmountPaise"] as const;
   if (invoice.items.some(item => fields.some(field => !Number.isSafeInteger(item[field]) || item[field] < 0) ||
-      item.baseAmountPaise + item.cgstPaise + item.sgstPaise !== item.grossAmountPaise ||
+      ![item.utgstPaise ?? 0, item.igstPaise ?? 0].every(v => Number.isSafeInteger(v) && v >= 0) ||
+      item.baseAmountPaise + item.cgstPaise + item.sgstPaise + (item.utgstPaise ?? 0) + (item.igstPaise ?? 0) !== item.grossAmountPaise ||
       !item.description || !/^\d{4}(\d{2})?(\d{2})?$/.test(item.hsnSacCode) || !/^[A-Z]{3}$/.test(item.unitCode))) return false;
   const sums = fields.map(field => invoice.items.reduce((sum, item) => sum + item[field], 0));
   if (sums.some(value => !Number.isSafeInteger(value))) return false;
   let roundOff = 0;
   if (invoice.documentVersion === 2) {
     const calc = invoice.calculation;
-    if (invoice.kind !== "pharmacy" || !invoice.createdBy || !invoice.customerSnapshot || !calc || calc.policy !== "pharmacy-paise-v2" || calc.currency !== "INR" || calc.priceMode !== "inclusive" || !["sgst", "none"].includes(calc.taxMode) ||
+    if (invoice.kind !== "pharmacy" || !invoice.createdBy || !invoice.customerSnapshot || !calc || calc.policy !== "pharmacy-paise-v2" || calc.currency !== "INR" || calc.priceMode !== "inclusive" || !["sgst", "utgst", "none"].includes(calc.taxMode) ||
         !invoice.customerSnapshot.anonymous && (!invoice.customerSnapshot.partyId || !invoice.customerSnapshot.name) ||
         !calc.totals || [calc.totals.lineDiscountPaise, calc.totals.invoiceDiscountPaise, calc.totals.grossAmountPaise, calc.totals.payablePaise].some(value => !Number.isSafeInteger(value) || value < 0) ||
         !Number.isSafeInteger(calc.totals.roundOffPaise) || Math.abs(calc.totals.roundOffPaise) > 99 ||
@@ -55,7 +56,12 @@ export function canPrintPharmacyInvoice(value: unknown): value is IssuedPharmacy
     roundOff = calc.totals.roundOffPaise;
   }
   const total = (key: typeof fields[number]) => sums[fields.indexOf(key)] / 100;
+  const utgstSum = invoice.items.reduce((acc, item) => acc + (item.utgstPaise ?? 0), 0) / 100;
+  const igstSum = invoice.items.reduce((acc, item) => acc + (item.igstPaise ?? 0), 0) / 100;
+  const utgstTotal = invoice.utgstTotal ?? 0;
+  const igstTotal = invoice.igstTotal ?? 0;
   return (sums[3] + roundOff) / 100 === invoice.totalAmount && total("baseAmountPaise") === invoice.subtotal &&
     total("cgstPaise") === invoice.cgstTotal && total("sgstPaise") === invoice.sgstTotal &&
-    Math.round((invoice.cgstTotal + invoice.sgstTotal) * 100) / 100 === invoice.tax;
+    utgstSum === utgstTotal && igstSum === igstTotal &&
+    Math.round((invoice.cgstTotal + invoice.sgstTotal + utgstTotal + igstTotal) * 100) / 100 === invoice.tax;
 }

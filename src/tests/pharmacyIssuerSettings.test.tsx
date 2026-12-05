@@ -80,8 +80,29 @@ it("supports Schedule K Item 5 clinic RMP dispensary mode without Form 20/21 lic
     dispensaryMode: "schedule_k_practitioner",
     medicalPractitionerRegNo: "KMC-98765",
     drugLicenceNumbers: ["Schedule K Item 5 - RMP Reg KMC-98765"],
+    drugLicences: [],
   });
   expect(payload.wholesaleDrugLicenceNumbers).toBeUndefined();
+});
+
+it("clears stale structured drugLicences when switching from a licensed branch to Schedule K mode", async () => {
+  vi.mocked(api.get).mockResolvedValue(
+    response({
+      ...profile(),
+      drugLicences: [{ formType: "20", number: "MH-20-100", validUntil: "2099-12-31", stateCode: "27", status: "active" }],
+    }),
+  );
+  render(form());
+  await screen.findByDisplayValue("MH-20-100");
+  const modeSelect = screen.getByRole("combobox", { name: "Dispensary licensing mode" });
+  const hiddenMode = document.getElementById(modeSelect.id.replace(/-trigger$/, ""))!;
+  fireEvent.change(hiddenMode, { target: { value: "schedule_k_practitioner" } });
+  fireEvent.change(screen.getByLabelText("Medical Practitioner Reg No (NMC / State Council) *"), { target: { value: "KMC-55555" } });
+  fireEvent.click(screen.getByRole("checkbox", { name: "I confirm these branch details and the actual review reference" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save branch issuer details" }));
+  await screen.findByText(/Reviewed branch issuer details saved/);
+  const payload = vi.mocked(api.put).mock.calls[0][1] as Record<string, unknown>;
+  expect(payload.drugLicences).toEqual([]);
 });
 
 it("captures mid-year Composition to Regular ITC-01 transition metadata when changing registration", async () => {

@@ -6,35 +6,82 @@ import { Alert, Badge, Button, DatePicker, Input, Spinner, Table } from "@/compo
 import Modal from "@/components/queue/QueueDialog";
 import {
   listDpcoCeilings,
+  listNdpsRegister,
   listScheduleXRegister,
   saveDpcoCeiling,
   type DpcoCeilingItem,
+  type NdpsRegisterItem,
   type ScheduleXRegisterItem,
 } from "@/lib/pharmacyCompliancePhase5";
 import { parseReceiptPaise } from "@/lib/pharmacyStockReceipts";
 import { money } from "./pharmacyWorkspace";
 
-export function PharmacyDpcoPanel({ locationId, canManage }: { locationId: string; canManage: boolean }) {
+export function PharmacyDpcoPanel({
+  locationId,
+  canManage,
+  canReadRegister = true,
+}: {
+  locationId: string;
+  canManage: boolean;
+  canReadRegister?: boolean;
+}) {
   const [ceilings, setCeilings] = useState<DpcoCeilingItem[]>([]);
   const [sxRows, setSxRows] = useState<ScheduleXRegisterItem[]>([]);
+  const [ndpsRows, setNdpsRows] = useState<NdpsRegisterItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [readError, setReadError] = useState("");
+  const [registerError, setRegisterError] = useState("");
+  const [registersAccessible, setRegistersAccessible] = useState(canReadRegister);
   const [addOpen, setAddOpen] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     setReadError("");
+    setRegisterError("");
     try {
-      const [c, s] = await Promise.all([listDpcoCeilings(locationId), listScheduleXRegister(locationId)]);
-      setCeilings(c);
-      setSxRows(s);
+      const ceilingsRes = await listDpcoCeilings(locationId);
+      setCeilings(ceilingsRes);
+      if (!canReadRegister) {
+        setRegistersAccessible(false);
+        setSxRows([]);
+        setNdpsRows([]);
+        return;
+      }
+      const [sxOutcome, ndpsOutcome] = await Promise.allSettled([
+        listScheduleXRegister(locationId),
+        listNdpsRegister(locationId),
+      ]);
+      const isForbidden = (reason: unknown) =>
+        (reason as { response?: { status?: number } })?.response?.status === 403;
+      if (
+        (sxOutcome.status === "rejected" && isForbidden(sxOutcome.reason)) ||
+        (ndpsOutcome.status === "rejected" && isForbidden(ndpsOutcome.reason))
+      ) {
+        setRegistersAccessible(false);
+        setSxRows([]);
+        setNdpsRows([]);
+        return;
+      }
+      setRegistersAccessible(true);
+      const regErrs: string[] = [];
+      if (sxOutcome.status === "fulfilled") {
+        setSxRows(sxOutcome.value);
+      } else {
+        regErrs.push("Schedule X register could not be loaded.");
+      }
+      if (ndpsOutcome.status === "fulfilled") {
+        setNdpsRows(ndpsOutcome.value);
+      } else {
+        regErrs.push("NDPS register could not be loaded.");
+      }
+      if (regErrs.length) setRegisterError(regErrs.join(" "));
     } catch (err) {
-      setReadError(err instanceof Error ? err.message : "Failed to load DPCO & Schedule X records.");
+      setReadError(err instanceof Error ? err.message : "Failed to load DPCO & controlled registers.");
     } finally {
       setLoading(false);
     }
-  }, [locationId]);
+  }, [locationId, canReadRegister]);
 
   useEffect(() => {
     void load();
@@ -77,22 +124,46 @@ export function PharmacyDpcoPanel({ locationId, canManage }: { locationId: strin
             keyField="id"
           />
 
-          <div className="pt-2">
-            <h4 className="mb-2 text-xs font-semibold text-text-primary">
-              Schedule X / NDPS Register (Rule 65(9) 2-Year Retention)
-            </h4>
-            <Table variant="flat" density="compact" showColumnVisibility={false}
-              columns={[
-                { key: "serial", header: "Serial", render: r => <span className="text-xs font-medium">{r.serialNumber}</span> },
-                { key: "med", header: "Medicine", render: r => <span className="text-xs">{r.medicineName}</span> },
-                { key: "qty", header: "Qty", render: r => <span className="text-xs">{r.quantity}</span> },
-                { key: "channel", header: "Channel", render: r => <Badge variant="info">{r.channel}</Badge> },
-                { key: "retain", header: "Retain until", render: r => <span className="text-xs">{r.retentionUntil.slice(0, 10)}</span> },
-              ]}
-              data={sxRows} searchPlaceholder="Search controlled dispensing" emptyMessage="No controlled dispensing records."
-              keyField="_id"
-            />
-          </div>
+          {registersAccessible && (
+            <>
+              {registerError && <Alert variant="warning">{registerError}</Alert>}
+              <div className="pt-2">
+                <h4 className="mb-2 text-xs font-semibold text-text-primary">
+                  Schedule X Register (Form 20F/20G · Rule 65(9) · 2-Year Retention)
+                </h4>
+                <Table variant="flat" density="compact" showColumnVisibility={false}
+                  columns={[
+                    { key: "licence", header: "Licence", render: r => <span className="text-xs font-medium">{r.sellerLicenceForm} · {r.sellerLicenceNumber}</span> },
+                    { key: "med", header: "Medicine", render: r => <span className="text-xs">{r.medicineName}</span> },
+                    { key: "batch", header: "Batch", render: r => <span className="text-xs">{r.batchNumber}</span> },
+                    { key: "qty", header: "Qty", render: r => <span className="text-xs">{r.quantityDispensed}</span> },
+                    { key: "channel", header: "Channel", render: r => <Badge variant="info">{r.channel}</Badge> },
+                    { key: "retain", header: "Retain until", render: r => <span className="text-xs">{r.retentionUntil.slice(0, 10)}</span> },
+                  ]}
+                  data={sxRows} searchPlaceholder="Search Schedule X dispensing" emptyMessage="No Schedule X dispensing records."
+                  keyField="_id"
+                />
+              </div>
+
+              <div className="pt-2">
+                <h4 className="mb-2 text-xs font-semibold text-text-primary">
+                  NDPS Register (Form 3E / Rule 52D / Form 3F · 2-Year Retention)
+                </h4>
+                <Table variant="flat" density="compact" showColumnVisibility={false}
+                  columns={[
+                    { key: "mode", header: "NDPS Authority", render: r => <span className="text-xs font-medium">{r.ndpsAuthorityMode} · {r.ndpsLicenceNumber}</span> },
+                    { key: "med", header: "Medicine", render: r => <span className="text-xs">{r.medicineName}</span> },
+                    { key: "batch", header: "Batch", render: r => <span className="text-xs">{r.batchNumber}</span> },
+                    { key: "qty", header: "Qty", render: r => <span className="text-xs">{r.quantityDispensed}</span> },
+                    { key: "ref", header: "3E / Consignment", render: r => <span className="text-xs">{r.consignmentNoteRef || r.form3ERef || "-"}</span> },
+                    { key: "retain", header: "Retain until", render: r => <span className="text-xs">{r.retentionUntil.slice(0, 10)}</span> },
+                  ]}
+                  data={ndpsRows} searchPlaceholder="Search NDPS dispensing" emptyMessage="No NDPS dispensing records."
+                  keyField="_id"
+                />
+              </div>
+            </>
+          )}
         </>
       )}
 

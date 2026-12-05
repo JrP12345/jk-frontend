@@ -1,4 +1,5 @@
 import api from "./api";
+import type { WholesaleEinvoiceState } from "./pharmacyWholesaleCompliance";
 export type FinanceKind =
   | "supplier_return"
   | "supplier_credit"
@@ -43,6 +44,7 @@ export interface FinancialNoteSummary {
   remainingClaimPaise?: number;
   reason: string;
   referenceNumber?: string;
+  eInvoice?: WholesaleEinvoiceState;
 }
 export interface SupplierStatement { supplierId: string; supplierName: string; locationId: string; currency: "INR"; purchases: SupplierObligation[]; openingBalances: SupplierObligation[]; returns: Array<{ id: string; purchaseId?: string; returnKind?: string; circularMode?: string; circularDocumentNumber?: string; expectedCreditPaise: number; confirmedCreditPaise: number }>; financialNotes?: FinancialNoteSummary[]; totals: Record<string, number> }
 export interface CustomerLedgerCreditSummary {

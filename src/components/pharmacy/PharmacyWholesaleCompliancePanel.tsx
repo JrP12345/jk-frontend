@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Download, FileCheck2, Package, RefreshCw, Truck } from "lucide-react";
-import { Alert, Badge, Button, Card, CardTitle, Input, Select } from "@/components/ui";
+import { Alert, Badge, Button, Card, CardTitle, Checkbox, Input, Select } from "@/components/ui";
 import {
   cancelEinvoiceIrn,
   cancelEwayBill,
@@ -74,6 +74,8 @@ export function PharmacyWholesaleCompliancePanel({
   const [manualAckNo, setManualAckNo] = useState("");
   const [manualAckDt, setManualAckDt] = useState("");
   const [manualQr, setManualQr] = useState("");
+  const [manualSignedInvoice, setManualSignedInvoice] = useState("");
+  const [reconcileWithProvider, setReconcileWithProvider] = useState(false);
 
   const [manualEwbOpen, setManualEwbOpen] = useState(false);
   const [manualEwbNo, setManualEwbNo] = useState("");
@@ -145,11 +147,11 @@ export function PharmacyWholesaleCompliancePanel({
   if (!invoiceId) return null;
 
   const irnBadgeVariant =
-    eInv?.status === "irn_generated"
+    eInv?.status === "irn_generated" && eInv?.verificationStatus === "verified"
       ? "success"
       : eInv?.status === "failed" || eInv?.status === "cancelled"
         ? "danger"
-        : eInv?.applicable
+        : eInv?.status === "reconciliation_required" || eInv?.applicable
           ? "warning"
           : "neutral";
 
@@ -169,7 +171,14 @@ export function PharmacyWholesaleCompliancePanel({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <CardTitle className="text-sm">GST Compliance &amp; Dispatch · {invoice.invoiceNumber}</CardTitle>
-          <Badge variant={irnBadgeVariant}>IRN: {eInv?.status?.replaceAll("_", " ") || "not applicable"}</Badge>
+          <Badge variant={irnBadgeVariant}>
+            IRN: {eInv?.status?.replaceAll("_", " ") || "not applicable"}
+            {eInv?.status === "irn_generated"
+              ? eInv.verificationStatus === "verified"
+                ? ` (${eInv.verificationMethod === "nic_qr_signature" ? "Signed QR verified" : "IRP verified"})`
+                : " (Unverified)"
+              : ""}
+          </Badge>
           <Badge variant={ewbBadgeVariant}>EWB: {ewb?.status?.replaceAll("_", " ") || "not applicable"}</Badge>
           <Badge variant={disp?.status === "delivered" ? "success" : disp?.status === "dispatched" ? "info" : "neutral"}>
             Dispatch: {(disp?.status || "not_dispatched").replaceAll("_", " ")}
@@ -191,12 +200,20 @@ export function PharmacyWholesaleCompliancePanel({
       {/* E-Invoice IRN Section */}
       {eInv?.applicable && (
         <div className="space-y-2 rounded-xl border border-border/70 bg-surface-alt/30 p-3 text-xs">
+          {eInv.status === "reconciliation_required" && (
+            <Alert variant="warning" title="IRP outcome uncertain - reconciliation required">
+              The previous IRP submission timed out or returned an uncertain status. Click Reconcile before retrying to avoid duplicate generation.
+            </Alert>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <strong>GST E-Invoice (NIC v1.03)</strong>
               {eInv.irn ? (
                 <p className="break-all text-text-secondary">
-                  IRN: <strong>{eInv.irn}</strong> · Ack: {eInv.ackNo || "—"} ({eInv.ackDt || "—"})
+                  IRN: <strong>{eInv.irn}</strong> · Ack: {eInv.ackNo || "-"} ({eInv.ackDt || "-"})
+                  {eInv.verificationStatus === "verified"
+                    ? ` · Verified via ${eInv.verificationMethod === "nic_qr_signature" ? "NIC Signed QR" : "IRP Reconciliation"}`
+                    : " · Unverified evidence"}
                 </p>
               ) : (
                 <p className="text-text-secondary">
@@ -219,16 +236,16 @@ export function PharmacyWholesaleCompliancePanel({
               >
                 NIC JSON
               </Button>
-              {canSellWholesale && eInv.status !== "irn_generated" && eInv.status !== "cancelled" && (
+              {canSellWholesale && (eInv.status !== "irn_generated" || eInv.verificationStatus !== "verified") && eInv.status !== "cancelled" && (
                 <>
-                  {eInv.providerMode === "gsp_api" && (
+                  {(eInv.providerMode === "gsp_api" || eInv.status === "reconciliation_required") && (
                     <>
                       <Button
                         size="xs"
                         disabled={busy}
                         onClick={() => { void runAction("IRN request processed.", async () => { await generateEinvoiceIrn(invoiceId, locationId); }); }}
                       >
-                        Generate / Retry IRN
+                        {eInv.status === "reconciliation_required" ? "Reconcile & Complete IRN" : "Generate / Retry IRN"}
                       </Button>
                       <Button
                         size="xs"
@@ -260,25 +277,39 @@ export function PharmacyWholesaleCompliancePanel({
               <Input size="sm" label="NIC Ack No *" value={manualAckNo} maxLength={40} onChange={e => setManualAckNo(e.target.value)} />
               <Input size="sm" label="NIC Ack Date/Time *" placeholder="2026-11-29 10:30:00" value={manualAckDt} onChange={e => setManualAckDt(e.target.value)} />
               <Input size="sm" label="Signed QR Payload *" value={manualQr} onChange={e => setManualQr(e.target.value)} />
+              <div className="sm:col-span-2 grid grid-cols-1 gap-2 sm:grid-cols-2 sm:items-center">
+                <Input size="sm" label="Signed Invoice JWS (optional)" value={manualSignedInvoice} onChange={e => setManualSignedInvoice(e.target.value)} />
+                <Checkbox
+                  label="Verify by reconciling with configured IRP/GSP gateway"
+                  checked={reconcileWithProvider}
+                  onChange={e => setReconcileWithProvider(e.target.checked)}
+                />
+              </div>
               <div className="sm:col-span-2 flex justify-end gap-2">
                 <Button
                   size="xs"
                   loading={busy}
-                  disabled={!manualIrn.trim() || !manualAckNo.trim() || !manualAckDt.trim() || !manualQr.trim()}
+                  disabled={
+                    busy ||
+                    (!reconcileWithProvider &&
+                      (!manualIrn.trim() || !manualAckNo.trim() || !manualAckDt.trim() || !manualQr.trim()))
+                  }
                   onClick={() => {
-                    void runAction("Authentic portal IRN recorded.", async () => {
+                    void runAction("Verified portal IRN recorded.", async () => {
                       await recordManualEinvoiceIrn(invoiceId, {
                         locationId,
                         irn: manualIrn.trim(),
                         ackNo: manualAckNo.trim(),
                         ackDt: manualAckDt.trim(),
                         signedQrCode: manualQr.trim(),
+                        ...(manualSignedInvoice.trim() ? { signedInvoice: manualSignedInvoice.trim() } : {}),
+                        ...(reconcileWithProvider ? { reconcileWithProvider: true } : {}),
                       });
                       setManualIrnOpen(false);
                     });
                   }}
                 >
-                  Save Portal IRN
+                  Save Verified IRN
                 </Button>
               </div>
             </div>

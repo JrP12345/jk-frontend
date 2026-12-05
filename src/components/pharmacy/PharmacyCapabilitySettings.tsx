@@ -169,6 +169,11 @@ function CapabilitySettingsSession({ location, organizationId, onClose, onSaved 
             )}
           </div>
           <Select label="Branch inventory mode" value={inventoryMode} disabled={!canManage || saving || issuerBusy || !settings.actions.manageSettings} onChange={event => setInventoryMode(event.target.value as "tracked" | "billing_only")} options={[{ value: "tracked", label: "Track stock and batches" }, { value: "billing_only", label: "Billing only — no stock tracking" }]} />
+          <div className="space-y-1 rounded-lg border border-border/60 bg-surface/60 px-2.5 py-2 text-xs text-text-secondary">
+            <p className="font-medium text-text">Controlled medicines (Schedule X &amp; NDPS)</p>
+            <p>Schedule X (Form 20F/20G): <strong className="text-text">{settings.scheduleXEnabled ? "Verified enabled" : "Disabled pending statutory & pharmacist qualification"}</strong></p>
+            <p>NDPS Essential Narcotics (Ch. VA / Form 3E / 3F): <strong className="text-text">{settings.ndpsEnabled ? "Verified enabled" : "Disabled pending NDPS licensing & qualification"}</strong></p>
+          </div>
           </>}
         </div>
         <p className="text-xs leading-relaxed text-text-secondary">This applies to the whole branch. Billing-only sales use catalogue prices and printed supply details without deducting stock. Existing stock and invoices are preserved. Use physical reconciliation to return to stock tracking after billing-only sales.</p>

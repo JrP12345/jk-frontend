@@ -3,7 +3,7 @@ import { PharmacyPackQuantity } from "./PharmacyPackQuantity";
 import { packDescription } from "@/lib/pharmacyUnits";
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Alert, Badge, Button, Card, CardTitle, Checkbox, ConfirmDialog, EmptyState, Input, Modal, QuantityInput, Tabs } from "@/components/ui";
+import { Alert, Badge, Button, Card, CardTitle, ConfirmDialog, EmptyState, Input, Modal, QuantityInput, Tabs } from "@/components/ui";
 import { Barcode, Camera, Search, ShoppingBasket, Plus, X, SlidersHorizontal, FileText, RotateCw, History } from "lucide-react";
 import { useAuthStore } from "@/store/authStore";
 import { authScopeKey, referenceOwnerKey } from "@/lib/authScope";
@@ -115,7 +115,6 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
   const [issuedPreference, setIssuedPreference] = useState<CounterPaymentPreference>();
   const [editingLineId, setEditingLineId] = useState<string | null>(null), [quoteDetailsOpen, setQuoteDetailsOpen] = useState(false), [closingHeld, setClosingHeld] = useState<number | null>(null);
   const [insuranceOpen, setInsuranceOpen] = useState(false), [tpaName, setTpaName] = useState("CGHS"), [policyNumber, setPolicyNumber] = useState(""), [preAuthCode, setPreAuthCode] = useState(""), [copayPct, setCopayPct] = useState("10"), [ceilingRupees, setCeilingRupees] = useState(""), [insuranceSplit, setInsuranceSplit] = useState<InsuranceSplitQuote | null>(null);
-  const [sxVaultVerified, setSxVaultVerified] = useState(false), [sxRxCopyRef, setSxRxCopyRef] = useState(""), [sxPrescriberName, setSxPrescriberName] = useState(""), [sxPrescriberRegNo, setSxPrescriberRegNo] = useState("");
   const initialBrowse = useRef(false);
   const customerPanel = useRef<HTMLElement>(null), discountInput = useRef<HTMLInputElement>(null), paymentPanel = useRef<HTMLDivElement>(null);
   const checkoutLock = useRef(false);
@@ -306,23 +305,17 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
   const intent = useCallback((): CounterIntent => {
     const invoiceDiscountPaise = parseReceiptPaise(discount);
     if (invoiceDiscountPaise === null || !lines.length) throw new Error("Add products and enter valid discounts before requesting a quote.");
-    const controlledPresent = lines.some(line => ["schedule_x", "narcotic"].includes(line.product.scheduleType || ""));
+    if (lines.some(line => ["schedule_x", "narcotic"].includes(line.product.scheduleType || ""))) {
+      throw new Error("Controlled Schedule X and NDPS medicines cannot be sold via walk-in counter POS.");
+    }
     return { locationId, ...(pickup ? { pickup: { id: pickup.id, revision: pickup.revision } } : {}), expectedInventoryMode: inventoryMode, ...(customer ? { customerId: customer.id } : {}), invoiceDiscountPaise, roundOffPaise: 0,
-      ...(controlledPresent ? {
-        scheduleXControl: {
-          vaultCustodyVerified: sxVaultVerified,
-          ...(sxRxCopyRef.trim() ? { prescriptionCopyRef: sxRxCopyRef.trim() } : {}),
-          ...(sxPrescriberName.trim() ? { prescriberName: sxPrescriberName.trim() } : {}),
-          ...(sxPrescriberRegNo.trim() ? { prescriberRegNo: sxPrescriberRegNo.trim() } : {}),
-        },
-      } : {}),
       lines: lines.map(line => {
       if (!/^\d+$/.test(line.packs) || !/^\d+$/.test(line.loose) || !line.product.unitDefinition) throw new Error("Enter whole pack and loose quantities.");
       const total = BigInt(line.packs) * BigInt(line.product.unitDefinition.unitsPerPack) + BigInt(line.loose), discountPaise = parseReceiptPaise(line.discount);
       if (total <= BigInt(0) || total > BigInt(Number.MAX_SAFE_INTEGER) || discountPaise === null) throw new Error("Use positive safe quantities and valid line discounts.");
       return { lineId: line.lineId, medicineId: line.product.id, quantity: Number(total), expectedUnitVersion: line.product.unitDefinition.version, discountPaise };
     }) };
-  }, [customer, discount, lines, locationId, inventoryMode, pickup, sxVaultVerified, sxRxCopyRef, sxPrescriberName, sxPrescriberRegNo]);
+  }, [customer, discount, lines, locationId, inventoryMode, pickup]);
   const refreshQuote = useCallback(async () => {
     let payload: CounterIntent;
     try { payload = intent(); } catch (failure) { setQuoteError(message(failure)); setQuoteConflict(true); setQuote(null); return; }
@@ -350,7 +343,6 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
     setPaymentReference(""); setDrawerReady(false);
     setBillNumber(nextBillNumber.current++);
     setOnAccount(false); setAdvancedPayment(null); setPaymentMethod("cash"); setCashPreview(null); setMobilePanel("products");
-    setSxVaultVerified(false); setSxRxCopyRef(""); setSxPrescriberName(""); setSxPrescriberRegNo("");
     sessionStorage.removeItem(storageKey); void journal.save(null).catch(() => {});
     frozen.current = null; setPending(null); setSubmitted(false); setOutcome(null); setCollectionPending(false); setLines([]); setQuote(null); setDiscount("0"); setCustomer(null); setCustomerMode("walk-in"); setAddedMessage(""); setError("");
     setSearch(""); setSearchError(""); setProductResultsSnapshot(null); setCustomerSearch(""); setCustomers([]); setNextCustomer(null); setCustomerLookupEmpty(false);
@@ -537,9 +529,8 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
   const allocatedPayment = advancedPayment && advancedPayment.totalPaise === payable && advancedPayment.customerId === (customer?.id || null) ? prepareCounterCollection({ locationId, paymentRevision: 0, balanceDue: payable / 100, customerSnapshot: { anonymous: !customer } }, advancedPayment.parts, advancedPayment.tender, !customer) : null;
   const allocationChanged = Boolean(advancedPayment && !allocatedPayment);
   const hasControlled = lines.some(line => ["schedule_x", "narcotic"].includes(line.product.scheduleType || ""));
-  const scheduleXReady = !hasControlled || (sxVaultVerified && sxRxCopyRef.trim().length >= 2);
   const paymentReady = pickup ? true : advancedPayment ? drawerReady && Boolean(allocatedPayment?.input) : !canCollect || onAccount || payable === 0 || payable === undefined || (drawerReady && (paymentMethod === "cash" ? tenderPaise !== null && tenderPaise >= payable : paymentReference.trim().length >= 3));
-  const canCheckout = scheduleXReady && !availability.blocked && paymentReady && editable && !priorPayment && lines.length > 0 && network !== "offline" && !preparingBill && !quoteError && (customerMode !== "recorded" || Boolean(customer)) && (!onAccount || Boolean(customer));
+  const canCheckout = !hasControlled && !availability.blocked && paymentReady && editable && !priorPayment && lines.length > 0 && network !== "offline" && !preparingBill && !quoteError && (customerMode !== "recorded" || Boolean(customer)) && (!onAccount || Boolean(customer));
   function showPanel(panel: string, focus = false) {
     setMobilePanel(panel);
     if (focus) requestAnimationFrame(() => panel === "products" ? scanner.current?.focus() : customerPanel.current?.querySelector<HTMLElement>("button, input")?.focus());
@@ -660,7 +651,7 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
 
               </fieldset>; })}
             </fieldset></div>
-            <dl className={pos.cartSummary} aria-label="Bill summary"><div><dt>Products</dt><dd>{lines.length}</dd></div><div><dt>Units</dt><dd>{String(pieces)}</dd></div><div><dt>GST</dt><dd>{quote ? money((quote.calculation.totals.cgstPaise + quote.calculation.totals.sgstPaise) / 100) : lines.length ? "At billing" : money(0)}</dd></div><div><dt>Discount</dt><dd>{discountTotal === null ? "—" : money(discountTotal / 100)}</dd></div><div><dt>Payable</dt><dd>{payable === undefined ? lines.length ? "—" : money(0) : money(payable / 100)}</dd></div></dl>
+            <dl className={pos.cartSummary} aria-label="Bill summary"><div><dt>Products</dt><dd>{lines.length}</dd></div><div><dt>Units</dt><dd>{String(pieces)}</dd></div><div><dt>GST</dt><dd>{quote ? money((quote.calculation.totals.cgstPaise + quote.calculation.totals.sgstPaise + (quote.calculation.totals.utgstPaise ?? 0) + (quote.calculation.totals.igstPaise ?? 0)) / 100) : lines.length ? "At billing" : money(0)}</dd></div><div><dt>Discount</dt><dd>{discountTotal === null ? "—" : money(discountTotal / 100)}</dd></div><div><dt>Payable</dt><dd>{payable === undefined ? lines.length ? "—" : money(0) : money(payable / 100)}</dd></div></dl>
             <PharmacyCounterRecentBills state={overview} onOpen={setViewRecentInvoice} latest={lastSavedBill?.invoiceId === recentInvoice ? lastSavedBill : null} onHistory={onViewHistory} />
             <p role="status" className={pos.draftStatus}>{draft.status}</p>
           </Card>
@@ -691,15 +682,9 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
             }}>Apply {quote.customer.memberDiscountBps! / 100}% member discount</Button>}
 
               {hasControlled && (
-                <div className="space-y-2 rounded-lg border border-error/40 bg-error/5 p-2.5 text-xs">
-                  <p className="font-semibold text-error">Schedule X / NDPS Vault Custody (Rule 65(9))</p>
-                  <Checkbox label="Double-lock vault custody verified" checked={sxVaultVerified} onChange={e => setSxVaultVerified(e.target.checked)} />
-                  <Input size="sm" label="Duplicate Rx copy reference *" required minLength={2} maxLength={120} value={sxRxCopyRef} placeholder="e.g. RX-DUP-2026-01 (2-yr custody)" onChange={e => setSxRxCopyRef(e.target.value)} />
-                  <div className="grid grid-cols-2 gap-2">
-                    <Input size="sm" label="Prescriber name" value={sxPrescriberName} maxLength={120} onChange={e => setSxPrescriberName(e.target.value)} />
-                    <Input size="sm" label="Prescriber reg #" value={sxPrescriberRegNo} maxLength={100} onChange={e => setSxPrescriberRegNo(e.target.value)} />
-                  </div>
-                </div>
+                <Alert variant="error" title="Schedule X / NDPS blocked in walk-in POS">
+                  Controlled Schedule X and NDPS medicines are disabled in walk-in counter billing and require an authorized, qualified controlled workflow with a verified prescription and retained copy upload.
+                </Alert>
               )}
               {pickup ? <p className={pos.accountNote}>This saves an unpaid parcel bill and marks the request ready. Collect the actual payment at handover.</p> : canCollect ? <div className={pos.paymentPreview} ref={paymentPanel}>
                 <h3 className="text-xs font-medium">Payment <kbd>F8</kbd></h3>
@@ -757,7 +742,7 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
             {quoteError && network !== "offline" && <Alert variant="error" title="Prices could not be calculated">{quoteError}{canReview && <p className="mt-2">If setup needs attention, check the product and batches in Inventory.</p>}<div className="mt-3"><Button size="sm" variant="outline" loading={quoting} onClick={() => { void refreshQuote(); }}>Retry prices</Button></div></Alert>}
             <dl className={pos.totals} aria-label="Checkout totals">
               <div className="flex justify-between gap-3"><dt className="text-text-secondary">Taxable value</dt><dd className="tabular-nums">{quote ? money(quote.calculation.totals.baseAmountPaise / 100) : estimate ? "Checked at billing" : lines.length ? "—" : money(0)}</dd></div>
-              <div className="flex justify-between gap-3"><dt className="text-text-secondary">GST</dt><dd className="tabular-nums">{quote ? money((quote.calculation.totals.cgstPaise + quote.calculation.totals.sgstPaise) / 100) : estimate ? "Included in price" : lines.length ? "—" : money(0)}</dd></div>
+              <div className="flex justify-between gap-3"><dt className="text-text-secondary">GST</dt><dd className="tabular-nums">{quote ? money((quote.calculation.totals.cgstPaise + quote.calculation.totals.sgstPaise + (quote.calculation.totals.utgstPaise ?? 0) + (quote.calculation.totals.igstPaise ?? 0)) / 100) : estimate ? "Included in price" : lines.length ? "—" : money(0)}</dd></div>
               <div className="flex justify-between gap-3"><dt className="text-text-secondary">Discount</dt><dd className="tabular-nums">{discountTotal === null ? "—" : `−${money(discountTotal / 100)}`}</dd></div>
               <div className="flex justify-between gap-3 border-t border-dashed border-border pt-3 text-xl font-semibold"><dt>Total</dt><dd className="tabular-nums" aria-label="Bill total">{quote ? money(quote.calculation.totals.payablePaise / 100) : estimate ? money(estimate.totalPaise / 100) : lines.length ? "—" : money(0)}</dd></div>
             </dl>
@@ -785,7 +770,7 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
     {quoteDetailsOpen && quote && <Modal open presentation="sheet" title="Batch and tax details" size="lg" onClose={() => setQuoteDetailsOpen(false)}><div className="space-y-4">
           <p className="rounded-xl border border-border/70 bg-surface-alt/40 px-3 py-2 text-xs text-text-secondary">{quote.customer?.name || "Walk-in customer"}. {inventoryMode === "billing_only" ? "Prices and supply details are checked again when issuing the bill. Stock is not tracked." : "Prices are current; stock is checked again when issuing the bill."}</p>
           <div className="divide-y divide-border/70 rounded-xl border border-border/70">{quote.lines.map(line => <article key={line.lineId} className="space-y-1 break-words p-3"><div className="flex flex-wrap items-baseline justify-between gap-2"><strong className="text-xs font-semibold text-text">{line.description}</strong><span className="text-xs font-medium tabular-nums text-text-secondary">{line.quantity} {line.unitSnapshot.baseUnit}</span></div>{line.batches.map((lot, index) => <p key={index} className="text-xs leading-relaxed text-text-secondary tabular-nums">Batch {lot.batchNumber} · {lot.quantity} · Exp {lot.expiryValue} · Rate {money(lot.sellingPricePaise / 100)} · MRP {money(lot.mrpPaise / 100)}</p>)}</article>)}</div>
-          <dl className="space-y-2 rounded-xl border border-border/70 bg-surface-alt/40 p-3 text-xs tabular-nums"><div className="flex justify-between gap-3"><dt className="text-text-secondary">Taxable value</dt><dd>{money(quote.calculation.totals.baseAmountPaise / 100)}</dd></div><div className="flex justify-between gap-3"><dt className="text-text-secondary">CGST</dt><dd>{money(quote.calculation.totals.cgstPaise / 100)}</dd></div><div className="flex justify-between gap-3"><dt className="text-text-secondary">SGST</dt><dd>{money(quote.calculation.totals.sgstPaise / 100)}</dd></div><div className="flex justify-between gap-3 border-t border-border pt-2 text-sm font-semibold"><dt>Total</dt><dd>{money(quote.calculation.totals.payablePaise / 100)}</dd></div></dl>
+          <dl className="space-y-2 rounded-xl border border-border/70 bg-surface-alt/40 p-3 text-xs tabular-nums"><div className="flex justify-between gap-3"><dt className="text-text-secondary">Taxable value</dt><dd>{money(quote.calculation.totals.baseAmountPaise / 100)}</dd></div><div className="flex justify-between gap-3"><dt className="text-text-secondary">CGST</dt><dd>{money(quote.calculation.totals.cgstPaise / 100)}</dd></div><div className="flex justify-between gap-3"><dt className="text-text-secondary">{(quote.calculation.totals.utgstPaise ?? 0) > 0 || quote.calculation.totals.sgstPaise === 0 && (quote.calculation.totals.igstPaise ?? 0) > 0 ? ((quote.calculation.totals.igstPaise ?? 0) > 0 ? "IGST" : "UTGST") : (quote.calculation.totals.utgstPaise ?? 0) > 0 ? "UTGST" : "SGST"}</dt><dd>{money(((quote.calculation.totals.igstPaise ?? 0) > 0 ? (quote.calculation.totals.igstPaise ?? 0) : (quote.calculation.totals.utgstPaise ?? 0) > 0 ? (quote.calculation.totals.utgstPaise ?? 0) : quote.calculation.totals.sgstPaise) / 100)}</dd></div><div className="flex justify-between gap-3 border-t border-border pt-2 text-sm font-semibold"><dt>Total</dt><dd>{money(quote.calculation.totals.payablePaise / 100)}</dd></div></dl>
         </div></Modal>}
     <ConfirmDialog open={closingHeld !== null} title="Close held bill?" description="Remove this held draft? The current bill will stay saved." confirmLabel="Close held bill" onClose={() => setClosingHeld(null)} onConfirm={() => { if (editable && !pending && closingHeld !== null) { setHeld(previous => previous.filter((_, index) => index !== closingHeld)); setClosingHeld(null); } }} />
     <ConfirmDialog open={clearOpen} loading={clearingCart} onClose={() => setClearOpen(false)} title="Clear this cart?" description={pickup ? "Remove this parcel from the cart. The medicine request stays in the pickup queue. Held carts stay saved." : "Remove the current items, customer and payment choices. Held carts stay saved."} confirmLabel="Clear cart" variant="danger" onConfirm={() => { void clearCart(); }} />

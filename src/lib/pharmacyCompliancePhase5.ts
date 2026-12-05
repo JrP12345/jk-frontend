@@ -13,15 +13,38 @@ export interface DpcoCeilingItem {
 
 export interface ScheduleXRegisterItem {
   _id: string;
-  channel: "retail" | "wholesale";
+  channel: "retail" | "wholesale" | "clinical" | "hospital_ipd";
   medicineName: string;
-  scheduleType: "schedule_x" | "narcotic";
-  quantity: number;
-  serialNumber: string;
+  scheduleType: "schedule_x";
+  batchNumber: string;
+  quantityDispensed: number;
+  sellerLicenceForm: string;
+  sellerLicenceNumber: string;
   prescriptionCopyRef?: string;
   signedIndentRef?: string;
   buyerLicenceNumber?: string;
+  pharmacistRegNumber?: string;
   retentionUntil: string;
+  dispensedAt: string;
+  createdAt: string;
+}
+
+export interface NdpsRegisterItem {
+  _id: string;
+  channel: "retail" | "wholesale" | "clinical" | "hospital_ipd";
+  medicineName: string;
+  batchNumber: string;
+  quantityDispensed: number;
+  ndpsAuthorityMode: "licensed_chemist" | "licensed_dealer" | "recognized_medical_institution";
+  ndpsLicenceForm: string;
+  ndpsLicenceNumber: string;
+  form3ERef?: string;
+  consignmentNoteRef?: string;
+  signedIndentRef?: string;
+  buyerLicenceNumber?: string;
+  pharmacistRegNumber?: string;
+  retentionUntil: string;
+  dispensedAt: string;
   createdAt: string;
 }
 
@@ -46,5 +69,10 @@ export async function saveDpcoCeiling(payload: {
 
 export async function listScheduleXRegister(locationId: string) {
   const res = await api.get(`/pharmacy/schedule-x-register?locationId=${encodeURIComponent(locationId)}`);
-  return (res.data?.data?.items || []) as ScheduleXRegisterItem[];
+  return (Array.isArray(res.data?.data) ? res.data.data : res.data?.data?.items || []) as ScheduleXRegisterItem[];
+}
+
+export async function listNdpsRegister(locationId: string) {
+  const res = await api.get(`/pharmacy/ndps-register?locationId=${encodeURIComponent(locationId)}`);
+  return (Array.isArray(res.data?.data) ? res.data.data : res.data?.data?.items || []) as NdpsRegisterItem[];
 }

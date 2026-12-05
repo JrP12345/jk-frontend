@@ -70,7 +70,11 @@ export function PharmacyTransferCompliance({ locationId, transferId, canEdit }: 
         try { const row = await readTransferCompliance(locationId, transferId); if (alive.current) { setData(row); setError(""); } }
         catch (failure) { if (alive.current) setError(transferError(failure)); }
       }}>Refresh clearance</Button>
-      {data?.eInvoice?.applicable && <Badge variant={data.eInvoice.status === "irn_generated" ? "success" : "warning"}>IRN {data.eInvoice.status.replaceAll("_", " ")}</Badge>}
+      {data?.eInvoice?.applicable && (
+        <Badge variant={data.eInvoice.status === "irn_generated" && data.eInvoice.verificationStatus === "verified" ? "success" : "warning"}>
+          IRN {data.eInvoice.status.replaceAll("_", " ")}
+        </Badge>
+      )}
       {data?.eWayBill?.applicable && <Badge variant={data.eWayBill.status === "generated" ? "success" : "warning"}>EWB {data.eWayBill.status.replaceAll("_", " ")}</Badge>}
     </div>
     {error && <Alert variant="error">{error}</Alert>}
@@ -102,7 +106,7 @@ export function PharmacyTransferCompliance({ locationId, transferId, canEdit }: 
           </div>
           <div className="flex flex-wrap gap-2">
             <Button size="xs" disabled={!irn || !ackNo || !ackDt || !qr} onClick={() => void send("irn_manual", { irn, ackNo, ackDt, signedQrCode: qr })}>Record IRN</Button>
-            {data.eInvoice.providerMode === "gsp_api" && <>
+            {(data.eInvoice.providerMode === "gsp_api" || data.eInvoice.status === "reconciliation_required") && <>
               <Button size="xs" variant="outline" onClick={() => void send("irn_generate", {})}>Generate IRN</Button>
               <Button size="xs" variant="outline" onClick={() => void send("irn_reconcile", {})}>Check IRP</Button>
             </>}

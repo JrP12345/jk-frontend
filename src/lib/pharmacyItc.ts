@@ -12,6 +12,7 @@ export interface PharmacyItcEntryItem {
   taxablePaise: number;
   cgstPaise: number;
   sgstPaise: number;
+  utgstPaise?: number;
   igstPaise: number;
   totalTaxPaise: number;
   sectionRef: string;
@@ -41,6 +42,7 @@ export async function createSampleItcReversal(payload: {
   taxablePaise: number;
   cgstPaise: number;
   sgstPaise: number;
+  utgstPaise?: number;
   igstPaise: number;
   reason: string;
   invoiceNumber?: string;

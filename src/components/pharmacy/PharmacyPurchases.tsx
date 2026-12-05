@@ -290,7 +290,7 @@ function PurchaseSession({
         ) : tab === "ipd" ? (
           <PharmacyIpdPanel locationId={locationId} canManage={Boolean(actions?.sell)} canReturn={Boolean(actions?.processReturn)} />
         ) : tab === "dpco" ? (
-          <PharmacyDpcoPanel locationId={locationId} canManage={Boolean(actions?.manageCatalog)} />
+          <PharmacyDpcoPanel locationId={locationId} canManage={Boolean(actions?.manageCatalog)} canReadRegister={Boolean(actions?.readRegister)} />
         ) : tab === "itc" ? (
           <PharmacyItcPanel locationId={locationId} canManage={canManage} />
         ) : tab === "challans" ? (
@@ -656,6 +656,8 @@ export function PharmacyPartyModal({
     gstin: current?.gstin || "",
     licence: current?.licence?.number || "",
     licenceFormType: (current?.licence?.formType || "") as DrugLicenceFormType | "",
+    licenceStateCode: current?.licence?.stateCode || "",
+    licenceStatus: (current?.licence?.status || "active") as "active" | "suspended" | "cancelled",
     validUntil: current?.licence?.validUntil || "",
     archived: current?.archived || false,
   });
@@ -675,12 +677,12 @@ export function PharmacyPartyModal({
     const trimmedShipState = form.shippingStateCode.trim();
     const trimmedPin = form.pincode.trim();
     const trimmedShipPin = form.shippingPincode.trim();
-    if (trimmedState && !/^(0[1-9]|[12][0-9]|3[0-8])$/.test(trimmedState)) {
-      state.setError("Enter a valid 2-digit Indian GST state code (01–38).");
+    if (trimmedState && (trimmedState === "25" || !/^(0[1-9]|[12][0-9]|3[0-8]|97)$/.test(trimmedState))) {
+      state.setError("Enter a valid 2-digit Indian GST state code (01–38 or 97; 25 merged into 26).");
       return;
     }
-    if (trimmedShipState && !/^(0[1-9]|[12][0-9]|3[0-8])$/.test(trimmedShipState)) {
-      state.setError("Enter a valid 2-digit Indian GST shipping state code (01–38).");
+    if (trimmedShipState && (trimmedShipState === "25" || !/^(0[1-9]|[12][0-9]|3[0-8]|97)$/.test(trimmedShipState))) {
+      state.setError("Enter a valid 2-digit Indian GST shipping state code (01–38 or 97; 25 merged into 26).");
       return;
     }
     if (trimmedPin && !/^[1-9][0-9]{5}$/.test(trimmedPin)) {
@@ -690,6 +692,21 @@ export function PharmacyPartyModal({
     if (trimmedShipPin && !/^[1-9][0-9]{5}$/.test(trimmedShipPin)) {
       state.setError("Enter a valid 6-digit Indian shipping postal PIN code.");
       return;
+    }
+    const resolvedLicenceState = (form.licenceStateCode.trim() || trimmedShipState || trimmedState).toUpperCase();
+    if (isB2BCustomer) {
+      if (!form.licenceFormType || ["other", "20A", "21A"].includes(form.licenceFormType)) {
+        state.setError("Select a valid statutory drug licence form (20/21, 20B/21B, 20F/20G, institutional, or NDPS) for B2B buyers.");
+        return;
+      }
+      if (!form.validUntil) {
+        state.setError("Record the B2B buyer drug licence validity date.");
+        return;
+      }
+      if (resolvedLicenceState && (resolvedLicenceState === "25" || !/^(0[1-9]|[12][0-9]|3[0-8]|97)$/.test(resolvedLicenceState))) {
+        state.setError("Enter a valid 2-digit Indian GST state code for the buyer drug licence.");
+        return;
+      }
     }
     const limit = creditLimit.trim() ? parseReceiptPaise(creditLimit) : undefined;
     const memberBps = parseReceiptPaise(memberDiscount);
@@ -725,14 +742,16 @@ export function PharmacyPartyModal({
           ...(trimmedShipState ? { shippingStateCode: trimmedShipState } : {}),
           phone: form.phone,
           email: form.email,
-          gstRegistration: form.gstRegistration as "registered" | "unregistered",
-          ...(form.gstRegistration === "registered" ? { gstin: form.gstin } : {}),
+          gstRegistration: form.gstRegistration as "registered" | "composition" | "unregistered",
+          ...(form.gstRegistration !== "unregistered" ? { gstin: form.gstin } : {}),
           ...(needsLicence || form.licence.trim()
             ? {
                 licence: {
                   number: form.licence,
                   ...(form.validUntil ? { validUntil: form.validUntil } : {}),
                   ...(form.licenceFormType ? { formType: form.licenceFormType } : {}),
+                  ...(resolvedLicenceState ? { stateCode: resolvedLicenceState } : {}),
+                  ...(form.licenceStatus && form.licenceStatus !== "active" ? { status: form.licenceStatus } : {}),
                 },
               }
             : {}),
@@ -914,10 +933,11 @@ export function PharmacyPartyModal({
                 onChange={event => edit("gstRegistration", event.target.value)}
                 options={[
                   { value: "unregistered", label: "Unregistered" },
-                  { value: "registered", label: "Registered" },
+                  { value: "registered", label: "Regular GSTIN" },
+                  { value: "composition", label: "Composition" },
                 ]}
               />
-              {form.gstRegistration === "registered" && (
+              {form.gstRegistration !== "unregistered" && (
                 <Input
                   size="sm"
                   label="GSTIN *"
@@ -926,7 +946,7 @@ export function PharmacyPartyModal({
                   onChange={event => {
                     const nextGstin = event.target.value.toUpperCase();
                     edit("gstin", nextGstin);
-                    if (!form.stateCode && /^(0[1-9]|[12][0-9]|3[0-8])/.test(nextGstin)) {
+                    if (!form.stateCode && /^(0[1-9]|[12][0-9]|3[0-8]|97)/.test(nextGstin) && !nextGstin.startsWith("25")) {
                       edit("stateCode", nextGstin.slice(0, 2));
                     }
                   }}
@@ -935,7 +955,7 @@ export function PharmacyPartyModal({
             </div>
 
             {(form.kind !== "customer" || form.customerType !== "retail") && (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <Select
                   size="sm"
                   label="Drug licence form"
@@ -944,9 +964,18 @@ export function PharmacyPartyModal({
                   options={[
                     { value: "", label: "Select form type" },
                     { value: "20B_21B", label: "Form 20B / 21B (Wholesale)" },
+                    { value: "20B", label: "Form 20B (Wholesale General)" },
+                    { value: "21B", label: "Form 21B (Wholesale Sch C/C1)" },
                     { value: "20_21", label: "Form 20 / 21 (Retail Chemist)" },
+                    { value: "20", label: "Form 20 (Retail General)" },
+                    { value: "21", label: "Form 21 (Retail Sch C/C1)" },
+                    { value: "20F", label: "Form 20F (Retail Sch X)" },
+                    { value: "20G", label: "Form 20G (Wholesale Sch X)" },
+                    { value: "ndps_chemist", label: "NDPS Chemist" },
+                    { value: "ndps_dealer", label: "NDPS Dealer" },
+                    { value: "ndps_rmi", label: "NDPS RMI (Institution)" },
                     { value: "institutional", label: "Institutional / Clinical Reg." },
-                    { value: "other", label: "Other" },
+                    { value: "other", label: "Other (Supplier only)" },
                   ]}
                 />
                 <Input
@@ -958,9 +987,17 @@ export function PharmacyPartyModal({
                 />
                 <DatePicker
                   size="sm"
-                  label={form.kind !== "customer" ? "Supplier licence valid until (if recorded)" : "Buyer licence valid until (if recorded)"}
+                  label={form.kind !== "customer" ? "Supplier licence valid until (if recorded)" : "Buyer licence valid until *"}
                   value={form.validUntil}
                   onChange={value => edit("validUntil", value)}
+                />
+                <Input
+                  size="sm"
+                  label="Licence state code"
+                  maxLength={2}
+                  placeholder={form.shippingStateCode || form.stateCode || "e.g. 24"}
+                  value={form.licenceStateCode}
+                  onChange={event => edit("licenceStateCode", event.target.value.replace(/\D/g, "").slice(0, 2))}
                 />
               </div>
             )}

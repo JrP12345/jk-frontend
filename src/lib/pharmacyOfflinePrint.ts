@@ -29,7 +29,8 @@ export function printOfflinePharmacyReceipt(original: StoredOfflineReceipt, pape
   });
   paper.append(table);
   const totals = text("dl", "", "paper-totals"), add = (label: string, value: number) => { const row = text("div", ""); row.append(text("dt", label), text("dd", amount(value))); totals.append(row); };
-  add("Taxable value", invoice.subtotal); add("CGST", invoice.cgstTotal); add("SGST", invoice.sgstTotal);
+  const isUt = invoice.calculation?.taxMode === "utgst" || (invoice.utgstTotal ?? 0) > 0;
+  add("Taxable value", invoice.subtotal); add("CGST", invoice.cgstTotal); add(isUt ? "UTGST" : "SGST", isUt ? (invoice.utgstTotal ?? 0) : invoice.sgstTotal);
   add("Discount", ((invoice.calculation?.totals.lineDiscountPaise || 0) + (invoice.calculation?.totals.invoiceDiscountPaise || 0)) / 100);
   add("Round off", (invoice.calculation?.totals.roundOffPaise || 0) / 100); add("Total", invoice.totalAmount);
   add("Cash received", original.receipt.payment.cashTenderedPaise / 100); add("Change returned", original.receipt.payment.changePaise / 100); add("Balance due", 0); paper.append(totals);

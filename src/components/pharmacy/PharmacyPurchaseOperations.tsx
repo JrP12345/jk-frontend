@@ -306,7 +306,9 @@ export function PharmacyPurchaseOperations({
     const roundOffPaise = absolute === null ? null : posting.round.startsWith("-") ? -absolute : absolute;
     if (
       !party ||
-      !/^(0[1-9]|[12][0-9]|3[0-8])$/.test(posting.state) ||
+      !posting.state ||
+      posting.state === "25" ||
+      !/^(0[1-9]|[12][0-9]|3[0-8]|97)$/.test(posting.state) ||
       !posting.taxMode ||
       !posting.cost ||
       posting.review.trim().length < 3 ||

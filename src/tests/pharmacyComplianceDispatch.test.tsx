@@ -8,6 +8,7 @@ import { PharmacyComplianceGatewaySettings } from "@/components/pharmacy/Pharmac
 import { PharmacyCustomerFinance } from "@/components/pharmacy/PharmacyCustomerFinance";
 import { PharmacyNavigation } from "@/components/pharmacy/PharmacyNavigation";
 import { PharmacyReturnDocumentButton } from "@/components/pharmacy/PharmacyReturnDocumentButton";
+import { PharmacyFinancialNotePanel } from "@/components/pharmacy/PharmacyFinancialNotePanel";
 import { ToastProvider } from "@/components/ui/Toast";
 import type { IssuedWholesaleInvoice } from "@/lib/pharmacyWholesaleInvoice";
 import { datePickerInput } from "./datePickerTestUtils";
@@ -155,7 +156,7 @@ it("records portal IRN and handles dispatch update cleanly on Wholesale Complian
   fireEvent.change(screen.getByLabelText("NIC Ack No *"), { target: { value: "112600112233" } });
   fireEvent.change(screen.getByLabelText("NIC Ack Date/Time *"), { target: { value: "2026-11-29 10:30:00" } });
   fireEvent.change(screen.getByLabelText("Signed QR Payload *"), { target: { value: "eyJhbGciOiJSUzI1NiJ9.eyJpcnAiOiJvayJ9.sig1234567890" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save Portal IRN" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save Verified IRN" }));
 
   await waitFor(() => {
     expect(mockApi.post).toHaveBeenCalledWith(
@@ -436,7 +437,7 @@ it("exposes CRN IRN portal recording and generation actions on GST sales return 
   fireEvent.change(screen.getByLabelText("NIC Ack No *"), { target: { value: "5544332211" } });
   fireEvent.change(screen.getByLabelText("Ack Date/Time *"), { target: { value: "2026-11-29 10:30:00" } });
   fireEvent.change(screen.getByLabelText("Signed QR Payload *"), { target: { value: "SIGNED-CRN-QR-PAYLOAD-VALID-1234567890" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save CRN IRN" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save Verified CRN IRN" }));
 
   await waitFor(() => {
     expect(mockApi.post).toHaveBeenCalledWith(
@@ -668,4 +669,90 @@ it("supports partial Rule 55 Delivery Challan conversion with per-line quantitie
     }),
     expect.anything(),
   );
+});
+
+it("displays reconciliation_required banner, gateway auth error warning, and GST financial note IRN actions", async () => {
+  const uncertainInv: IssuedWholesaleInvoice = {
+    ...baseInvoice,
+    eInvoice: {
+      applicable: true,
+      status: "reconciliation_required",
+      providerMode: "gsp_api",
+      outcomeUncertain: true,
+    },
+  };
+  const onUpdated = vi.fn();
+  render(<PharmacyWholesaleCompliancePanel invoice={uncertainInv} locationId="loc1" canSellWholesale onUpdated={onUpdated} />);
+  expect(screen.getByText(/IRP outcome uncertain - reconciliation required/i)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Reconcile & Complete IRN" })).toBeInTheDocument();
+
+  cleanup();
+  mockApi.get.mockResolvedValue({
+    data: {
+      data: {
+        locationId: "loc1",
+        configured: true,
+        providerType: "nic_irp_v1",
+        environment: "sandbox",
+        baseUrl: "https://einv-apisandbox.nic.in",
+        gstin: "24AAACE1234F1Z5",
+        clientId: "cid-1",
+        username: "apiuser",
+        enabled: true,
+        revision: 2,
+        lastAuthError: "[1001] Invalid password",
+        authFailureCount: 2,
+      },
+    },
+  });
+  render(<PharmacyComplianceGatewaySettings locationId="loc1" />);
+  expect(await screen.findByText(/Last IRP authentication error \(2\)/)).toBeInTheDocument();
+
+  cleanup();
+  mockApi.post.mockResolvedValue({
+    data: { data: { applicable: true, status: "irn_generated", verificationStatus: "verified" } },
+  });
+  const onIssued = vi.fn();
+  render(
+    <PharmacyFinancialNotePanel
+      locationId="loc1"
+      partyId="c1"
+      partyRole="customer"
+      partyName="Maharashtra MedTrade Pvt Ltd"
+      sourceOptions={[{ id: "inv1", label: "B2B/26-27/000099" }]}
+      existingNotes={[
+        {
+          id: "fn1",
+          noteNumber: "FD00012627/00001",
+          noteKind: "debit_note",
+          taxTreatment: "gst_adjusted",
+          reasonCategory: "rate_difference",
+          issuedAt: "2026-11-29T10:00:00Z",
+          sourceDate: "2026-11-29",
+          sourceInvoiceId: "inv1",
+          sourceInvoiceNumber: "B2B/26-27/000099",
+          gstRate: 12,
+          baseAmountPaise: 100000,
+          totalPaise: 112000,
+          reason: "Rate adjustment",
+          eInvoice: {
+            applicable: true,
+            status: "pending_irp",
+            providerMode: "gsp_api",
+            docType: "DBN",
+          },
+        },
+      ]}
+      disabled={false}
+      onIssued={onIssued}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Generate IRN" }));
+  await waitFor(() => {
+    expect(mockApi.post).toHaveBeenCalledWith(
+      "/pharmacy/financial-notes/fn1/e-invoice/generate",
+      { locationId: "loc1" },
+      expect.objectContaining({ headers: expect.objectContaining({ "Idempotency-Key": expect.stringMatching(/^fn_irn_/) }) }),
+    );
+  });
 });

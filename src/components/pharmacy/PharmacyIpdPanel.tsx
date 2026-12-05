@@ -93,6 +93,18 @@ export function PharmacyIpdPanel({ locationId, canManage, canReturn }: { locatio
     }
   }
 
+  async function handleIssueRequisition(reqItem: IpdRequisitionItem) {
+    setError("");
+    setNotice("");
+    try {
+      await issueIpdRequisition(reqItem._id, locationId);
+      setNotice(`Issued ward requisition for ${reqItem.admissionRef}.`);
+      void load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to issue ward requisition.");
+    }
+  }
+
   async function handleDischarge(reqItem: IpdRequisitionItem) {
     setError("");
     setNotice("");
@@ -220,7 +232,7 @@ export function PharmacyIpdPanel({ locationId, canManage, canReturn }: { locatio
                   render: r => (
                     <div className="flex flex-wrap gap-1.5">
                       {r.status === "requested" && canManage && (
-                        <Button size="sm" variant="secondary" onClick={() => void issueIpdRequisition(r._id, locationId).then(() => load())}>
+                        <Button size="sm" variant="secondary" onClick={() => void handleIssueRequisition(r)}>
                           Issue
                         </Button>
                       )}

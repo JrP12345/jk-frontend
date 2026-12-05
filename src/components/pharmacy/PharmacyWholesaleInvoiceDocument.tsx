@@ -8,6 +8,7 @@ const docTitle = (kind: IssuedWholesaleInvoice["taxDocument"]["kind"]) =>
     tax_invoice: "Tax Invoice (B2B Wholesale)",
     bill_of_supply: "Bill of Supply (B2B Wholesale)",
     invoice_cum_bill_of_supply: "Tax Invoice-cum-Bill of Supply (B2B)",
+    ordinary_bill: "Non-GST Bill (B2B)",
   })[kind];
 
 /** Immutable A4 B2B tax invoice document strictly rendered from captured invoice evidence. */
@@ -82,20 +83,23 @@ export function PharmacyWholesaleInvoiceDocument({ invoice }: { invoice: IssuedW
           )}
           {recipient.deliveryAddress && (
             <p>
-              Ship to: {recipient.deliveryAddress} (State {recipient.shippingStateCode || recipient.stateCode})
+              Ship to{document.thirdPartyShipTo?.legalName ? ` (3rd-party consignee ${document.thirdPartyShipTo.legalName}${document.thirdPartyShipTo.gstin ? `, GSTIN ${document.thirdPartyShipTo.gstin}` : ""})` : ""}: {recipient.deliveryAddress} (State {recipient.shippingStateCode || recipient.stateCode})
             </p>
+          )}
+          {document.thirdPartyShipTo?.directionReference && (
+            <p>Buyer direction ref: {document.thirdPartyShipTo.directionReference}{document.thirdPartyShipTo.licenceNumber ? ` · Consignee DL ${document.thirdPartyShipTo.licenceNumber}` : ""}</p>
           )}
         </div>
         <dl>
           <div>
             <dt>Place of supply</dt>
             <dd>
-              State {document.placeOfSupply} ({document.supplyBasis === "shipping_state" ? "Ship-To" : "Bill-To"})
+              State {document.placeOfSupply} ({document.supplyBasis === "seller_location" ? "Seller location · Sec 10(1)(c)" : document.supplyNature === "third_party_bill_to_ship_to" ? "Bill-To · Sec 10(1)(b)" : document.supplyBasis === "shipping_state" ? "Ship-To · Sec 10(1)(a)" : "Bill-To · Sec 10(1)(a)"})
             </dd>
           </div>
           <div>
             <dt>Tax supply</dt>
-            <dd>{taxMode === "igst" ? "Inter-state IGST" : taxMode === "utgst" ? "Intra-UT CGST + UTGST" : "Intra-state CGST + SGST"}</dd>
+            <dd>{taxMode === "none" ? "Composition / Exempt" : taxMode === "igst" ? "Inter-state IGST" : taxMode === "utgst" ? "Intra-UT CGST + UTGST" : "Intra-state CGST + SGST"}</dd>
           </div>
           <div>
             <dt>Reverse charge</dt>
