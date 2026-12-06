@@ -5,7 +5,8 @@ import { Plus } from "lucide-react";
 import { Alert, Badge, Button, DatePicker, Input, Spinner, Table } from "@/components/ui";
 import Modal from "@/components/queue/QueueDialog";
 import {
-  listDpcoCeilings,
+  deactivateDpcoCeiling,
+  listDpcoCeilingsPage,
   listNdpsRegister,
   listScheduleXRegister,
   saveDpcoCeiling,
@@ -15,6 +16,10 @@ import {
 } from "@/lib/pharmacyCompliancePhase5";
 import { parseReceiptPaise } from "@/lib/pharmacyStockReceipts";
 import { money } from "./pharmacyWorkspace";
+
+const istToday = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+const maxWithGst = (row: DpcoCeilingItem) =>
+  row.maxWithGstPaise ?? Math.round(row.ceilingPricePaise * (1 + row.gstRatePercent / 100));
 
 export function PharmacyDpcoPanel({
   locationId,
@@ -26,6 +31,9 @@ export function PharmacyDpcoPanel({
   canReadRegister?: boolean;
 }) {
   const [ceilings, setCeilings] = useState<DpcoCeilingItem[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [dpcoSearch, setDpcoSearch] = useState("");
+  const [deactivatingId, setDeactivatingId] = useState<string | null>(null);
   const [sxRows, setSxRows] = useState<ScheduleXRegisterItem[]>([]);
   const [ndpsRows, setNdpsRows] = useState<NdpsRegisterItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -35,13 +43,17 @@ export function PharmacyDpcoPanel({
   const [registersAccessible, setRegistersAccessible] = useState(canReadRegister);
   const [addOpen, setAddOpen] = useState(false);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (searchOverride?: string) => {
     setLoading(true);
     setReadError("");
     setRegisterError("");
     try {
-      const ceilingsRes = await listDpcoCeilings(locationId);
-      setCeilings(ceilingsRes);
+      const ceilingsRes = await listDpcoCeilingsPage(locationId, {
+        search: (searchOverride ?? dpcoSearch) || undefined,
+        limit: 50,
+      });
+      setCeilings(ceilingsRes.items);
+      setNextCursor(ceilingsRes.nextCursor);
       if (!canReadRegister) {
         setRegistersAccessible(false);
         setSxRows([]);
@@ -81,11 +93,43 @@ export function PharmacyDpcoPanel({
     } finally {
       setLoading(false);
     }
-  }, [locationId, canReadRegister]);
+  }, [locationId, canReadRegister, dpcoSearch]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  async function loadMoreCeilings() {
+    if (!nextCursor) return;
+    setError("");
+    try {
+      const page = await listDpcoCeilingsPage(locationId, {
+        search: dpcoSearch || undefined,
+        cursor: nextCursor,
+        limit: 50,
+      });
+      setCeilings(prev => {
+        const seen = new Set(prev.map(item => item.id));
+        return [...prev, ...page.items.filter(item => !seen.has(item.id))];
+      });
+      setNextCursor(page.nextCursor);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load more DPCO ceilings.");
+    }
+  }
+
+  async function handleDeactivate(id: string) {
+    setError("");
+    setDeactivatingId(id);
+    try {
+      await deactivateDpcoCeiling(id, locationId);
+      setCeilings(prev => prev.filter(item => item.id !== id));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to deactivate ceiling price.");
+    } finally {
+      setDeactivatingId(null);
+    }
+  }
 
   return (
     <div className="space-y-4 p-3 md:p-4">
@@ -113,16 +157,77 @@ export function PharmacyDpcoPanel({
         </div>
       ) : !readError && (
         <>
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            <Input
+              containerClassName="min-w-[200px] flex-1"
+              size="sm"
+              type="search"
+              aria-label="Filter DPCO ceilings by salt or generic"
+              placeholder="Filter server DPCO list by generic salt"
+              value={dpcoSearch}
+              onChange={e => setDpcoSearch(e.target.value)}
+            />
+          </div>
           <Table variant="flat" density="compact" showColumnVisibility={false} emptyMessage="No ceiling prices recorded."
             columns={[
-              { key: "generic", header: "Generic / Salt", render: r => <span className="text-xs font-medium">{r.genericName}</span> },
-              { key: "ceiling", header: "Ceiling (excl. GST)", render: r => <span className="text-xs">{money(r.ceilingPricePaise)}</span> },
-              { key: "gst", header: "GST %", render: r => <span className="text-xs">{r.gstRatePercent}%</span> },
-              { key: "ref", header: "NPPA Ref", render: r => <span className="text-xs text-text-secondary">{r.notificationRef}</span> },
+              {
+                key: "generic",
+                header: "Generic / Salt",
+                render: r => (
+                  <div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-xs font-medium">{r.genericName}</span>
+                      {!r.organizationScoped && <Badge variant="neutral" className="text-[10px]">NPPA Global</Badge>}
+                    </div>
+                    {(r.strength || r.dosageForm) && (
+                      <div className="text-[11px] text-text-secondary">
+                        {[r.strength, r.dosageForm].filter(Boolean).join(" · ")}
+                      </div>
+                    )}
+                  </div>
+                ),
+              },
+              { key: "ceiling", header: "Ceiling (excl. GST)", align: "right", render: r => <span className="text-xs tabular-nums">{money(r.ceilingPricePaise / 100)}</span> },
+              { key: "gst", header: "GST %", align: "right", render: r => <span className="text-xs tabular-nums">{r.gstRatePercent}%</span> },
+              { key: "maxGst", header: "Max retail (incl. GST)", align: "right", render: r => <span className="text-xs font-medium tabular-nums">{money(maxWithGst(r) / 100)}</span> },
+              {
+                key: "ref",
+                header: "NPPA Ref",
+                render: r => (
+                  <div className="text-xs text-text-secondary">
+                    <div>{r.notificationRef}</div>
+                    {r.effectiveFrom && <div className="text-[11px]">w.e.f. {r.effectiveFrom}</div>}
+                  </div>
+                ),
+              },
+              ...(canManage ? [{
+                key: "actions",
+                header: "",
+                align: "right" as const,
+                render: (r: DpcoCeilingItem) => r.organizationScoped ? (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    loading={deactivatingId === r.id}
+                    disabled={Boolean(deactivatingId)}
+                    onClick={() => void handleDeactivate(r.id)}
+                  >
+                    Deactivate
+                  </Button>
+                ) : null,
+              }] : []),
             ]}
             data={ceilings} searchPlaceholder="Search ceiling prices"
             keyField="id"
           />
+          {nextCursor && (
+            <div className="flex justify-end">
+              <Button type="button" size="xs" variant="outline" onClick={() => void loadMoreCeilings()}>
+                Load more DPCO ceilings
+              </Button>
+            </div>
+          )}
 
           {registersAccessible && (
             <>
@@ -191,12 +296,21 @@ function AddDpcoModal({
   onSaved: () => void;
 }) {
   const [genericName, setGenericName] = useState("");
+  const [strength, setStrength] = useState("");
+  const [dosageForm, setDosageForm] = useState("");
   const [ceilingRupees, setCeilingRupees] = useState("");
-  const [gstRatePercent, setGstRatePercent] = useState("12");
+  const [gstRatePercent, setGstRatePercent] = useState("5");
   const [notificationRef, setNotificationRef] = useState("");
-  const [effectiveFrom, setEffectiveFrom] = useState(() => new Date().toISOString().slice(0, 10));
+  const [effectiveFrom, setEffectiveFrom] = useState(() => istToday());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+
+  const parsedCeilingPaise = parseReceiptPaise(ceilingRupees || "0") ?? 0;
+  const parsedGstRate = Number(gstRatePercent || 5);
+  const gstInclPreviewPaise = parsedCeilingPaise > 0 && Number.isFinite(parsedGstRate)
+    ? Math.round(parsedCeilingPaise * (1 + parsedGstRate / 100))
+    : 0;
+  const show12PercentWarning = parsedGstRate === 12 && (!effectiveFrom || effectiveFrom >= "2025-09-22");
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -211,8 +325,10 @@ function AddDpcoModal({
       await saveDpcoCeiling({
         locationId,
         genericName: genericName.trim(),
+        ...(strength.trim() ? { strength: strength.trim() } : {}),
+        ...(dosageForm.trim() ? { dosageForm: dosageForm.trim() } : {}),
         ceilingPricePaise,
-        gstRatePercent: Number(gstRatePercent || 12),
+        gstRatePercent: Number(gstRatePercent || 5),
         notificationRef: notificationRef.trim(),
         effectiveFrom,
       });
@@ -228,11 +344,25 @@ function AddDpcoModal({
     <Modal fitContent open title="Add NPPA DPCO ceiling price" onClose={onClose} size="md">
       <form onSubmit={handleSubmit} className="space-y-3">
         {error && <Alert variant="error">{error}</Alert>}
+        {show12PercentWarning && (
+          <Alert variant="warning">
+            CBIC Notifications 9/2025-CT(R) &amp; 10/2025-CT(R) moved standard Chapter 30 formulations from 12% to 5% GST w.e.f. 2025-09-22. Confirm if 12% applies for an earlier notification period.
+          </Alert>
+        )}
         <Input size="sm" label="Generic / formulation" value={genericName} onChange={e => setGenericName(e.target.value)} />
+        <div className="grid grid-cols-2 gap-2.5">
+          <Input size="sm" label="Strength (optional)" placeholder="e.g. 500mg" value={strength} onChange={e => setStrength(e.target.value)} />
+          <Input size="sm" label="Dosage form (optional)" placeholder="e.g. tablet" value={dosageForm} onChange={e => setDosageForm(e.target.value)} />
+        </div>
         <div className="grid grid-cols-2 gap-2.5">
           <Input size="sm" label="Ceiling/unit excl. GST (₹)" value={ceilingRupees} onChange={e => setCeilingRupees(e.target.value)} />
           <Input size="sm" label="GST rate (%)" type="number" min={0} max={28} value={gstRatePercent} onChange={e => setGstRatePercent(e.target.value)} />
         </div>
+        {gstInclPreviewPaise > 0 && (
+          <p className="text-xs text-text-secondary">
+            Max legal retail price incl. {parsedGstRate}% GST: <strong className="text-text">{money(gstInclPreviewPaise / 100)}</strong> per base unit
+          </p>
+        )}
         <div className="grid grid-cols-2 gap-2.5">
           <Input size="sm" label="NPPA S.O. reference" value={notificationRef} onChange={e => setNotificationRef(e.target.value)} placeholder="S.O. 1234(E)" />
           <DatePicker size="sm" label="Effective from" value={effectiveFrom} onChange={setEffectiveFrom} />

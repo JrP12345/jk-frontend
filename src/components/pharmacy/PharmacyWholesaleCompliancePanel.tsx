@@ -6,12 +6,14 @@ import { Alert, Badge, Button, Card, CardTitle, Checkbox, Input, Select } from "
 import {
   cancelEinvoiceIrn,
   cancelEwayBill,
+  extendEwayBill,
   fetchDispatchPdfBlob,
   fetchEinvoiceJson,
   fetchEwbJson,
   generateEinvoiceIrn,
   generateEwayBill,
   reconcileEinvoiceIrn,
+  reconcileEwayBill,
   recordManualEinvoiceIrn,
   recordManualEwayBill,
   updateEwayBillPartB,
@@ -81,6 +83,18 @@ export function PharmacyWholesaleCompliancePanel({
   const [manualEwbNo, setManualEwbNo] = useState("");
   const [manualEwbDt, setManualEwbDt] = useState("");
   const [manualEwbValid, setManualEwbValid] = useState("");
+  const [manualEwbReconcile, setManualEwbReconcile] = useState(false);
+  const [vehicleType, setVehicleType] = useState<"regular" | "over_dimensional">(disp?.vehicleType || ewb?.vehicleType || "regular");
+  const [partBReasonCode, setPartBReasonCode] = useState<"1" | "2" | "3" | "4" | "5">("4");
+
+  const [extendEwbOpen, setExtendEwbOpen] = useState(false);
+  const [extnFromPlace, setExtnFromPlace] = useState(shipCity || "");
+  const [extnFromState, setExtnFromState] = useState(shipState || "");
+  const [extnRemDist, setExtnRemDist] = useState(distanceKm || "50");
+  const [extnReasonCode, setExtnReasonCode] = useState<"1" | "2" | "3" | "4" | "5">("3");
+  const [extnRemarks, setExtnRemarks] = useState("");
+  const [extnValidUntil, setExtnValidUntil] = useState("");
+  const [extnManualConfirmed, setExtnManualConfirmed] = useState(false);
 
   const [cancelOpen, setCancelOpen] = useState<"irn" | "ewb" | null>(null);
   const [cancelReasonCode, setCancelReasonCode] = useState<"1" | "2" | "3" | "4">("1");
@@ -121,7 +135,7 @@ export function PharmacyWholesaleCompliancePanel({
         ...(shipPin.trim() ? { shippingPinCode: shipPin.trim() } : {}),
         ...(transName.trim() ? { transporterName: transName.trim() } : {}),
         ...(transId.trim() ? { transporterId: transId.trim().toUpperCase() } : {}),
-        ...(dispMode === "delivery" ? { transportMode: transMode } : {}),
+        ...(dispMode === "delivery" ? { transportMode: transMode, vehicleType } : {}),
         ...(vehicleNo.trim() ? { vehicleNo: vehicleNo.trim().toUpperCase() } : {}),
         ...(lrRef.trim() ? { consignmentRef: lrRef.trim() } : {}),
         ...(lrDate.trim() ? { consignmentDate: lrDate.trim() } : {}),
@@ -158,13 +172,15 @@ export function PharmacyWholesaleCompliancePanel({
   const ewbBadgeVariant =
     ewb?.status === "generated"
       ? "success"
-      : ewb?.status === "part_b_pending"
+      : ewb?.status === "part_b_pending" || ewb?.status === "reconciliation_required"
         ? "warning"
         : ewb?.status === "failed" || ewb?.status === "cancelled"
           ? "danger"
-          : ewb?.applicable
-            ? "warning"
-            : "neutral";
+          : ewb?.coveredByChallanEwbNo
+            ? "info"
+            : ewb?.applicable
+              ? "warning"
+              : "neutral";
 
   return (
     <Card padding="md" className="space-y-3 border-border" aria-label="GST compliance and dispatch controls">
@@ -179,10 +195,17 @@ export function PharmacyWholesaleCompliancePanel({
                 : " (Unverified)"
               : ""}
           </Badge>
-          <Badge variant={ewbBadgeVariant}>EWB: {ewb?.status?.replaceAll("_", " ") || "not applicable"}</Badge>
+          <Badge variant={ewbBadgeVariant}>
+            {ewb?.coveredByChallanEwbNo
+              ? `EWB: Covered by Challan ${ewb.coveredByChallanNumber || ""} (${ewb.coveredByChallanEwbNo})`
+              : `EWB: ${ewb?.status?.replaceAll("_", " ") || "not applicable"}`}
+          </Badge>
           <Badge variant={disp?.status === "delivered" ? "success" : disp?.status === "dispatched" ? "info" : "neutral"}>
             Dispatch: {(disp?.status || "not_dispatched").replaceAll("_", " ")}
           </Badge>
+          {(eInv?.gatewayEnvironment === "sandbox" || ewb?.gatewayEnvironment === "sandbox") && (
+            <Badge variant="warning">Sandbox Test Proof</Badge>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           <Button size="xs" variant="outline" icon={<Package size={13} />} onClick={() => { void handleDownloadDispatchPdf("packing"); }}>
@@ -214,6 +237,7 @@ export function PharmacyWholesaleCompliancePanel({
                   {eInv.verificationStatus === "verified"
                     ? ` · Verified via ${eInv.verificationMethod === "nic_qr_signature" ? "NIC Signed QR" : "IRP Reconciliation"}`
                     : " · Unverified evidence"}
+                  {eInv.gatewayEnvironment === "sandbox" ? " · Sandbox environment (non-statutory test proof)" : ""}
                 </p>
               ) : (
                 <p className="text-text-secondary">
@@ -318,92 +342,145 @@ export function PharmacyWholesaleCompliancePanel({
       )}
 
       {/* E-Way Bill Section */}
-      {(ewb?.applicable || ewb?.ewbNo) && (
+      {(ewb?.applicable || ewb?.ewbNo || ewb?.coveredByChallanEwbNo) && (
         <div className="space-y-2 rounded-xl border border-border/70 bg-surface-alt/30 p-3 text-xs">
+          {ewb.status === "reconciliation_required" && (
+            <Alert variant="warning" title="E-Way Bill gateway outcome uncertain - reconciliation required">
+              Click Reconcile EWB before generating again so a duplicate E-Way Bill is not created.
+            </Alert>
+          )}
+          {ewb.coveredByChallanEwbNo && (
+            <Alert variant="info" title="Movement covered by Delivery Challan E-Way Bill">
+              Physical movement was already declared under Challan {ewb.coveredByChallanNumber || "-"} (EWB {ewb.coveredByChallanEwbNo}). Do not generate a duplicate E-Way Bill for this converted invoice.
+            </Alert>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <strong>GST E-Way Bill (Rule 138)</strong>
               <p className="text-text-secondary">
                 {ewb.ewbNo
-                  ? `EWB No: ${ewb.ewbNo}${ewb.validUntil ? ` · Valid till: ${ewb.validUntil}` : ""}`
+                  ? `EWB No: ${ewb.ewbNo}${ewb.validUntil ? ` · Valid till: ${ewb.validUntil}` : ""}${ewb.extensionCount ? ` · Extended ${ewb.extensionCount}x` : ""}${ewb.gatewayEnvironment === "sandbox" ? " · Sandbox environment" : ""}`
                   : ewb.mandatoryReason || "E-Way Bill required prior to dispatch."}
                 {ewb.errorMessage ? ` · ${ewb.errorMessage}` : ""}
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Button
-                size="xs"
-                variant="outline"
-                icon={<Download size={12} />}
-                disabled={busy}
-                onClick={() => {
-                  void runAction("Downloaded NIC E-Way Bill JSON.", async () => {
-                    const res = await fetchEwbJson("invoice", invoiceId, locationId);
-                    downloadJson(res.payload, res.filename);
-                  });
-                }}
-              >
-                EWB JSON
-              </Button>
-              {canSellWholesale && (!ewb.ewbNo || ewb.status === "cancelled") && (
-                <>
-                  {ewb.providerMode !== "manual_portal" && (
+            {!ewb.coveredByChallanEwbNo && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  size="xs"
+                  variant="outline"
+                  icon={<Download size={12} />}
+                  disabled={busy}
+                  onClick={() => {
+                    void runAction("Downloaded NIC E-Way Bill JSON.", async () => {
+                      const res = await fetchEwbJson("invoice", invoiceId, locationId);
+                      downloadJson(res.payload, res.filename);
+                    });
+                  }}
+                >
+                  EWB JSON
+                </Button>
+                {canSellWholesale && (!ewb.ewbNo || ewb.status === "cancelled") && (
+                  <>
+                    {(ewb.providerMode === "gsp_api" || ewb.providerMode === "irp_integrated") && (
+                      <>
+                        <Button
+                          size="xs"
+                          disabled={busy}
+                          onClick={() => {
+                            void runAction("E-Way Bill generated via IRP/GSP.", async () => {
+                              await generateEwayBill("invoice", invoiceId, locationId);
+                            });
+                          }}
+                        >
+                          {ewb.status === "reconciliation_required" ? "Reconcile & Complete EWB" : "Generate EWB"}
+                        </Button>
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          icon={<RefreshCw size={12} />}
+                          disabled={busy}
+                          onClick={() => {
+                            void runAction("E-Way Bill reconciled from portal.", async () => {
+                              await reconcileEwayBill("invoice", invoiceId, locationId);
+                            });
+                          }}
+                        >
+                          Reconcile EWB
+                        </Button>
+                      </>
+                    )}
+                    <Button size="xs" variant="outline" onClick={() => setManualEwbOpen(v => !v)}>
+                      {manualEwbOpen ? "Hide Portal EWB" : "Record Portal EWB"}
+                    </Button>
+                  </>
+                )}
+                {canSellWholesale && ewb.ewbNo && ewb.status !== "cancelled" && (
+                  <>
+                    <Select
+                      size="sm"
+                      aria-label="Part B update reason"
+                      value={partBReasonCode}
+                      onChange={e => setPartBReasonCode(e.target.value as "1" | "2" | "3" | "4" | "5")}
+                      options={[
+                        { value: "4", label: "First Time" },
+                        { value: "1", label: "Breakdown" },
+                        { value: "2", label: "Transshipment" },
+                        { value: "3", label: "Others" },
+                        { value: "5", label: "Natural Calamities" },
+                      ]}
+                    />
                     <Button
                       size="xs"
+                      variant="outline"
                       disabled={busy}
                       onClick={() => {
-                        void runAction("E-Way Bill generated via IRP/GSP.", async () => {
-                          await generateEwayBill("invoice", invoiceId, locationId);
+                        void runAction("E-Way Bill Part-B transport updated.", async () => {
+                          await updateEwayBillPartB("invoice", invoiceId, {
+                            locationId,
+                            transportMode: transMode,
+                            vehicleType,
+                            reasonCode: partBReasonCode,
+                            ...(vehicleNo.trim() ? { vehicleNo: vehicleNo.trim().toUpperCase() } : {}),
+                            ...(lrRef.trim() ? { consignmentRef: lrRef.trim() } : {}),
+                            ...(lrDate.trim() ? { consignmentDate: lrDate.trim() } : {}),
+                            ...(transId.trim() ? { transporterId: transId.trim().toUpperCase() } : {}),
+                            ...(transName.trim() ? { transporterName: transName.trim() } : {}),
+                          });
                         });
                       }}
                     >
-                      Generate EWB
+                      Sync Part-B
                     </Button>
-                  )}
-                  <Button size="xs" variant="outline" onClick={() => setManualEwbOpen(v => !v)}>
-                    {manualEwbOpen ? "Hide Portal EWB" : "Record Portal EWB"}
-                  </Button>
-                </>
-              )}
-              {canSellWholesale && ewb.ewbNo && ewb.status !== "cancelled" && (
-                <>
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    disabled={busy}
-                    onClick={() => {
-                      void runAction("E-Way Bill Part-B transport updated.", async () => {
-                        await updateEwayBillPartB("invoice", invoiceId, {
-                          locationId,
-                          transportMode: transMode,
-                          ...(vehicleNo.trim() ? { vehicleNo: vehicleNo.trim().toUpperCase() } : {}),
-                          ...(lrRef.trim() ? { consignmentRef: lrRef.trim() } : {}),
-                          ...(lrDate.trim() ? { consignmentDate: lrDate.trim() } : {}),
-                          ...(transId.trim() ? { transporterId: transId.trim().toUpperCase() } : {}),
-                        });
-                      });
-                    }}
-                  >
-                    Sync Part-B
-                  </Button>
-                  <Button size="xs" variant="outline" disabled={busy} onClick={() => setCancelOpen(cancelOpen === "ewb" ? null : "ewb")}>
-                    Cancel EWB
-                  </Button>
-                </>
-              )}
-            </div>
+                    {ewb.status === "generated" && (
+                      <Button size="xs" variant="outline" disabled={busy} onClick={() => setExtendEwbOpen(v => !v)}>
+                        {extendEwbOpen ? "Hide Extend" : "Extend Validity"}
+                      </Button>
+                    )}
+                    <Button size="xs" variant="outline" disabled={busy} onClick={() => setCancelOpen(cancelOpen === "ewb" ? null : "ewb")}>
+                      Cancel EWB
+                    </Button>
+                  </>
+                )}
+              </div>
+            )}
           </div>
 
-          {manualEwbOpen && (
+          {manualEwbOpen && !ewb.coveredByChallanEwbNo && (
             <div className="grid grid-cols-1 gap-2 border-t border-border/60 pt-2 sm:grid-cols-3">
               <Input size="sm" label="12-digit EWB No *" maxLength={12} value={manualEwbNo} onChange={e => setManualEwbNo(e.target.value.replace(/\D/g, "").slice(0, 12))} />
-              <Input size="sm" label="EWB Date/Time *" placeholder="29/11/2026 10:35:00" value={manualEwbDt} onChange={e => setManualEwbDt(e.target.value)} />
-              <Input size="sm" label="Valid Until" placeholder="30/11/2026 23:59:00" value={manualEwbValid} onChange={e => setManualEwbValid(e.target.value)} />
-              <div className="sm:col-span-3 flex justify-end">
+              <Input size="sm" label="EWB Date/Time *" placeholder="DD/MM/YYYY HH:mm:ss" value={manualEwbDt} onChange={e => setManualEwbDt(e.target.value)} />
+              <Input size="sm" label="Valid Until" placeholder="DD/MM/YYYY HH:mm:ss" value={manualEwbValid} onChange={e => setManualEwbValid(e.target.value)} />
+              <div className="sm:col-span-3 flex flex-wrap items-center justify-between gap-2">
+                <Checkbox
+                  label="Verify by reconciling with configured GST/IRP gateway"
+                  checked={manualEwbReconcile}
+                  onChange={e => setManualEwbReconcile(e.target.checked)}
+                />
                 <Button
                   size="xs"
                   loading={busy}
-                  disabled={manualEwbNo.length !== 12 || !manualEwbDt.trim()}
+                  disabled={!manualEwbReconcile && (manualEwbNo.length !== 12 || !manualEwbDt.trim())}
                   onClick={() => {
                     void runAction("Portal E-Way Bill recorded.", async () => {
                       await recordManualEwayBill("invoice", invoiceId, {
@@ -413,12 +490,76 @@ export function PharmacyWholesaleCompliancePanel({
                         ...(manualEwbValid.trim() ? { validUntil: manualEwbValid.trim() } : {}),
                         ...(vehicleNo.trim() ? { vehicleNo: vehicleNo.trim().toUpperCase() } : {}),
                         transportMode: transMode,
+                        vehicleType,
+                        ...(manualEwbReconcile ? { reconcileWithProvider: true } : {}),
                       });
                       setManualEwbOpen(false);
                     });
                   }}
                 >
                   Save Portal EWB
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {extendEwbOpen && ewb.ewbNo && ewb.status === "generated" && (
+            <div className="grid grid-cols-1 gap-2 border-t border-border/60 pt-2 sm:grid-cols-3">
+              <Input size="sm" label="Current transit place *" value={extnFromPlace} maxLength={50} onChange={e => setExtnFromPlace(e.target.value)} />
+              <Input size="sm" label="Current state code *" maxLength={2} value={extnFromState} onChange={e => setExtnFromState(e.target.value.replace(/\D/g, "").slice(0, 2))} />
+              <Input size="sm" label="Remaining distance (km) *" type="number" min={1} value={extnRemDist} onChange={e => setExtnRemDist(e.target.value)} />
+              <Select
+                size="sm"
+                label="Extension reason *"
+                value={extnReasonCode}
+                onChange={e => setExtnReasonCode(e.target.value as "1" | "2" | "3" | "4" | "5")}
+                options={[
+                  { value: "3", label: "3 — Transshipment" },
+                  { value: "1", label: "1 — Natural Calamity" },
+                  { value: "2", label: "2 — Law & Order" },
+                  { value: "4", label: "4 — Accident" },
+                  { value: "5", label: "5 — Others" },
+                ]}
+              />
+              <Input size="sm" label="Extension remarks *" maxLength={50} value={extnRemarks} onChange={e => setExtnRemarks(e.target.value)} />
+              {ewb.providerMode === "manual_portal" && (
+                <Input size="sm" label="New Valid Until *" placeholder="DD/MM/YYYY HH:mm:ss" value={extnValidUntil} onChange={e => setExtnValidUntil(e.target.value)} />
+              )}
+              <div className="sm:col-span-3 flex flex-wrap items-center justify-between gap-2">
+                {ewb.providerMode === "manual_portal" ? (
+                  <Checkbox
+                    label="Confirm validity extension was submitted on NIC EWB portal (-8h/+8h window)"
+                    checked={extnManualConfirmed}
+                    onChange={e => setExtnManualConfirmed(e.target.checked)}
+                  />
+                ) : (
+                  <span className="text-text-secondary">Allowed -8h to +8h around expiry (360-day max cumulative cap).</span>
+                )}
+                <Button
+                  size="xs"
+                  loading={busy}
+                  disabled={!extnFromPlace.trim() || extnFromState.length !== 2 || extnRemarks.trim().length < 3 || (ewb.providerMode === "manual_portal" && (!extnManualConfirmed || !extnValidUntil.trim()))}
+                  onClick={() => {
+                    void runAction("E-Way Bill validity extended.", async () => {
+                      await extendEwayBill("invoice", invoiceId, {
+                        locationId,
+                        transportMode: transMode,
+                        ...(vehicleNo.trim() ? { vehicleNo: vehicleNo.trim().toUpperCase() } : {}),
+                        ...(lrRef.trim() ? { consignmentRef: lrRef.trim() } : {}),
+                        ...(lrDate.trim() ? { consignmentDate: lrDate.trim() } : {}),
+                        fromPlace: extnFromPlace.trim(),
+                        fromStateCode: extnFromState,
+                        remainingDistance: Math.max(1, Number(extnRemDist || 1)),
+                        extnRsnCode: extnReasonCode,
+                        extnRemarks: extnRemarks.trim(),
+                        ...(extnValidUntil.trim() ? { validUntil: extnValidUntil.trim() } : {}),
+                        ...(ewb.providerMode === "manual_portal" ? { manualPortalConfirmed: true } : {}),
+                      });
+                      setExtendEwbOpen(false);
+                    });
+                  }}
+                >
+                  Extend EWB Validity
                 </Button>
               </div>
             </div>
@@ -518,6 +659,16 @@ export function PharmacyWholesaleCompliancePanel({
             ]}
           />
           <Input size="sm" label="Vehicle No" placeholder="KA01AB1234" value={vehicleNo} onChange={e => setVehicleNo(e.target.value.toUpperCase())} />
+          <Select
+            size="sm"
+            label="Vehicle type"
+            value={vehicleType}
+            onChange={e => setVehicleType(e.target.value as "regular" | "over_dimensional")}
+            options={[
+              { value: "regular", label: "Regular" },
+              { value: "over_dimensional", label: "Over Dimensional (ODC)" },
+            ]}
+          />
         </div>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
           <Input size="sm" label="Transporter name" value={transName} onChange={e => setTransName(e.target.value)} />

@@ -17,11 +17,12 @@ const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => router, useSearchParams: () => new URLSearchParams(window.location.search) }));
 const org: OrganizationRecord = { id: "org-1", name: "Test organization with a long name", city: "Mumbai", plan: "starter", status: "active", countryCode: "IN", timezone: "Asia/Kolkata", primaryAdmin: { name: "Primary Admin" }, subscriptionSummary: { status: "trial", expiresAt: "2026-11-01" } };
 const ref = "/api/public/organization-branding/012345678901234567890123";
+const flatPlan = { id: "a".repeat(24), slug: "starter", name: "Practice Starter", status: "active", monthlyPrice: 999, currency: "INR", trialDays: 15 };
 function mount(element: React.ReactElement) { return render(<ToastProvider>{element}</ToastProvider>); }
 describe("organization management", () => {
   beforeEach(() => {
     useAuthStore.setState({ user: { id: "root-1", name: "Root", email: "root@example.com", role: "root" }, isAuthenticated: true, isLoading: false });
-    vi.spyOn(api, "get").mockResolvedValue({ data: { data: [org] } });
+    vi.spyOn(api, "get").mockImplementation(async path => ({ data: { data: path === "/admin/billing/plans" ? [flatPlan] : [org] } }));
     vi.spyOn(api, "post").mockImplementation(async (path) => ({ data: { data: String(path).includes("branding/uploads") ? { id: "asset-1", reference: ref } : { organization: { id: org.id } }, success: true } }));
     vi.spyOn(api, "put").mockResolvedValue({ data: { data: org } });
     vi.spyOn(api, "delete").mockResolvedValue({ data: { success: true } });
@@ -47,6 +48,7 @@ describe("organization management", () => {
     window.history.replaceState(null, "", "/dashboard/organizations?create=1");
     mount(<React.StrictMode><OrganizationsPage /></React.StrictMode>);
     const dialog = await screen.findByRole("dialog", { name: "Add organization" });
+    await waitFor(() => expect(within(dialog).getByRole("combobox", { name: "Subscription plan" })).toHaveTextContent(flatPlan.name));
     fireEvent.change(within(dialog).getByLabelText(/Organization name/), { target: { value: "New Clinic" } });
     fireEvent.change(within(dialog).getByLabelText(/City/), { target: { value: "Mumbai" } });
     fireEvent.click(within(dialog).getByRole("combobox", { name: "Primary location type" }));
@@ -61,9 +63,35 @@ describe("organization management", () => {
     fireEvent.change(within(dialog).getByLabelText(/Administrator email/), { target: { value: "admin@clinic.example" } });
     fireEvent.change(within(dialog).getByLabelText(/Administrator password/), { target: { value: "Password123!" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Create organization" }));
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/onboarding/organization", expect.objectContaining({ org_name: "New Clinic", facilityType: "hospital", trialDays: 23, logo_url: ref }), { timeout: 60000 }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/onboarding/organization", expect.objectContaining({ org_name: "New Clinic", facilityType: "hospital", flatPlanId: flatPlan.id, trialDays: 23, logo_url: ref, isPublished: false }), { timeout: 60000 }));
     expect(api.post).toHaveBeenCalledWith("/organizations/branding/uploads", expect.objectContaining({ contentType: "image/png", forCreation: true }), { timeout: 60000 });
     await waitFor(() => expect(router.push).toHaveBeenCalledWith("/dashboard/organizations?organizationId=org-1&section=overview", { scroll: false }));
+  });
+
+  it("opens pharmacy creation with the reviewed Root-assisted plan selected", async () => {
+    const planId = "012345678901234567890123";
+    const fingerprint = "a".repeat(64);
+    window.history.replaceState(null, "", `/dashboard/organizations?create=1&pharmacyPlanId=${planId}`);
+    vi.mocked(api.get).mockImplementation(async path => ({ data: { data: path === "/admin/pharmacy/onboarding/options"
+      ? { items: [{ id: planId, name: "Valsad pharmacy", trialDays: 15, monthlyTotalPaise: 99900, currency: "INR", maxStaff: 5, fingerprint },
+        { id: "012345678901234567890124", name: "Other pharmacy", trialDays: 7, monthlyTotalPaise: 69900, currency: "INR", maxStaff: 3, fingerprint }] }
+      : [org] } }));
+    mount(<OrganizationsPage />);
+    const dialog = await screen.findByRole("dialog", { name: "Add organization" });
+    expect(await within(dialog).findByRole("combobox", { name: "Pharmacy product trial" })).toHaveTextContent("Valsad pharmacy");
+    expect(api.get).not.toHaveBeenCalledWith("/pharmacy/onboarding/options", expect.anything());
+    fireEvent.change(within(dialog).getByLabelText("Organization name"), { target: { value: "Tithal Road Medical" } });
+    fireEvent.change(within(dialog).getByLabelText("City"), { target: { value: "Valsad" } });
+    fireEvent.change(within(dialog).getByLabelText("Branch address"), { target: { value: "Tithal Road, Valsad" } });
+    fireEvent.change(within(dialog).getByLabelText("Branch contact number"), { target: { value: "0000000000" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Configure administrator" }));
+    fireEvent.change(within(dialog).getByLabelText("Administrator name"), { target: { value: "Pharmacy Owner" } });
+    fireEvent.change(within(dialog).getByLabelText("Administrator email"), { target: { value: "owner@example.test" } });
+    fireEvent.change(within(dialog).getByLabelText("Administrator password"), { target: { value: "Synthetic fixture password!" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create organization" }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/onboarding/organization", expect.objectContaining({
+      facilityType: "pharmacy", pharmacyPlanId: planId, pharmacyPlanFingerprint: fingerprint,
+    }), { timeout: 60000 }));
   });
   it("shows a compact list and opens management without changing organization authentication context", async () => {
     const switchOrg = vi.fn();
@@ -117,6 +145,7 @@ describe("organization management", () => {
     vi.mocked(api.get).mockImplementation(async path => ({ data: { data: path === "/organizations" ? [org] : String(path).includes("/public/locations/") ? { ...location, organization: { id: org.id }, doctors: [], timings: "", onlineBookingAvailable: true } : String(path).includes("/members") ? { members: [] } : String(path).includes("/staff") ? { doctors: [] } : String(path).includes("/locations") ? [location] : [] } }));
     useAuthStore.setState({ user: { id: "admin-1", name: "Admin", email: "admin@test", role: "admin", organization_id: org.id, permissions: ["MANAGE_ORGANIZATION", "MANAGE_STAFF", "VIEW_STAFF", "VIEW_LOCATIONS"] } });
     mount(<OrganizationsPage />);
+    fireEvent.click(await screen.findByText("Public booking settings"));
     fireEvent.click(await screen.findByRole("button", { name: "Open clinical team setup" }));
     expect(await screen.findByRole("button", { name: "Set up myself as a doctor" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Close clinical team setup" })).toHaveAttribute("aria-expanded", "true");
@@ -200,14 +229,14 @@ describe("organization management", () => {
   });
 
   it("starts a directory administrator session only after confirming the explicit target organization", async () => {
-    const target = { ...org, id: "org-2", name: "Second organization" };
+    const target = { ...org, id: "org-2", name: "Second organization", primaryAdmin: { id: "admin-2", name: "Second administrator" } };
     const impersonate = vi.fn().mockResolvedValue(undefined);
     useAuthStore.setState({ impersonate });
     vi.mocked(api.get).mockResolvedValue({ data: { data: [org, target] } });
     mount(<OrganizationsPage />);
     const shortcut = await screen.findByRole("button", { name: `Login as admin for ${target.name}` });
     fireEvent.click(shortcut);
-    const dialog = await screen.findByRole("dialog", { name: "Login as organization administrator" });
+    const dialog = await screen.findByRole("dialog", { name: "Continue as organization administrator" });
     expect(within(dialog).getByText(target.name)).toBeInTheDocument();
     expect(impersonate).not.toHaveBeenCalled();
     expect(useAuthStore.getState().user?.role).toBe("root");
@@ -217,7 +246,7 @@ describe("organization management", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     fireEvent.click(shortcut);
     fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Start session" }));
-    await waitFor(() => expect(impersonate).toHaveBeenCalledExactlyOnceWith({ organizationId: target.id, role: "admin" }));
+    await waitFor(() => expect(impersonate).toHaveBeenCalledExactlyOnceWith({ organizationId: target.id, role: "admin", userId: target.primaryAdmin.id }));
     expect(router.push).toHaveBeenCalledWith("/dashboard");
   });
 

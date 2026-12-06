@@ -10,7 +10,7 @@ import { locationPath, doctorPath } from "@/lib/publicPaths";
 import GoogleBookingLinks from "@/components/organization/GoogleBookingLinks";
 import { parseLocationCoordinates } from "@/lib/geo/locationCoordinates";
 import { normalizeGoogleMapsEmbed } from "@/lib/geo/googleMapsEmbed";
-import { Table, Button, Input, useToast, Badge, Checkbox, ConfirmDialog, ScheduleEditor, ImageUpload, Select, Dropdown, Tabs, Textarea } from "@/components/ui";
+import { Alert, Table, Button, Input, useToast, Badge, Checkbox, ConfirmDialog, ScheduleEditor, ImageUpload, Select, Dropdown, Tabs, Textarea } from "@/components/ui";
 import Modal from "@/components/queue/QueueDialog";
 import { useLatestRead } from "@/hooks/useLatestRead";
 import { authScopeKey } from "@/lib/authScope";
@@ -71,6 +71,7 @@ function LocationsWorkspace({ organizationId, workspaceProfile, embedded }: { or
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [formData, setFormData] = useState<any>({});
   const [submitting, setSubmitting] = useState(false);
+  const [saveError, setSaveError] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [qrLocation, setQrLocation] = useState<Location | null>(null);
@@ -86,6 +87,7 @@ function LocationsWorkspace({ organizationId, workspaceProfile, embedded }: { or
   const [activeTab, setActiveTab] = useState<"active" | "archived">("active");
   const [reactivatingId, setReactivatingId] = useState<string | null>(null);
   const [deactivating, setDeactivating] = useState(false);
+  const [archiveError, setArchiveError] = useState("");
   const [search, setSearch] = useState("");
   const [city, setCity] = useState("");
   const [formTab, setFormTab] = useState("details");
@@ -244,7 +246,7 @@ function LocationsWorkspace({ organizationId, workspaceProfile, embedded }: { or
       await api.post(scopedPath(`/onboarding/locations/${location.id}/reactivate`));
       toast({
         title: "Branch Reactivated",
-        description: `${location.name} is now active and ready for appointments.`,
+        description: `${location.name} is active. Review its branch settings before starting operations.`,
         variant: "success",
       });
       await reloadLocations();
@@ -264,15 +266,17 @@ function LocationsWorkspace({ organizationId, workspaceProfile, embedded }: { or
   }, [reloadLocations]);
 
   const openModal = () => {
+    setSaveError("");
     setFormTab("details");
     setEditingId(null);
     const defaultOrgId = organizationId || "";
-    setFormData({ facilityType: pharmacyWorkspace ? "pharmacy" : "clinic", amenities: [], organizationId: defaultOrgId, upiVpa: "", merchantName: "", brandColor: "#0F6F66" });
+    setFormData({ facilityType: pharmacyWorkspace ? "pharmacy" : "clinic", amenities: [], organizationId: defaultOrgId, upiVpa: "", merchantName: "", brandColor: "#0F6F66", isPublished: false });
     setLocationErrors({});
     setIsModalOpen(true);
   };
 
   const openEditModal = (row: Location) => {
+    setSaveError("");
     setFormTab("details");
     setEditingId(row.id);
     setFormData({
@@ -320,6 +324,7 @@ function LocationsWorkspace({ organizationId, workspaceProfile, embedded }: { or
     }
 
     setSubmitting(true);
+    setSaveError("");
     try {
       const finalData = { ...formData, ...coordinates };
       delete finalData.mapCoordinates;
@@ -337,11 +342,7 @@ function LocationsWorkspace({ organizationId, workspaceProfile, embedded }: { or
       setIsModalOpen(false);
       await reloadLocations();
     } catch (err: any) {
-      toast({
-        title: "Error",
-        description: err.response?.data?.message || "Failed to save location",
-        variant: "error",
-      });
+      setSaveError(err.response?.data?.message || "Could not save the location.");
     } finally {
       setSubmitting(false);
     }
@@ -350,19 +351,16 @@ function LocationsWorkspace({ organizationId, workspaceProfile, embedded }: { or
   const handleDelete = async () => {
     if (!deletingId || deactivating || !canManageLocations) return;
     setDeactivating(true);
+    setArchiveError("");
     try {
       await api.delete(scopedPath(`/onboarding/locations/${deletingId}`));
+      setDeletingId(null);
       toast({ title: "Success", description: "Location deactivated and archived safely.", variant: "success" });
       await reloadLocations();
     } catch (err: any) {
-      toast({
-        title: "Error",
-        description: err.response?.data?.message || "Failed to delete location",
-        variant: "error",
-      });
+      setArchiveError(err.response?.data?.message || "Could not archive the location.");
     } finally {
       setDeactivating(false);
-      setDeletingId(null);
     }
   };
 
@@ -461,6 +459,7 @@ function LocationsWorkspace({ organizationId, workspaceProfile, embedded }: { or
             requestAnimationFrame(() => { target.focus({ preventScroll: true }); invalidFocusPending.current = false; });
           }
         }}>
+          {saveError && <Alert variant="error" title="Location not saved">{saveError}</Alert>}
           <section hidden={formTab !== "details"} data-location-section="details" aria-label="Location details" className={styles.formSection}>
           {/* Root Admin Target Organization Selector */}
           {isRootUser(user) && !organizationId && (
@@ -630,10 +629,10 @@ function LocationsWorkspace({ organizationId, workspaceProfile, embedded }: { or
          ────────────────────────────────────────────────────────────────────────── */}
       <ConfirmDialog
         open={!!deletingId}
-        onClose={() => setDeletingId(null)}
+        onClose={() => { setArchiveError(""); setDeletingId(null); }}
         onConfirm={handleDelete}
         title="Deactivate Location?"
-        description="This location will move to Archived. Existing patient records and appointments are preserved. Reactivation depends on your plan limits."
+        description={archiveError || "Archiving stops new activity at this branch and preserves its records. Resolve active appointments and offline billing first. Your subscription may also limit branch changes."}
         loading={deactivating}
         variant="danger"
         confirmLabel="Deactivate"

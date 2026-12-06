@@ -15,12 +15,39 @@ export function cleanCatalogueProduct(p: CounterProduct): CounterProduct {
   if (!p || !p.id || typeof p.name !== "string" || typeof p.genericName !== "string" || !safe(p.stockQuantity) || typeof p.eligible !== "boolean") throw Error("Saved catalogue needs review");
   const unit = p.unitDefinition;
   if (unit && (!safe(unit.version) || unit.version < 1 || !safe(unit.unitsPerPack) || unit.unitsPerPack < 1 || typeof unit.baseUnit !== "string" || typeof unit.packUnit !== "string")) throw Error("Saved catalogue units need review");
+  const sp = p.specialtyProfile;
+  const cleanSpecialty = sp && typeof sp === "object" && sp.mode
+    ? {
+        mode: sp.mode,
+        ...(typeof sp.beyondUseHours === "number" ? { beyondUseHours: sp.beyondUseHours } : {}),
+        ...(typeof sp.blisterCycleDays === "number" ? { blisterCycleDays: sp.blisterCycleDays } : {}),
+        ...(typeof sp.withdrawalPeriodDays === "number" ? { withdrawalPeriodDays: sp.withdrawalPeriodDays } : {}),
+        ...(typeof sp.species === "string" ? { species: sp.species } : {}),
+        ...(typeof sp.ayushSystem === "string" ? { ayushSystem: sp.ayushSystem } : {}),
+        ...(typeof sp.isotopeHalfLifeHours === "number" ? { isotopeHalfLifeHours: sp.isotopeHalfLifeHours } : {}),
+        ...(typeof sp.initialActivityMbq === "number" ? { initialActivityMbq: sp.initialActivityMbq } : {}),
+      }
+    : undefined;
+  const cleanPackBarcodes = p.packBarcodes && typeof p.packBarcodes === "object"
+    ? {
+        ...(typeof p.packBarcodes.baseBarcode === "string" ? { baseBarcode: p.packBarcodes.baseBarcode.slice(0, 64) } : {}),
+        ...(typeof p.packBarcodes.packBarcode === "string" ? { packBarcode: p.packBarcodes.packBarcode.slice(0, 64) } : {}),
+        ...(typeof p.packBarcodes.outerPackBarcode === "string" ? { outerPackBarcode: p.packBarcodes.outerPackBarcode.slice(0, 64) } : {}),
+      }
+    : undefined;
   return { id: p.id, name: p.name, genericName: p.genericName, stockQuantity: p.stockQuantity, eligible: p.eligible && p.saleBlocked !== true,
     ...(p.saleBlocked === true ? { saleBlocked: true, saleBlockReason: typeof p.saleBlockReason === "string" ? p.saleBlockReason.slice(0, 500) : "Sale hold" } : {}),
-    ...(typeof p.strength === "string" ? { strength: p.strength } : {}), ...(typeof p.manufacturer === "string" ? { manufacturer: p.manufacturer } : {}),
+    ...(typeof p.composition === "string" ? { composition: p.composition } : {}),
+    ...(typeof p.strength === "string" ? { strength: p.strength } : {}),
+    ...(typeof p.manufacturer === "string" ? { manufacturer: p.manufacturer } : {}),
+    ...(typeof p.marketer === "string" ? { marketer: p.marketer } : {}),
+    ...(typeof p.scheduleType === "string" ? { scheduleType: p.scheduleType } : {}),
+    ...(typeof p.requiresScheduleC === "boolean" ? { requiresScheduleC: p.requiresScheduleC } : {}),
+    ...(cleanSpecialty ? { specialtyProfile: cleanSpecialty } : {}),
     ...(typeof p.rackLocation === "string" && p.rackLocation.length <= 60 ? { rackLocation: p.rackLocation } : {}),
     ...(safe(p.retailPricePaise) ? { retailPricePaise: p.retailPricePaise } : {}),
     barcodes: (p.barcodes || []).filter(code => typeof code === "string" && code.length > 0 && code.length <= 100).slice(0, 20),
+    ...(cleanPackBarcodes && Object.keys(cleanPackBarcodes).length ? { packBarcodes: cleanPackBarcodes } : {}),
     ...(unit ? { unitDefinition: validatePharmacyUnits(unit) } : {}) };
 }
 function cleanSnapshot(input: unknown): Snapshot {
@@ -46,13 +73,13 @@ export function createPharmacyCatalogue(scope: string, locationId: string, inven
     if (!full && boundary !== null && boundary !== undefined && local && local.observedAt <= boundary) return undefined;
     return local && Date.now() - local.observedAt < EXPIRES ? local : full;
   }
-  const matches = (product: CounterProduct, terms: string[]) => terms.length <= 8 && terms.every(term => [product.name, product.genericName, product.strength || "", product.manufacturer || ""].some(field => normalize(field).includes(term)));
+  const matches = (product: CounterProduct, terms: string[]) => terms.length <= 8 && terms.every(term => [product.name, product.genericName, product.composition || "", product.strength || "", product.manufacturer || "", product.marketer || ""].some(field => normalize(field).includes(term)));
   function index() {
     searchFields = new Map(); barcodes = new Map();
     const add = (map: Map<string, Set<string>>, key: string, id: string) => { const ids = map.get(key) || new Set<string>(); ids.add(id); map.set(key, ids); };
     for (const { product: p, observedAt } of rows.values()) {
       if (Date.now() - observedAt >= EXPIRES) continue;
-      searchFields.set(p.id, [p.name, p.genericName, p.strength || "", p.manufacturer || ""].map(normalize));
+      searchFields.set(p.id, [p.name, p.genericName, p.composition || "", p.strength || "", p.manufacturer || "", p.marketer || ""].map(normalize));
       for (const code of p.barcodes || []) add(barcodes, code, p.id);
     }
   }

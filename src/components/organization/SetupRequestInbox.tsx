@@ -1,13 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { Alert, Badge, Button, Card, Select, LoadingState, SkeletonCardGrid, InlineLoader } from "@/components/ui";
+import { buttonClassName } from "@/components/ui/Button";
 import api from "@/lib/api";
 import { useLatestRead } from "@/hooks/useLatestRead";
 import { useAuthStore } from "@/store/authStore";
+import { organizationWorkspaceUrl } from "@/services/organization.service";
 
 type RequestStatus = "new" | "contacted" | "closed";
-type Request = { id: string; organization: string; city: string; name: string; email: string; planName: string; status: RequestStatus; createdAt: string };
+type Request = { id: string; organization: string; city: string; name: string; email: string; planName: string; status: RequestStatus; createdAt: string; organizationId?: string };
 const statuses = [{ value: "new", label: "New" }, { value: "contacted", label: "Contacted" }, { value: "closed", label: "Closed" }];
 
 export default function SetupRequestInbox() {
@@ -53,9 +56,19 @@ export default function SetupRequestInbox() {
     {loading && (requests.length ? <InlineLoader label="Updating setup requests" /> : <LoadingState label="Loading setup requests"><SkeletonCardGrid count={3} columns={1} /></LoadingState>)}
     {!loading && !error && !requests.length && <Card><p className="text-sm text-text-muted">No {status || "setup"} requests.</p></Card>}
     <ul className="space-y-4">{requests.map(request => <li key={request.id}><Card className="space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-lg font-semibold break-words">{request.organization}</h2><p className="text-sm text-text-secondary">{request.city}</p></div><Badge variant={request.status === "new" ? "primary" : "outline"}>{statuses.find(item => item.value === request.status)?.label}</Badge></div>
+      <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-lg font-semibold break-words">{request.organization}</h2><p className="text-sm text-text-secondary">{request.city}</p></div><Badge variant={request.organizationId ? "success" : request.status === "new" ? "primary" : "outline"}>{request.organizationId ? "Organization created" : statuses.find(item => item.value === request.status)?.label}</Badge></div>
       <dl className="grid gap-3 text-sm sm:grid-cols-2"><div><dt className="text-text-muted">Contact</dt><dd className="mt-1 break-words">{request.name}</dd><dd className="break-all">{request.email}</dd></div><div><dt className="text-text-muted">Requested plan</dt><dd className="mt-1">{request.planName}</dd></div></dl>
-      <div className="flex flex-wrap items-end justify-between gap-3"><p className="text-xs text-text-muted">Received {new Date(request.createdAt).toLocaleString()}</p><Select label={`Status for ${request.organization}`} value={request.status} disabled={busy !== null} onChange={event => void updateStatus(request, event.target.value as RequestStatus)} options={statuses} /></div>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <p className="text-xs text-text-muted">Received {new Date(request.createdAt).toLocaleString()}</p>
+        <div className="flex flex-wrap items-end gap-2">
+          {request.organizationId ? (
+            <Link className={buttonClassName({ variant: "outline", size: "sm" })} href={organizationWorkspaceUrl(request.organizationId)}>Open organization</Link>
+          ) : <>
+            <Select label={`Status for ${request.organization}`} value={request.status} disabled={busy !== null} onChange={event => void updateStatus(request, event.target.value as RequestStatus)} options={statuses} />
+            {request.status !== "closed" && <Link className={buttonClassName({ size: "sm" })} href={`/dashboard/organizations?create=1&setupRequestId=${encodeURIComponent(request.id)}`}>Create organization</Link>}
+          </>}
+        </div>
+      </div>
     </Card></li>)}</ul>
     {cursor && <Button variant="outline" onClick={() => void load(cursor)} disabled={loading || busy !== null}>Load more requests</Button>}
   </div>;

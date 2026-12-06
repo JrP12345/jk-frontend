@@ -11,12 +11,13 @@ import { patientName as appointmentPatientName, patientPhone as appointmentPatie
 import { PatientEntryModal } from "@/components/appointments/PatientEntryModal";
 import { useState, useEffect, useRef, Suspense } from "react";
 import { AppointmentLinkSummary } from "@/components/appointments/AppointmentLinkSummary";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import api from "@/lib/api";
 import { hasAnyPermission } from "@/lib/permissions";
 import { canRecordNoShow } from "@/lib/appointmentNoShow";
 import { useAuthStore } from "@/store/authStore";
 import { useLocationStore } from "@/store/locationStore";
+import { useSetupBranchLocation } from "@/hooks/useSetupBranchLocation";
 import { locationDateKey, locationLocalDateTimeInput, locationLocalTimeToIso } from "@/lib/locationTime";
 import { Alert, Table, Button, Input, DatePicker, Select, Textarea, useToast, Spinner, Badge, ConfirmDialog, Dropdown, Checkbox, cn } from "@/components/ui";
 import dynamic from "next/dynamic";
@@ -94,6 +95,22 @@ interface Appointment {
 }
 
 export default function AppointmentsPage() {
+  return <Suspense fallback={<Spinner label="Loading appointments" />}><AppointmentEntry /></Suspense>;
+}
+
+function AppointmentEntry() {
+  const setupLocationId = useSearchParams().get("setupLocationId");
+  const router = useRouter();
+  const setup = useSetupBranchLocation(setupLocationId, "/dashboard/appointments");
+  if (!setupLocationId) return <AppointmentsWorkspace />;
+  if (setup.ready) return <AppointmentsWorkspace key={setupLocationId} setupLocationId={setupLocationId} />;
+  if (!setup.unavailable) return <Spinner label="Checking branch access" />;
+  return <Alert variant="warning" title="Setup branch unavailable" action={<Button onClick={() => router.replace("/dashboard/appointments")}>Open appointments</Button>}>
+    Choose a branch assigned to your account.
+  </Alert>;
+}
+
+function AppointmentsWorkspace({ setupLocationId }: { setupLocationId?: string }) {
   const router = useRouter();
   const { user } = useAuthStore();
   const { preferences } = useWorkflowPreferences();
@@ -119,9 +136,9 @@ export default function AppointmentsPage() {
 
   // Filter States
   const [doctors, setDoctors] = useState<any[]>([]);
-  const getTodayISO = () => locationDateKey(new Date(), timezoneForLocation(activeLocationId || ""));
+  const getTodayISO = () => locationDateKey(new Date(), timezoneForLocation(setupLocationId || activeLocationId || ""));
 
-  const [filterLocation, setFilterLocation] = useState(activeLocationId || "");
+  const [filterLocation, setFilterLocation] = useState(setupLocationId || activeLocationId || "");
   const [filterDoctor, setFilterDoctor] = useState("");
   const [filterDate, setFilterDate] = useState(user?.role === "patient" ? "" : getTodayISO());
   const [filterStatus, setFilterStatus] = useState("");
@@ -134,8 +151,8 @@ export default function AppointmentsPage() {
   const loading = !scopeReady && !loadError;
 
   useEffect(() => {
-    setFilterLocation(activeLocationId || "");
-  }, [activeLocationId]);
+    if (!setupLocationId) setFilterLocation(activeLocationId || "");
+  }, [activeLocationId, setupLocationId]);
 
   useEffect(() => {
     if (user?.role === "patient") {

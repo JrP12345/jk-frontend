@@ -31,6 +31,8 @@ export interface ReturnIntent {
   confirmedQuarantine?: true;
   confirmedInspection?: true;
   noteKind?: "gst_credit_note" | "commercial_credit_note";
+  returnEwbNo?: string;
+  returnEwbMode?: "none" | "buyer_ewb" | "seller_ewb" | "manual_portal";
   lines: Array<{
     sourceLineId: string;
     sourceBatchId: string;

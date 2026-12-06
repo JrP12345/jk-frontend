@@ -49,16 +49,22 @@ export function PharmacyQuickProductModal({
   const canAddBatch = inventoryMode === "tracked" && canReceiveStock && canViewCost;
   const [name, setName] = useState(initialName);
   const [genericName, setGenericName] = useState("");
+  const [composition, setComposition] = useState("");
+  const [manufacturer, setManufacturer] = useState("");
+  const [marketer, setMarketer] = useState("");
   const [strength, setStrength] = useState("");
   const [barcode, setBarcode] = useState(initialBarcode);
   const [category, setCategory] = useState("tablet");
   const [baseUnit, setBaseUnit] = useState("tablet");
   const [packUnit, setPackUnit] = useState("strip");
   const [unitsPerPack, setUnitsPerPack] = useState("10");
+  const [outerPackUnit, setOuterPackUnit] = useState("");
+  const [packsPerOuter, setPacksPerOuter] = useState("");
   const [price, setPrice] = useState("");
   const [mrp, setMrp] = useState("");
   const [hsnCode, setHsnCode] = useState("3004");
   const [gstRate, setGstRate] = useState("5");
+  const [taxTreatment, setTaxTreatment] = useState<"taxable" | "exempt" | "nil_rated" | "zero_rated" | "non_gst">("taxable");
 
   const [includeBatch, setIncludeBatch] = useState(canAddBatch);
   const [batchNumber, setBatchNumber] = useState("");
@@ -72,13 +78,27 @@ export function PharmacyQuickProductModal({
   const [reviewReference, setReviewReference] = useState("");
 
   const [scanOpen, setScanOpen] = useState(false);
+  const [suggesting, setSuggesting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  function generateCode() {
-    const digits = String(Math.floor(10_000_000 + Math.random() * 89_999_999));
-    setBarcode(`EKV${digits}`);
+  async function generateCode() {
+    if (suggesting || busy) return;
+    setSuggesting(true);
     setError("");
+    try {
+      const response = await api.post("/pharmacy/barcodes/assign", { locationId, mode: "suggest" });
+      const suggested = response.data?.data?.barcode;
+      if (typeof suggested === "string" && suggested.trim()) {
+        setBarcode(suggested.trim());
+      } else {
+        setError("Could not allocate a store barcode; enter one manually.");
+      }
+    } catch (failure) {
+      setError((failure as { response?: { data?: { message?: string } } })?.response?.data?.message || "Could not allocate a store barcode; enter one manually.");
+    } finally {
+      setSuggesting(false);
+    }
   }
 
   async function handleSubmit(event: React.FormEvent) {
@@ -109,11 +129,20 @@ export function PharmacyQuickProductModal({
       setError("Units per pack must be a whole number of 1 or more.");
       return;
     }
+    const outerNum = outerPackUnit ? Number(packsPerOuter) : undefined;
+    if (outerPackUnit && (!Number.isSafeInteger(outerNum) || (outerNum || 0) < 2 || outerPackUnit === packUnit || outerPackUnit === baseUnit)) {
+      setError("Outer pack must differ from base/pack units and contain 2 or more inner packs.");
+      return;
+    }
     if (!/^\d{4}(\d{2})?(\d{2})?$/.test(hsnCode.trim())) {
       setError("HSN code must be 4, 6, or 8 digits.");
       return;
     }
     const gstNum = Number(gstRate);
+    if (taxTreatment === "taxable" ? gstNum <= 0 : gstNum !== 0) {
+      setError("Taxable products require GST above 0%; exempt, nil-rated, zero-rated or non-GST products require 0%.");
+      return;
+    }
     if (approveForSale && canReviewProducts && reviewReference.trim().length < 3) {
       setError("Enter a classification review reference (3+ characters) to sell immediately at the counter.");
       return;
@@ -170,14 +199,22 @@ export function PharmacyQuickProductModal({
           locationId,
           name: cleanName,
           genericName: cleanGeneric,
+          ...(composition.trim() ? { composition: composition.trim() } : {}),
+          ...(manufacturer.trim() ? { manufacturer: manufacturer.trim() } : {}),
+          ...(marketer.trim() ? { marketer: marketer.trim() } : {}),
           ...(strength.trim() ? { strength: strength.trim() } : {}),
           ...(cleanBarcode ? { barcode: cleanBarcode } : {}),
           category,
           price: retailNum,
           hsnCode: hsnCode.trim(),
           gstRate: gstNum,
-          taxTreatment: gstNum === 0 ? "nil_rated" : "taxable",
-          unitDefinition: { baseUnit, packUnit, unitsPerPack: perPackNum },
+          taxTreatment,
+          unitDefinition: {
+            baseUnit,
+            packUnit,
+            unitsPerPack: perPackNum,
+            ...(outerPackUnit && outerNum ? { outerPackUnit, packsPerOuter: outerNum } : {}),
+          },
           ...(initialBatchPayload ? { initialBatch: initialBatchPayload } : {}),
           ...(billingSupplyPayload ? { billingSupply: billingSupplyPayload } : {}),
           ...(canReviewProducts && approveForSale ? { approveForSale: true, reviewReference: reviewReference.trim() } : {}),
@@ -267,8 +304,9 @@ export function PharmacyQuickProductModal({
                 type="button"
                 size="sm"
                 variant="outline"
-                disabled={busy}
-                onClick={generateCode}
+                loading={suggesting}
+                disabled={busy || suggesting}
+                onClick={() => void generateCode()}
                 icon={<Sparkles className="w-4 h-4" aria-hidden="true" />}
               >
                 Generate
@@ -310,9 +348,55 @@ export function PharmacyQuickProductModal({
               value={unitsPerPack}
               onChange={event => setUnitsPerPack(event.target.value)}
             />
+            <Select
+              label="Outer pack"
+              value={outerPackUnit}
+              onChange={event => {
+                setOuterPackUnit(event.target.value);
+                if (!event.target.value) setPacksPerOuter("");
+              }}
+              options={[
+                { value: "", label: "None" },
+                ...PACK_UNITS.filter(item => item !== packUnit && item !== baseUnit).map(item => ({ value: item, label: item })),
+              ]}
+            />
+            {outerPackUnit && (
+              <Input
+                label="Packs/outer"
+                type="number"
+                min={2}
+                max={1_000_000}
+                value={packsPerOuter}
+                onChange={event => setPacksPerOuter(event.target.value)}
+              />
+            )}
           </div>
 
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Input
+              label="Composition (optional)"
+              placeholder="e.g. Paracetamol IP 650mg"
+              value={composition}
+              maxLength={500}
+              onChange={event => setComposition(event.target.value)}
+            />
+            <Input
+              label="Manufacturer (optional)"
+              placeholder="Licensed manufacturer"
+              value={manufacturer}
+              maxLength={200}
+              onChange={event => setManufacturer(event.target.value)}
+            />
+            <Input
+              label="Marketer (optional)"
+              placeholder="Marketed by"
+              value={marketer}
+              maxLength={200}
+              onChange={event => setMarketer(event.target.value)}
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
             <Input
               label="Sale price / unit *"
               type="number"
@@ -340,9 +424,31 @@ export function PharmacyQuickProductModal({
               onChange={event => setHsnCode(event.target.value)}
             />
             <Select
+              label="Tax treatment"
+              value={taxTreatment}
+              onChange={event => {
+                const next = event.target.value as typeof taxTreatment;
+                setTaxTreatment(next);
+                if (next === "taxable" && gstRate === "0") setGstRate("5");
+                if (next !== "taxable") setGstRate("0");
+              }}
+              options={[
+                { value: "taxable", label: "Taxable" },
+                { value: "exempt", label: "Exempt" },
+                { value: "nil_rated", label: "Nil rated" },
+                { value: "zero_rated", label: "Zero rated" },
+                { value: "non_gst", label: "Non-GST" },
+              ]}
+            />
+            <Select
               label="GST rate"
               value={gstRate}
-              onChange={event => setGstRate(event.target.value)}
+              onChange={event => {
+                const val = event.target.value;
+                setGstRate(val);
+                if (Number(val) === 0 && taxTreatment === "taxable") setTaxTreatment("nil_rated");
+                if (Number(val) > 0 && taxTreatment !== "taxable") setTaxTreatment("taxable");
+              }}
               options={GST_OPTIONS}
             />
           </div>

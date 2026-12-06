@@ -1,5 +1,7 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import api from "@/lib/api";
+import { PharmacyItcPanel } from "@/components/pharmacy/PharmacyItcPanel";
 import { PharmacyInvoiceDocument } from "@/components/pharmacy/PharmacyInvoiceDocument";
 import { PharmacyWholesaleInvoiceDocument } from "@/components/pharmacy/PharmacyWholesaleInvoiceDocument";
 import { calculatePharmacyDocument, PHARMACY_CALCULATION_POLICY } from "@/lib/generated/pharmacyCalculation";
@@ -13,7 +15,10 @@ import {
 } from "@/lib/pharmacyWholesale";
 import { canPrintWholesaleInvoice, type IssuedWholesaleInvoice } from "@/lib/pharmacyWholesaleInvoice";
 
-afterEach(cleanup);
+afterEach(() => {
+  vi.restoreAllMocks();
+  cleanup();
+});
 
 const sampleWholesaleProduct: WholesaleProduct = {
   id: "660000000000000000000099",
@@ -442,5 +447,93 @@ describe("Ekavyu frontend GST audit compliance & UI verification", () => {
     expect(screen.getByText(/Mumbai Consignee Depot/)).toBeInTheDocument();
     expect(screen.getByText(/DIR-10B-001/)).toBeInTheDocument();
     expect(screen.getByText(/Sec 10\(1\)\(b\)/)).toBeInTheDocument();
+  });
+
+  it("renders ITC amounts in rupees (paise / 100) and supports Rule 37 >180d monitor and reversal adjustment", async () => {
+    vi.spyOn(api, "get").mockImplementation(async (url: string) => {
+      if (url.startsWith("/pharmacy/itc/rule37-monitor")) {
+        return {
+          data: {
+            data: {
+              cutoffDays: 180,
+              totalAtRiskItcPaise: 120000,
+              items: [
+                {
+                  purchaseId: "pur-185",
+                  supplierId: "sup-1",
+                  supplierName: "WestMed Distributors",
+                  supplierInvoiceNumber: "WM-OLD-185",
+                  invoiceDate: "2026-01-10",
+                  ageDays: 185,
+                  payablePaise: 1120000,
+                  paidPaise: 0,
+                  duePaise: 1120000,
+                  originalItcPaise: 120000,
+                  netReversedRule37Paise: 0,
+                  remainingReversiblePaise: 120000,
+                  recommendedReversal: { taxablePaise: 1000000, igstPaise: 0, cgstPaise: 60000, sgstPaise: 60000, utgstPaise: 0 },
+                },
+              ],
+            },
+          },
+        } as any;
+      }
+      return {
+        data: {
+          data: {
+            summary: {
+              eligiblePaise: 240000,
+              reversedPaise: 40000,
+              netItcPaise: 200000,
+              matchedCount: 1,
+              mismatchCount: 0,
+              pendingCount: 0,
+            },
+            items: [
+              {
+                id: "itc-1",
+                entryKind: "eligible_purchase",
+                direction: "credit",
+                sourceType: "purchase",
+                supplierGstin: "24AABCW1111F1Z2",
+                invoiceNumber: "BILL-001",
+                taxablePaise: 2000000,
+                cgstPaise: 120000,
+                sgstPaise: 120000,
+                igstPaise: 0,
+                totalTaxPaise: 240000,
+                sectionRef: "Sec 16(1)",
+                gstr2bStatus: "matched",
+                createdAt: "2026-11-10T10:00:00Z",
+              },
+            ],
+          },
+        },
+      } as any;
+    });
+    const postSpy = vi.spyOn(api, "post").mockResolvedValueOnce({
+      data: { data: { id: "adj-1", entryKind: "rule37_reversal", direction: "reversal", totalTaxPaise: 120000, sectionRef: "Rule 37(1)" } },
+    } as any);
+
+    render(<PharmacyItcPanel locationId="branch" canManage />);
+    expect((await screen.findAllByText(/2,400/)).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/2,000/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/2,40,000/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Rule 37 (>180 Days) Monitor" }));
+    expect((await screen.findAllByText("WM-OLD-185")).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getAllByRole("button", { name: "Reverse" })[0]);
+    await screen.findByText(/Rule 37 Reversal/);
+    fireEvent.click(screen.getByRole("button", { name: "Save adjustment" }));
+
+    await waitFor(() =>
+      expect(postSpy).toHaveBeenCalledWith("/pharmacy/itc/adjustment", expect.objectContaining({
+        locationId: "branch",
+        entryKind: "rule37_reversal",
+        purchaseId: "pur-185",
+        cgstPaise: 60000,
+        sgstPaise: 60000,
+      })),
+    );
   });
 });

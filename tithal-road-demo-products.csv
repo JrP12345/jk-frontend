@@ -1,0 +1,13 @@
+sourceId,name,genericName,category,scheduleType,baseUnit,packUnit,unitsPerPack,sellingPrice,rackLocation
+TR-DEMO-001,Absorbent Cotton Roll 50 g,Absorbent cotton,other,general,piece,pack,1,45,A1
+TR-DEMO-002,Sterile Gauze Pads 10 cm Cotton Pack of 5,Sterile gauze pads,other,general,piece,pack,1,55,A1
+TR-DEMO-003,Adhesive Bandages Assorted Box of 20,Adhesive bandages,other,general,piece,box,1,65,A1
+TR-DEMO-004,Crepe Bandage 8 cm,Crepe bandage,other,general,piece,pack,1,95,A2
+TR-DEMO-005,Microporous Surgical Tape 1 inch,Medical adhesive tape,other,general,piece,box,1,60,A2
+TR-DEMO-006,Digital Thermometer,Digital thermometer,other,general,piece,box,1,185,B1
+TR-DEMO-007,Three-Ply Face Mask Pack of 10,Disposable face masks,other,general,piece,pack,1,45,B2
+TR-DEMO-008,Cold and Hot Gel Pack Small,Reusable gel compress,other,general,piece,pack,1,145,B2
+TR-DEMO-009,Nitrile Examination Gloves Medium Box of 100,Examination gloves,other,general,piece,box,1,395,B2
+TR-DEMO-010,Adult Toothbrush Soft Twin Pack,Soft toothbrushes,other,general,piece,pack,1,78,C1
+TR-DEMO-011,Hand Sanitiser 100 ml Bottle,Hand sanitiser,other,general,piece,bottle,1,65,C1
+TR-DEMO-012,Refillable Hot Water Bag,Hot water bag,other,general,piece,box,1,245,B2

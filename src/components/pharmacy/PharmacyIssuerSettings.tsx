@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Checkbox, DatePicker, Input, Select, Textarea } from "@/components/ui";
 import { authScopeKey } from "@/lib/authScope";
 import { hasAnyPermission } from "@/lib/permissions";
+import { userFacingError } from "@/lib/userFacingError";
 import { readPharmacyIssuer, savePharmacyIssuer, type DrugLicenceFormCode, type PharmacyDispensaryMode, type PharmacyIssuerFields, type SellerDrugLicenceRecord } from "@/lib/pharmacyIssuer";
 import { useAuthStore } from "@/store/authStore";
 import { PharmacyComplianceGatewaySettings } from "./PharmacyComplianceGatewaySettings";
@@ -37,27 +38,30 @@ const empty = (): PharmacyIssuerFields => ({
     requireDispatchComplianceOnIssue: false,
   },
 });
-interface Props { locationId: string; organizationId: string; disabled?: boolean; onBusyChange: (busy: boolean) => void }
+const wholesaleForms = new Set<DrugLicenceFormCode>(["20B", "21B", "20G", "ndps_dealer"]);
+const licenceLines = (text: string) => text.split(/\r?\n/).map(value => value.trim()).filter(Boolean);
+const recordedNumbers = (rows: SellerDrugLicenceRecord[]) => rows.map(row => row.number.trim()).filter(number => number.length >= 3);
+const additionalNumbers = (numbers: string[], rows: SellerDrugLicenceRecord[]) => {
+  const represented = new Set(recordedNumbers(rows));
+  return numbers.filter(number => !represented.has(number.trim())).join("\n");
+};
+interface Props { locationId: string; organizationId: string; disabled?: boolean; onBusyChange: (busy: boolean) => void; onReviewed?: () => void;
+  defaults?: { legalName: string; address: string; city: string } }
 export function PharmacyIssuerSettings(props: Props) {
   const user = useAuthStore(state => state.user);
   const [loadVersion, setLoadVersion] = useState(0);
   return (
     <>
       <IssuerForm key={`${authScopeKey(user)}:${props.organizationId}:${props.locationId}:${loadVersion}`} {...props} onReload={() => setLoadVersion(value => value + 1)} />
-      {hasAnyPermission(user, "MANAGE_ORGANIZATION") && (
-        <div className="space-y-4">
-          <PharmacyComplianceGatewaySettings key={`compliance:${authScopeKey(user)}:${props.locationId}`} locationId={props.locationId} />
-          <PharmacyGatewaySettings key={`${authScopeKey(user)}:${props.locationId}`} locationId={props.locationId} />
-        </div>
-      )}
     </>
   );
 }
-function IssuerForm({ locationId, organizationId, disabled, onBusyChange, onReload }: Props & { onReload: () => void }) {
+function IssuerForm({ locationId, organizationId, disabled, onBusyChange, onReload, onReviewed, defaults }: Props & { onReload: () => void }) {
   const user = useAuthStore(state => state.user), scope = authScopeKey(user);
-  const [fields, setFields] = useState(empty), [licences, setLicences] = useState("");
+  const [fields, setFields] = useState(empty), [printedLicences, setPrintedLicences] = useState("");
   const [structuredLicences, setStructuredLicences] = useState<SellerDrugLicenceRecord[]>([]);
-  const [wholesaleLicences, setWholesaleLicences] = useState("");
+  const [printedWholesaleLicences, setPrintedWholesaleLicences] = useState("");
+  const [clinicNotes, setClinicNotes] = useState("");
   const [wholesaleSupported, setWholesaleSupported] = useState(false);
   const [initialRegistration, setInitialRegistration] = useState("");
   const [effectiveFrom, setEffectiveFrom] = useState(() => new Date().toISOString().slice(0, 10));
@@ -65,24 +69,60 @@ function IssuerForm({ locationId, organizationId, disabled, onBusyChange, onRelo
   const [openingStockInr, setOpeningStockInr] = useState("");
   const [revision, setRevision] = useState<number | null>(null), [loading, setLoading] = useState(true), [saving, setSaving] = useState(false);
   const [error, setError] = useState(""), [notice, setNotice] = useState(""), [confirmed, setConfirmed] = useState(false);
+  const [activeSection, setActiveSection] = useState<"issuer" | "licences" | "compliance" | "integrations" | "payments">("issuer");
   const alive = useRef(true), lock = useRef(false);
   const current = () => alive.current && authScopeKey(useAuthStore.getState().user) === scope;
   const canManage = hasAnyPermission(user, "MANAGE_ORGANIZATION");
+  const legalName = defaults?.legalName, address = defaults?.address, city = defaults?.city;
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useEffect(() => {
     const controller = new AbortController();
     if (!canManage || !organizationId) return () => controller.abort();
     readPharmacyIssuer(locationId, organizationId, controller.signal).then(profile => {
-      if (!controller.signal.aborted) { setRevision(profile?.revision || 0); setInitialRegistration(profile?.registration || ""); setFields(profile ? { ...profile, gstin: profile.gstin || "" } : empty()); setLicences(profile?.drugLicenceNumbers.join("\n") || ""); setStructuredLicences(profile?.drugLicences || []); setWholesaleLicences(profile?.wholesaleDrugLicenceNumbers?.join("\n") || ""); setWholesaleSupported(Boolean(profile?.wholesaleSupported)); }
+      if (controller.signal.aborted) return;
+      const licences = profile?.drugLicences || [];
+      const clinic = profile?.dispensaryMode === "schedule_k_practitioner";
+      setRevision(profile?.revision || 0);
+      setInitialRegistration(profile?.registration || "");
+      setFields(profile ? { ...profile, gstin: profile.gstin || "" } : { ...empty(), legalName: legalName || "", address: address || "", city: city || "" });
+      setStructuredLicences(licences);
+      setPrintedLicences(clinic ? "" : additionalNumbers(profile?.drugLicenceNumbers || [], licences));
+      setPrintedWholesaleLicences(additionalNumbers(profile?.wholesaleDrugLicenceNumbers || [], licences.filter(row => wholesaleForms.has(row.formType))));
+      setClinicNotes(clinic ? profile.drugLicenceNumbers.join("\n") : "");
+      setWholesaleSupported(Boolean(profile?.wholesaleSupported));
     }).catch(() => { if (!controller.signal.aborted) setError("Issuer details could not be confirmed. Reload before saving."); }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [locationId, organizationId, canManage]);
+  }, [locationId, organizationId, canManage, legalName, address, city]);
   const set = <K extends keyof PharmacyIssuerFields>(key: K, value: PharmacyIssuerFields[K]) => { setFields(previous => ({ ...previous, [key]: value })); setConfirmed(false); setNotice(""); };
+  const isScheduleK = fields.dispensaryMode === "schedule_k_practitioner";
+  const licenceNumbers = isScheduleK
+    ? licenceLines(clinicNotes)
+    : [...new Set([...recordedNumbers(structuredLicences), ...licenceLines(printedLicences)])];
+  const wholesaleNumbers = isScheduleK ? [] : [...new Set([
+    ...recordedNumbers(structuredLicences.filter(row => wholesaleForms.has(row.formType))),
+    ...licenceLines(printedWholesaleLicences),
+  ])];
+  const savedLicences = fields.drugLicences || [];
+  const hasAdditionalNumbers = Boolean(
+    additionalNumbers(fields.drugLicenceNumbers, savedLicences) ||
+    additionalNumbers(fields.wholesaleDrugLicenceNumbers || [], savedLicences.filter(row => wholesaleForms.has(row.formType))),
+  );
+  const licenceBlockers = isScheduleK ? [] : [
+    !structuredLicences.length ? "Add a form licence" : !licenceNumbers.length && "Enter a printed licence number with at least three characters",
+    structuredLicences.length > 10 && "Keep the branch to ten form licences",
+    structuredLicences.some(row => row.number.trim().length < 2) && "Enter a licence number for each form",
+    structuredLicences.some(row => row.status !== "cancelled" && row.status !== "suspended" && !row.validUntil && !row.nextRetentionDue) &&
+      "Enter a validity or retention due date for each active form",
+    structuredLicences.some(row => row.stateCode?.trim() && row.stateCode.trim() !== fields.stateCode.trim()) && "Match each licence state to the issuer state",
+    (licenceNumbers.length > 10 || wholesaleNumbers.length > 10) && "Keep each list of printed licence numbers to ten entries",
+  ].filter(Boolean);
+
   async function save(event: React.FormEvent) {
     event.preventDefault(); if (lock.current || disabled || !confirmed || revision === null || !canManage || !current()) return;
-    const numbers = licences.split(/\r?\n/).map(value => value.trim()).filter(Boolean);
-    const wholesaleNumbers = wholesaleLicences.split(/\r?\n/).map(value => value.trim()).filter(Boolean);
-    const isScheduleK = fields.dispensaryMode === "schedule_k_practitioner";
+    if (licenceBlockers.length) {
+      setActiveSection("licences");
+      return;
+    }
     if (!["regular", "composition", "unregistered"].includes(fields.registration)) {
       setError("Choose a valid GST registration status.");
       return;
@@ -96,23 +136,14 @@ function IssuerForm({ locationId, organizationId, disabled, onBusyChange, onRelo
         setError("Enter a valid Registered Medical Practitioner (RMP) registration number for Schedule K Item 5 clinic dispensing.");
         return;
       }
-      if (wholesaleNumbers.length > 0) {
-        setError("Schedule K clinic dispensaries cannot hold wholesale drug licences (Form 20B/21B).");
-        return;
-      }
-    } else if (numbers.length < 1 || numbers.length > 10 || new Set(numbers).size !== numbers.length) {
-      setError("Choose the registration and enter 1–10 distinct licence numbers, one per line.");
-      return;
     }
-    if (wholesaleNumbers.length > 10 || new Set(wholesaleNumbers).size !== wholesaleNumbers.length) { setError("Enter 0–10 distinct wholesale drug licence numbers, one per line."); return; }
     lock.current = true; setSaving(true); onBusyChange(true); setError(""); setNotice("");
     try {
       const effectiveLicences =
-        isScheduleK && numbers.length === 0
+        isScheduleK && licenceNumbers.length === 0
           ? [`Schedule K Item 5 - RMP Reg ${fields.medicalPractitionerRegNo!.trim()}`]
-          : numbers;
-      const validStructured = structuredLicences
-        .filter(item => item.number.trim().length >= 2)
+          : licenceNumbers;
+      const validStructured = isScheduleK ? [] : structuredLicences
         .map(item => ({
           formType: item.formType,
           number: item.number.trim(),
@@ -128,18 +159,10 @@ function IssuerForm({ locationId, organizationId, disabled, onBusyChange, onRelo
           ...(item.continuationRef?.trim() ? { continuationRef: item.continuationRef.trim() } : {}),
           ...(item.continuationSubmittedOn ? { continuationSubmittedOn: item.continuationSubmittedOn } : {}),
         }));
-      const { drugLicences: _staleDrugLicences, ...cleanFields } = fields;
-      const shouldSendClearedStructured = isScheduleK || (fields.drugLicences?.length ?? 0) > 0;
       const result = await savePharmacyIssuer(locationId, organizationId, revision, {
-        ...cleanFields,
+        ...fields,
         drugLicenceNumbers: effectiveLicences,
-        ...(isScheduleK
-          ? { drugLicences: [] }
-          : validStructured.length > 0
-            ? { drugLicences: validStructured }
-            : shouldSendClearedStructured
-              ? { drugLicences: [] }
-              : {}),
+        drugLicences: validStructured,
         ...(initialRegistration && initialRegistration !== fields.registration
           ? {
               effectiveFrom,
@@ -152,25 +175,91 @@ function IssuerForm({ locationId, organizationId, disabled, onBusyChange, onRelo
         ...(wholesaleNumbers.length > 0 || (fields.wholesaleDrugLicenceNumbers?.length ?? 0) > 0 ? { wholesaleDrugLicenceNumbers: wholesaleNumbers } : {}),
       });
       if (!result) throw new Error("Issuer save could not be confirmed");
-      if (current()) { setRevision(result.revision); setFields({ ...result, gstin: result.gstin || "", dispensaryMode: result.dispensaryMode || "licensed_pharmacy", medicalPractitionerRegNo: result.medicalPractitionerRegNo || "" }); setLicences(result.drugLicenceNumbers.join("\n")); setStructuredLicences(result.drugLicences || []); setWholesaleLicences(result.wholesaleDrugLicenceNumbers?.join("\n") || ""); setWholesaleSupported(Boolean(result.wholesaleSupported)); setConfirmed(false); setNotice(result.issueSupported ? "Reviewed branch issuer details saved. Pharmacy access is configured separately." : "Details saved. Document issue is blocked by the declared pricing or electronic-reporting requirements."); }
-    } catch (failure) { if (current()) { setRevision(null); setConfirmed(false); setError((failure as { response?: { data?: { message?: string } } }).response?.data?.message || "Save outcome is uncertain. Reload the branch details before another save."); } }
+      if (current()) {
+        const licences = result.drugLicences || [];
+        setRevision(result.revision);
+        setInitialRegistration(result.registration);
+        setFields({ ...result, gstin: result.gstin || "", dispensaryMode: result.dispensaryMode || "licensed_pharmacy", medicalPractitionerRegNo: result.medicalPractitionerRegNo || "" });
+        setStructuredLicences(licences);
+        setPrintedLicences(isScheduleK ? "" : additionalNumbers(result.drugLicenceNumbers, licences));
+        setPrintedWholesaleLicences(additionalNumbers(result.wholesaleDrugLicenceNumbers || [], licences.filter(row => wholesaleForms.has(row.formType))));
+        setClinicNotes(isScheduleK ? result.drugLicenceNumbers.join("\n") : "");
+        setWholesaleSupported(Boolean(result.wholesaleSupported));
+        setConfirmed(false);
+        setNotice(result.issueSupported ? "Reviewed branch issuer details saved. Pharmacy access is configured separately." : "Details saved. Document issue is blocked by the declared pricing or electronic-reporting requirements.");
+        if (result.retailIssueSupported ?? result.issueSupported) onReviewed?.();
+      }
+    } catch (failure) {
+      if (current()) {
+        const response = (failure as { response?: { status?: number; data?: { message?: string } } }).response;
+        const status = response?.status;
+        const reason = typeof response?.data?.message === "string" ? response.data.message : "";
+        setConfirmed(false);
+        if (status === 409 && /profile changed|expectedRevision/i.test(reason)) {
+          setRevision(null);
+          setError("The issuer details changed since you opened this dialog. Reload issuer details before saving again.");
+        } else if (status && status >= 400 && status < 500 && status !== 408) {
+          if (/drug licence|retention due/i.test(reason)) setActiveSection("licences");
+          const plainReason = reason.replace(/structured seller drug licence \(formType, number, stateCode, and validity date\)/i, "licence entry with a form type, licence number, state code and validity date")
+            .replace(/stateCode/g, "state code")
+            .replace(/validUntil/g, "valid-until date")
+            .replace(/locationId/g, "branch");
+          const fallback = status === 401 ? "Your session expired. Sign in again before saving." :
+            status === 403 ? "Your account does not have permission to save issuer details for this branch." :
+            status === 429 ? "Too many requests. Wait a moment before trying again." :
+            `The server rejected the issuer details (HTTP ${status}). Check the branch details and licences, then try again.`;
+          setError(userFacingError(plainReason, fallback));
+        } else {
+          setRevision(null);
+          setError("Save outcome is uncertain. Reload the branch details before another save.");
+        }
+      }
+    }
     finally { lock.current = false; if (alive.current) { setSaving(false); onBusyChange(false); } }
   }
-  return <form onSubmit={save} aria-label="Branch issuer and licence details" className="space-y-3">
+  const sections = [
+    { id: "issuer" as const, label: "Issuer & GST" },
+    { id: "licences" as const, label: "Licences" },
+    { id: "compliance" as const, label: "E-invoice & E-way Bill" },
+    { id: "integrations" as const, label: "Integrations" },
+    { id: "payments" as const, label: "Payments" },
+  ];
+  const missing = [
+    !fields.registration && "GST registration",
+    !fields.legalName.trim() && "legal issuer name",
+    !fields.address.trim() && "issuer address",
+    !fields.stateCode.trim() && "state code",
+    !fields.authorisedSignatory.trim() && "authorised signatory",
+    !fields.reviewReference.trim() && "review reference",
+    ["regular", "composition"].includes(fields.registration) && !fields.gstin.trim() && "GSTIN",
+    isScheduleK && !fields.medicalPractitionerRegNo?.trim() && "practitioner registration",
+  ].filter(Boolean);
+  const editingIssuer = activeSection !== "integrations" && activeSection !== "payments";
+  return <div className="space-y-4"><form onSubmit={save} onInvalidCapture={event => {
+    if (event.target instanceof HTMLElement && event.target.closest("section[hidden]")) {
+      setActiveSection(event.target.closest("[data-licence-section]") ? "licences" : "issuer");
+      setError("Complete the required branch details before saving.");
+    }
+  }} aria-label="Branch issuer and licence details" className="space-y-3">
     {loading && canManage && <p role="status">Loading branch issuer details...</p>}
-    {error && <Alert variant="error" title="Issuer details unavailable">{error}</Alert>}
+    {error && <Alert variant="error" title={revision === null ? "Issuer details need to be reloaded" : "Issuer details could not be saved"}>{error}</Alert>}
     {notice && <Alert variant="info" title="Branch issuer saved">{notice}</Alert>}
-    <Button type="button" size="sm" variant="outline" disabled={saving || loading || disabled || !canManage} onClick={onReload}>Reload issuer details</Button>
-    <fieldset disabled={loading || saving || disabled || !canManage || revision === null} className="space-y-3">
-      <p className="text-sm text-text-secondary">Record the actual legal issuer, branch licences and professional review. These details do not grant staff access or activate a paid product.</p>
+    <div className="flex justify-end"><Button type="button" size="sm" variant="outline" disabled={saving || loading || disabled || !canManage} onClick={onReload}>Reload issuer details</Button></div>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[10rem_minmax(0,1fr)]">
+        <nav aria-label="Issuer setup sections" className="flex flex-wrap items-start gap-1 lg:sticky lg:top-0 lg:self-start lg:flex-col">
+          {sections.map(section => <Button key={section.id} type="button" size="sm" variant={activeSection === section.id ? "outline" : "ghost"} aria-current={activeSection === section.id ? "true" : undefined} onClick={() => setActiveSection(section.id)}>{section.label}</Button>)}
+        </nav>
+        <fieldset disabled={loading || saving || disabled || !canManage || revision === null} className="min-w-0 space-y-3">
+      {editingIssuer && !loading && revision !== null && (missing.length > 0 || licenceBlockers.length > 0) && <Alert variant="warning" title="Required before saving"
+        action={activeSection !== "licences" && licenceBlockers.length > 0 ? <Button size="sm" variant="outline" type="button" onClick={() => setActiveSection("licences")}>Open licences</Button> : undefined}>
+        <ul className="list-disc space-y-0.5 pl-4">{[...missing, ...licenceBlockers].map(item => <li key={String(item)}>{item}</li>)}</ul>
+      </Alert>}
+      <section hidden={activeSection !== "issuer"}><div className="space-y-3 rounded-xl border border-border bg-surface p-4">
+      <div><h3 className="font-semibold">Legal issuer</h3><p className="text-sm text-text-secondary">Business details printed on this branch’s pharmacy bills.</p></div>
       <Select
         label="Dispensary licensing mode"
         value={fields.dispensaryMode || "licensed_pharmacy"}
-        onChange={event => {
-          const mode = event.target.value as PharmacyDispensaryMode;
-          set("dispensaryMode", mode);
-          if (mode === "schedule_k_practitioner") setWholesaleLicences("");
-        }}
+        onChange={event => set("dispensaryMode", event.target.value as PharmacyDispensaryMode)}
         options={[
           { value: "licensed_pharmacy", label: "Licensed Pharmacy (Form 20 / 21 / 20B / 21B)" },
           { value: "schedule_k_practitioner", label: "Clinic RMP Dispensary (Schedule K Item 5 exempt)" },
@@ -200,35 +289,39 @@ function IssuerForm({ locationId, organizationId, disabled, onBusyChange, onRelo
         <Input label="Issuer 6-digit PIN code" value={fields.pincode || ""} maxLength={6} placeholder="e.g. 560001" onChange={event => set("pincode", event.target.value.replace(/\D/g, "").slice(0, 6))} />
       </div>
       {fields.registration !== "unregistered" && <Input label="GSTIN *" value={fields.gstin} minLength={15} maxLength={15} required onChange={event => set("gstin", event.target.value.toUpperCase())} />}
-      <Textarea
-        label={fields.dispensaryMode === "schedule_k_practitioner" ? "Schedule K / clinic notes (auto-filled from RMP Reg if empty)" : "Drug licence numbers (one per line) *"}
-        value={licences}
+      <Select label="Minimum HSN digits" value={String(fields.minimumHsnDigits)} onChange={event => set("minimumHsnDigits", Number(event.target.value))} options={[4, 6, 8].map(value => ({ value: String(value), label: String(value) }))} />
+      <Checkbox label="Counter prices include tax" checked={fields.pricesIncludeTax} onChange={event => set("pricesIncludeTax", event.target.checked)} />
+      <Checkbox label="This issuer requires electronic invoice reporting" checked={fields.electronicReportingRequired} onChange={event => set("electronicReportingRequired", event.target.checked)} />
+      {(!fields.pricesIncludeTax || fields.electronicReportingRequired) && <p className="text-sm">These declared requirements block this pharmacy document path. Saving retains the actual requirements.</p>}
+      </div></section>
+      <section data-licence-section hidden={activeSection !== "licences"}><div className="space-y-3 rounded-xl border border-border bg-surface p-4">
+      <h3 className="font-semibold">Drug licences</h3>
+      {isScheduleK ? <Textarea
+        label="Schedule K / clinic notes (auto-filled from RMP Reg if empty)"
+        value={clinicNotes}
         maxLength={5010}
-        required={fields.dispensaryMode !== "schedule_k_practitioner"}
-        onChange={event => { setLicences(event.target.value); setConfirmed(false); }}
-      />
-      {fields.dispensaryMode !== "schedule_k_practitioner" && (
-        <Textarea label="Wholesale drug licence numbers (Form 20B / 21B, one per line)" value={wholesaleLicences} maxLength={5010} onChange={event => { setWholesaleLicences(event.target.value); setConfirmed(false); }} />
-      )}
-      {fields.dispensaryMode !== "schedule_k_practitioner" && (
+        onChange={event => { setClinicNotes(event.target.value); setConfirmed(false); }}
+      /> : (
         <div className="space-y-2 rounded-xl border border-border/70 bg-surface-alt/30 p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs font-semibold text-text">Structured Drug Licences & NDPS Authorities (Premises State {fields.stateCode || "--"})</p>
+            <p className="text-xs font-semibold text-text">Licence forms and NDPS authorizations</p>
             <Button
               type="button"
               size="xs"
               variant="outline"
+              disabled={structuredLicences.length >= 10}
               onClick={() => {
-                setStructuredLicences(prev => [...prev, { formType: "20", number: "", validUntil: "", stateCode: fields.stateCode.trim(), status: "active" }]);
+                setStructuredLicences(prev => [...prev, { formType: "20", number: "", status: "active" }]);
                 setConfirmed(false);
               }}
             >
               Add form licence
             </Button>
           </div>
+          <p className="text-xs text-text-secondary">Enter each licence once. The numbers on these forms are used on branch documents.</p>
           {structuredLicences.map((row, idx) => (
             <div key={idx} className="space-y-2 rounded-lg border border-border/60 bg-surface/60 p-2.5">
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-5 sm:items-end">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3 sm:items-end">
                 <Select
                   size="sm"
                   label="Form type"
@@ -277,7 +370,7 @@ function IssuerForm({ locationId, organizationId, disabled, onBusyChange, onRelo
                   size="sm"
                   label="State"
                   maxLength={2}
-                  value={row.stateCode ?? fields.stateCode ?? ""}
+                  value={row.stateCode || fields.stateCode}
                   onChange={e => {
                     const stateCode = e.target.value.replace(/\D/g, "").slice(0, 2);
                     setStructuredLicences(prev => prev.map((r, i) => (i === idx ? { ...r, stateCode } : r)));
@@ -328,9 +421,19 @@ function IssuerForm({ locationId, organizationId, disabled, onBusyChange, onRelo
           ))}
         </div>
       )}
+      {!isScheduleK && hasAdditionalNumbers && (
+        <details className="space-y-2 rounded-lg border border-border px-3 py-2">
+          <summary className="cursor-pointer text-sm font-medium">Additional numbers already on file</summary>
+          <p className="text-xs text-text-secondary">These numbers appear on branch documents. Check them against the new form entries before saving.</p>
+          <Textarea label="Additional printed licence numbers" value={printedLicences} maxLength={5010} onChange={event => { setPrintedLicences(event.target.value); setConfirmed(false); }} />
+          <Textarea label="Additional printed wholesale licence numbers" value={printedWholesaleLicences} maxLength={5010} onChange={event => { setPrintedWholesaleLicences(event.target.value); setConfirmed(false); }} />
+        </details>
+      )}
       <p className="text-xs text-text-secondary">Outbound B2B / wholesale status: {wholesaleSupported ? "Eligible (Regular GST + wholesale drug licence recorded)." : "Not yet eligible (requires Regular GST registration and Form 20B/21B wholesale licence numbers)."}</p>
+      </div></section>
+      <section hidden={activeSection !== "compliance"}>
       <div className="space-y-2.5 rounded-xl border border-border/70 bg-surface-alt/30 p-3">
-        <p className="text-xs font-semibold text-text">B2B GST E-Invoice &amp; E-Way Bill Compliance Policy</p>
+        <p className="text-xs font-semibold text-text">E-invoice and E-Way Bill rules</p>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <Select
             label="Aggregate annual turnover tier"
@@ -342,7 +445,7 @@ function IssuerForm({ locationId, organizationId, disabled, onBusyChange, onRelo
               })
             }
             options={[
-              { value: "under_5cr", label: "Below Rs 5 Cr (E-Invoice exempt)" },
+              { value: "under_5cr", label: "Below ₹5 crore" },
               { value: "5cr_to_10cr", label: "Rs 5 Cr to 10 Cr (E-Invoice mandatory)" },
               { value: "10cr_and_above", label: "Rs 10 Cr+ (Mandatory + 30-day IRP limit)" },
             ]}
@@ -357,7 +460,7 @@ function IssuerForm({ locationId, organizationId, disabled, onBusyChange, onRelo
               })
             }
             options={[
-              { value: "blocked", label: "Blocked when reporting required" },
+              { value: "blocked", label: "Block if reporting is required" },
               { value: "manual_portal", label: "Manual NIC Portal JSON & IRN entry" },
               { value: "gsp_api", label: "Automated GSP / IRP API gateway" },
             ]}
@@ -372,26 +475,28 @@ function IssuerForm({ locationId, organizationId, disabled, onBusyChange, onRelo
             }
           />
           <Checkbox
-            label="Enable GST E-Way Bill rules (Rule 138)"
+            label="Enable GST E-Way Bill API automation (IRP / GSP)"
             checked={Boolean(fields.complianceConfig?.eWayBillEnabled)}
             onChange={event =>
               set("complianceConfig", {
                 ...fields.complianceConfig,
                 eWayBillEnabled: event.target.checked,
                 eWayBillMode: event.target.checked
-                  ? (fields.complianceConfig?.eWayBillMode && fields.complianceConfig.eWayBillMode !== "none"
+                  ? (fields.complianceConfig?.eWayBillMode &&
+                    fields.complianceConfig.eWayBillMode !== "none" &&
+                    fields.complianceConfig.eWayBillMode !== "manual_portal"
                       ? fields.complianceConfig.eWayBillMode
-                      : "manual_portal")
-                  : "none",
+                      : "gsp_api")
+                  : "manual_portal",
               })
             }
           />
         </div>
-        {fields.complianceConfig?.eWayBillEnabled && (
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {fields.complianceConfig?.eWayBillEnabled ? (
             <Select
               label="E-Way Bill workflow"
-              value={fields.complianceConfig.eWayBillMode || "manual_portal"}
+              value={fields.complianceConfig.eWayBillMode && fields.complianceConfig.eWayBillMode !== "none" ? fields.complianceConfig.eWayBillMode : "gsp_api"}
               onChange={event =>
                 set("complianceConfig", {
                   ...fields.complianceConfig,
@@ -404,32 +509,37 @@ function IssuerForm({ locationId, organizationId, disabled, onBusyChange, onRelo
                 { value: "manual_portal", label: "Manual NIC EWB Portal JSON" },
               ]}
             />
-            <Input
-              label="Inter-state threshold (INR)"
-              type="number"
-              min={0}
-              value={String(Math.round((fields.complianceConfig.eWayInterstateThresholdPaise ?? 5000000) / 100))}
-              onChange={event =>
-                set("complianceConfig", {
-                  ...fields.complianceConfig,
-                  eWayInterstateThresholdPaise: Math.max(0, Math.round(Number(event.target.value || 0) * 100)),
-                })
-              }
-            />
-            <Input
-              label="Intra-state threshold (INR)"
-              type="number"
-              min={0}
-              value={String(Math.round((fields.complianceConfig.eWayIntrastateThresholdPaise ?? 5000000) / 100))}
-              onChange={event =>
-                set("complianceConfig", {
-                  ...fields.complianceConfig,
-                  eWayIntrastateThresholdPaise: Math.max(0, Math.round(Number(event.target.value || 0) * 100)),
-                })
-              }
-            />
-          </div>
-        )}
+          ) : (
+            <div className="rounded-lg bg-surface-alt/40 px-3 py-2 sm:col-span-2 text-xs text-text-secondary">
+              <p className="font-medium text-text">API integration disabled</p>
+              <p>Use the manual portal for shipments that require an E-Way Bill.</p>
+            </div>
+          )}
+          <Input
+            label="Inter-state threshold (INR)"
+            type="number"
+            min={0}
+            value={String(Math.round((fields.complianceConfig?.eWayInterstateThresholdPaise ?? 5000000) / 100))}
+            onChange={event =>
+              set("complianceConfig", {
+                ...fields.complianceConfig,
+                eWayInterstateThresholdPaise: Math.max(0, Math.round(Number(event.target.value || 0) * 100)),
+              })
+            }
+          />
+          <Input
+            label="Intra-state threshold (INR)"
+            type="number"
+            min={0}
+            value={String(Math.round((fields.complianceConfig?.eWayIntrastateThresholdPaise ?? (["07", "10", "19", "27", "33"].includes(fields.stateCode) ? 10000000 : 5000000)) / 100))}
+            onChange={event =>
+              set("complianceConfig", {
+                ...fields.complianceConfig,
+                eWayIntrastateThresholdPaise: Math.max(0, Math.round(Number(event.target.value || 0) * 100)),
+              })
+            }
+          />
+        </div>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <Checkbox
             label="Enforce E-Way Bill + Part B before dispatch"
@@ -447,12 +557,16 @@ function IssuerForm({ locationId, organizationId, disabled, onBusyChange, onRelo
           />
         </div>
       </div>
-      <Select label="Minimum HSN digits" value={String(fields.minimumHsnDigits)} onChange={event => set("minimumHsnDigits", Number(event.target.value))} options={[4, 6, 8].map(value => ({ value: String(value), label: String(value) }))} />
-      <Checkbox label="Counter prices include tax" checked={fields.pricesIncludeTax} onChange={event => set("pricesIncludeTax", event.target.checked)} />
-      <Checkbox label="This issuer requires electronic invoice reporting" checked={fields.electronicReportingRequired} onChange={event => set("electronicReportingRequired", event.target.checked)} />
-      {(!fields.pricesIncludeTax || fields.electronicReportingRequired) && <p className="text-sm">These declared requirements block this pharmacy document path. Saving retains the actual requirements.</p>}
-      <Checkbox label="I confirm these branch details and the actual review reference" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
-      <Button type="submit" size="sm" loading={saving} disabled={!confirmed || !fields.registration}>Save branch issuer details</Button>
+      </section>
+      {editingIssuer &&
+        <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-3 border-t border-border bg-surface p-3">
+          <Checkbox label="I confirm these branch details and the actual review reference" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
+          <Button type="submit" size="sm" loading={saving} disabled={!confirmed || missing.length > 0 || licenceBlockers.length > 0}>Save branch issuer details</Button>
+        </div>}
     </fieldset>
-  </form>;
+      </div>
+  </form>
+    {canManage && <div hidden={activeSection !== "integrations"}><PharmacyComplianceGatewaySettings locationId={locationId} /></div>}
+    {canManage && <div hidden={activeSection !== "payments"}><PharmacyGatewaySettings locationId={locationId} /></div>}
+  </div>;
 }

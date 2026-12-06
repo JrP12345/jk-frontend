@@ -31,3 +31,57 @@ export function unitRate(paise: number, units: number) {
   const scaled = (BigInt(paise) * BigInt(200) + BigInt(units)) / (BigInt(units) * BigInt(2)), precision = BigInt(10000);
   return `₹${scaled / precision}.${String(scaled % precision).padStart(4, "0")}`;
 }
+
+export interface SupplierContractItem {
+  id: string;
+  scope: "branch" | "organization";
+  locationId: string | null;
+  supplierId: string;
+  supplierName: string;
+  medicineId: string;
+  medicineName: string;
+  baseUnit: string;
+  contractReference: string;
+  priceBasis: "contract_rate" | "pts" | "ptr" | "net_cost";
+  unitRatePaise: number;
+  unitVersion: number;
+  toleranceBps: number;
+  tolerancePaise: number;
+  blockOverTolerance: boolean;
+  validFrom: string;
+  validUntil: string | null;
+  active: boolean;
+  revision: number;
+}
+
+export async function listSupplierContracts(
+  locationId: string,
+  options: { medicineId?: string; supplierId?: string } = {},
+  signal?: AbortSignal,
+): Promise<SupplierContractItem[]> {
+  const params = new URLSearchParams({ locationId });
+  if (options.medicineId) params.set("medicineId", options.medicineId);
+  if (options.supplierId) params.set("supplierId", options.supplierId);
+  const response = await api.get(`/pharmacy/supplier-contracts?${params}`, { signal });
+  return Array.isArray(response.data?.data?.items) ? (response.data.data.items as SupplierContractItem[]) : [];
+}
+
+export async function saveSupplierContract(input: {
+  locationId: string;
+  organizationWide?: boolean;
+  supplierId: string;
+  medicineId: string;
+  contractReference?: string;
+  priceBasis?: "contract_rate" | "pts" | "ptr" | "net_cost";
+  unitRatePaise: number;
+  toleranceBps?: number;
+  tolerancePaise?: number;
+  blockOverTolerance?: boolean;
+  validFrom: string;
+  validUntil?: string;
+  active?: boolean;
+  expectedRevision?: number;
+}) {
+  const response = await api.put("/pharmacy/supplier-contracts", input);
+  return response.data?.data as SupplierContractItem;
+}

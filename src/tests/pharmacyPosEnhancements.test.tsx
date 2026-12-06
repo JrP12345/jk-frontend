@@ -33,7 +33,7 @@ it("keeps the same consent-bound reminder after a lost response and locks edits 
   api.get.mockResolvedValue(response({ locationId, partyId, customerName: "Customer", email: "customer@example.test", archived: false, emailConfigured: true, items: [], nextCursor: null }));
   api.post.mockRejectedValueOnce(new Error("Synthetic lost response")).mockImplementationOnce(async (_url: string, body: any, config: any) => response({ id: "reminder", partyId, locationId, requestKey: config.headers["Idempotency-Key"] }));
   mount(<PharmacyCustomerReminders locationId={locationId} partyId={partyId} onClose={() => {}} />);
-  await screen.findByText("Customer");
+  await screen.findByRole("heading", { name: "Customer" });
   const tomorrow = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10);
   fireEvent.change(datePickerInput(screen.getByLabelText("Follow-up date (09:00 India time)")), { target: { value: tomorrow } });
   fireEvent.change(screen.getByLabelText("Customer consent reference"), { target: { value: "Customer explicitly requested this" } });
@@ -53,7 +53,7 @@ it("requires OCR upload consent and explicit review before using raw extracted q
   await waitFor(() => expect(api.post).toHaveBeenCalledOnce()); fireEvent.click(await screen.findByRole("button", { name: "Check extraction status" }));
   const apply = await screen.findByRole("button", { name: "Use reviewed text in CSV mapping" }); expect(apply).toBeDisabled(); expect(onCsv).not.toHaveBeenCalled();
   fireEvent.click(screen.getByLabelText("I checked the extracted text against the original invoice; I will map units and review prices and tax next")); fireEvent.click(apply);
-  expect(onCsv).toHaveBeenCalledOnce(); expect(onCsv.mock.calls[0][0]).toContain('"ocrQuantity","ocrUnit"'); expect(onCsv.mock.calls[0][0]).toContain('"2","strips"'); expect(onCsv.mock.calls[0][0]).not.toContain('"packs"');
+  expect(onCsv).toHaveBeenCalledOnce(); expect(onCsv.mock.calls[0][0]).toContain('"ocrQuantity","ocrFreeQuantity","ocrUnit"'); expect(onCsv.mock.calls[0][0]).toContain('"2","0","strips"'); expect(onCsv.mock.calls[0][0]).not.toContain('"packs"');
 });
 it("discards a comparison response after the branch component is unmounted", async () => {
   let resolve!: (value: unknown) => void; api.get.mockImplementation(() => new Promise(done => { resolve = done; }));

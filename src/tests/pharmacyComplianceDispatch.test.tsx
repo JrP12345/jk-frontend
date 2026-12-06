@@ -756,3 +756,362 @@ it("displays reconciliation_required banner, gateway auth error warning, and GST
     );
   });
 });
+
+it("displays Challan EWB coverage without duplicate generation, reconciles uncertain EWB, and extends EWB validity", async () => {
+  const onUpdated = vi.fn();
+  const coveredInvoice: IssuedWholesaleInvoice = {
+    ...baseInvoice,
+    eWayBill: {
+      applicable: false,
+      status: "not_applicable",
+      coveredByChallanNumber: "DC/26-27/000010",
+      coveredByChallanEwbNo: "141009998887",
+    },
+  };
+  const { rerender } = render(
+    <PharmacyWholesaleCompliancePanel
+      invoice={coveredInvoice}
+      locationId="loc1"
+      canSellWholesale={true}
+      onUpdated={onUpdated}
+    />,
+  );
+  expect(screen.getByText(/Covered by Challan DC\/26-27\/000010 \(141009998887\)/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Generate EWB" })).not.toBeInTheDocument();
+
+  mockApi.get.mockResolvedValue({ data: { data: baseInvoice } });
+  mockApi.post.mockResolvedValue({
+    data: { data: { eWayBill: { applicable: true, status: "generated", ewbNo: "181001122334" }, reconciled: true } },
+  });
+  rerender(
+    <PharmacyWholesaleCompliancePanel
+      invoice={{
+        ...baseInvoice,
+        eWayBill: {
+          applicable: true,
+          status: "reconciliation_required",
+          providerMode: "gsp_api",
+          errorMessage: "Uncertain gateway response",
+        },
+      }}
+      locationId="loc1"
+      canSellWholesale={true}
+      onUpdated={onUpdated}
+    />,
+  );
+  expect(screen.getByText(/gateway outcome uncertain/i)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Reconcile EWB" }));
+  await waitFor(() => {
+    expect(mockApi.post).toHaveBeenCalledWith(
+      `/pharmacy/wholesale/invoices/${baseInvoice.id}/e-way-bill/reconcile`,
+      { locationId: "loc1" },
+    );
+  });
+
+  rerender(
+    <PharmacyWholesaleCompliancePanel
+      invoice={{
+        ...baseInvoice,
+        eWayBill: {
+          applicable: true,
+          status: "generated",
+          providerMode: "gsp_api",
+          ewbNo: "181001122334",
+          ewbDate: "06/12/2026 09:00:00",
+          validUntil: "06/12/2026 23:59:00",
+          transMode: "road",
+          vehicleNo: "GJ01AB1234",
+        },
+        dispatch: { ...baseInvoice.dispatch!, transportMode: "road", vehicleNo: "GJ01AB1234", shippingCity: "Bhiwandi", shippingStateCode: "27" },
+      }}
+      locationId="loc1"
+      canSellWholesale={true}
+      onUpdated={onUpdated}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Extend Validity" }));
+  fireEvent.change(screen.getByLabelText("Current transit place *"), { target: { value: "Vapi" } });
+  fireEvent.change(screen.getByLabelText("Current state code *"), { target: { value: "24" } });
+  fireEvent.change(screen.getByLabelText("Extension remarks *"), { target: { value: "Highway congestion delay" } });
+  fireEvent.click(screen.getByRole("button", { name: "Extend EWB Validity" }));
+  await waitFor(() => {
+    expect(mockApi.post).toHaveBeenCalledWith(
+      `/pharmacy/wholesale/invoices/${baseInvoice.id}/e-way-bill/extend`,
+      expect.objectContaining({
+        locationId: "loc1",
+        fromPlace: "Vapi",
+        fromStateCode: "24",
+        extnRemarks: "Highway congestion delay",
+      }),
+    );
+  });
+});
+
+it("supports sandbox connection testing, session reset, status call logs, and provider capability matrix", async () => {
+  mockApi.get.mockImplementation((url: string) => {
+    if (url.startsWith("/pharmacy/compliance-gateway/capabilities")) {
+      return Promise.resolve({
+        data: {
+          data: {
+            nicKeyConfig: {
+              sandboxKeySource: "env_sandbox",
+              productionKeySource: "embedded_fallback",
+              sandboxConfigured: true,
+              productionConfigured: false,
+            },
+            providers: [
+              {
+                providerType: "taxpro_gsp",
+                displayName: "TaxPro / Chartered Info GSP",
+                integrationRoute: "gsp_passthrough",
+                recommendedFor: "Under ₹100 Cr wholesale pharmacies",
+                authMechanism: "ASP headers + NIC RSA token",
+                encryptionScheme: "RSA-2048 Password & AppKey + AES-256 SEK",
+                staticIpRequiredByTenant: false,
+                turnoverEligibility: "All Regular GST taxpayers",
+                pricingModel: "₹0 sandbox; GSP pack pricing",
+                credentialMapping: {
+                  clientIdLabel: "TaxPro ASP ID",
+                  clientSecretLabel: "TaxPro ASP Password",
+                  usernameLabel: "Through-GSP API Username",
+                  passwordLabel: "Through-GSP API Password",
+                  ewbBaseUrlSupported: true,
+                  irpPreferenceSupported: true,
+                },
+                approvedHosts: {
+                  sandbox: ["gstsandbox.charteredinfo.com"],
+                  production: ["einvapi.charteredinfo.com"],
+                },
+                operations: {
+                  testConnection: { supported: true, status: "verified" },
+                  generateIrn: { supported: true, status: "verified" },
+                },
+                caveats: ["Tenant static IP not required"],
+              },
+              {
+                providerType: "sandbox_co_in",
+                displayName: "Sandbox.co.in (Quicko)",
+                integrationRoute: "gsp_saas_api",
+                recommendedFor: "Self-serve developer onboarding",
+                authMechanism: "2-step JWT + Taxpayer auth",
+                encryptionScheme: "TLS 1.2+ bearer JWT",
+                staticIpRequiredByTenant: false,
+                turnoverEligibility: "All Regular GST taxpayers",
+                pricingModel: "14-day free trial sandbox; tiered plans",
+                credentialMapping: {
+                  clientIdLabel: "Sandbox x-api-key",
+                  clientSecretLabel: "Sandbox x-api-secret",
+                  usernameLabel: "Through-GSP Username",
+                  passwordLabel: "Through-GSP Password",
+                  ewbBaseUrlSupported: false,
+                  irpPreferenceSupported: false,
+                },
+                approvedHosts: {
+                  sandbox: ["test-api.sandbox.co.in"],
+                  production: ["api.sandbox.co.in"],
+                },
+                operations: {
+                  testConnection: { supported: true, status: "verified" },
+                },
+                caveats: ["Self-serve developer API key"],
+              },
+            ],
+          },
+        },
+      });
+    }
+    if (url.startsWith("/pharmacy/compliance-gateway/status")) {
+      return Promise.resolve({
+        data: {
+          data: {
+            locationId: "loc1",
+            gateway: {
+              locationId: "loc1",
+              configured: true,
+              providerType: "taxpro_gsp",
+              environment: "sandbox",
+              baseUrl: "https://gstsandbox.charteredinfo.com",
+              gstin: "24AAACE1234F1Z5",
+              clientId: "ASP001",
+              username: "tpuser",
+              enabled: true,
+              revision: 2,
+            },
+            taxProfileSummary: {
+              configured: true,
+              registration: "regular",
+              gstin: "24AAACE1234F1Z5",
+              eInvoiceMode: "gsp_api",
+              eWayBillMode: "gsp_api",
+              eWayBillEnabled: true,
+              manualFallbackAlwaysAvailable: true,
+            },
+            session: { active: true, remainingSeconds: 3200 },
+            throttle: {
+              windowCount: 3,
+              windowLimit: 60,
+              windowSeconds: 60,
+              consecutiveValidationErrors: 0,
+              cooldownRemainingSeconds: 0,
+            },
+            httpMetrics: {},
+            nicKeySource: "env_sandbox",
+            capabilities: {
+              providerType: "taxpro_gsp",
+              displayName: "TaxPro / Chartered Info GSP",
+            },
+            queueSummary: {
+              einvoicePending: 1,
+              einvoiceReconciliationRequired: 0,
+              einvoiceFailed: 0,
+              ewbReconciliationRequired: 0,
+              ewbFailed: 0,
+              outboxPending: 0,
+              outboxDeadLetter: 0,
+            },
+            readinessChecks: [
+              { key: "profile_regular_gstin", label: "Branch Tax Profile is Regular GST", ok: true },
+              { key: "connection_tested_current_env", label: "Handshake verified in sandbox", ok: true },
+            ],
+            recentCallLogs: [
+              {
+                id: "log1",
+                operation: "irn_generate",
+                targetKind: "invoice",
+                targetId: "inv1",
+                documentNumber: "WS-26-001",
+                correlationId: "corr-xyz-123",
+                environment: "sandbox",
+                providerType: "taxpro_gsp",
+                httpMethod: "POST",
+                endpointHost: "gstsandbox.charteredinfo.com",
+                endpointPath: "/eicore/v1.03/Invoice",
+                httpStatus: 200,
+                outcome: "success",
+                errorCode: null,
+                remediationHint: null,
+                sanitizedMessage: "OK",
+                latencyMs: 142,
+                tokenRefreshed: false,
+                createdAt: "2026-12-06T09:30:00Z",
+              },
+            ],
+          },
+        },
+      });
+    }
+    return Promise.resolve({
+      data: {
+        data: {
+          locationId: "loc1",
+          configured: true,
+          providerType: "taxpro_gsp",
+          environment: "sandbox",
+          baseUrl: "https://gstsandbox.charteredinfo.com",
+          gstin: "24AAACE1234F1Z5",
+          clientId: "ASP001",
+          username: "tpuser",
+          enabled: true,
+          revision: 2,
+          authFailureCount: 0,
+        },
+      },
+    });
+  });
+
+  mockApi.post.mockImplementation((url: string) => {
+    if (url === "/pharmacy/compliance-gateway/test") {
+      return Promise.resolve({
+        data: {
+          data: {
+            testedAt: "2026-12-06T10:00:00Z",
+            testedEnvironment: "sandbox",
+            ok: true,
+            latencyMs: 95,
+            correlationId: "corr-test-1",
+            endpointTested: "https://gstsandbox.charteredinfo.com/eivital/v1.04/auth",
+            message: "NIC/TaxPro Auth handshake and SEK decryption verified cleanly.",
+            operationsChecked: ["auth_handshake", "rsa_key_encrypt", "sek_decrypt"],
+            providerType: "taxpro_gsp",
+            tokenExpiresAt: "2099-01-01T00:00:00Z",
+            publicKeySource: "env_sandbox",
+            savedConfigUpdated: true,
+          },
+        },
+      });
+    }
+    return Promise.resolve({
+      data: {
+        data: {
+          locationId: "loc1",
+          reset: true,
+          session: { active: false },
+        },
+      },
+    });
+  });
+
+  render(<PharmacyComplianceGatewaySettings locationId="loc1" />);
+  await screen.findByDisplayValue("tpuser");
+  expect(screen.getByText(/Token Cached/i)).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Test Connection" }));
+  await waitFor(() => {
+    expect(mockApi.post).toHaveBeenCalledWith(
+      "/pharmacy/compliance-gateway/test",
+      expect.objectContaining({
+        locationId: "loc1",
+        providerType: "taxpro_gsp",
+        environment: "sandbox",
+        baseUrl: "https://gstsandbox.charteredinfo.com",
+      }),
+    );
+  });
+  expect(await screen.findByText(/Handshake Verified \(sandbox\)/i)).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Clear Session Cache" }));
+  await waitFor(() => {
+    expect(mockApi.post).toHaveBeenCalledWith("/pharmacy/compliance-gateway/reset-session", { locationId: "loc1" });
+  });
+
+  fireEvent.click(screen.getByRole("tab", { name: /Status & Call Logs/i }));
+  expect(await screen.findByText(/3\/60 calls in 60s/i)).toBeInTheDocument();
+  expect(screen.getByText("WS-26-001")).toBeInTheDocument();
+  expect(screen.getByText("corr-xyz-123")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("tab", { name: /Provider Matrix/i }));
+  expect(await screen.findByText("Sandbox.co.in (Quicko)")).toBeInTheDocument();
+});
+
+it("displays explicit Sandbox Test Proof badge on wholesale invoices generated in sandbox mode", () => {
+  render(
+    <PharmacyWholesaleCompliancePanel
+      invoice={{
+        ...baseInvoice,
+        eInvoice: {
+          applicable: true,
+          status: "irn_generated",
+          verificationStatus: "verified",
+          verificationMethod: "nic_qr_signature",
+          providerMode: "gsp_api",
+          gatewayEnvironment: "sandbox",
+          irn: "b".repeat(64),
+          ackNo: "112600001234",
+          ackDt: "2026-12-06 10:00:00",
+        },
+        eWayBill: {
+          applicable: true,
+          status: "generated",
+          providerMode: "gsp_api",
+          gatewayEnvironment: "sandbox",
+          ewbNo: "141001234567",
+        },
+      }}
+      locationId="loc1"
+      canSellWholesale={true}
+      onUpdated={vi.fn()}
+    />,
+  );
+  expect(screen.getByText("Sandbox Test Proof")).toBeInTheDocument();
+  expect(screen.getByText(/Sandbox environment \(non-statutory test proof\)/i)).toBeInTheDocument();
+});

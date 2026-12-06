@@ -1,6 +1,7 @@
 "use client";
 
 import { PharmacyProductStockTools } from "@/components/pharmacy/PharmacyProductStockTools";
+import { PharmacyFirstProductSetup } from "@/components/pharmacy/PharmacyFirstProductSetup";
 import { PharmacyInventory } from "@/components/pharmacy/PharmacyInventory";
 import type { DropdownItem } from "@/components/ui/Dropdown";
 import { PharmacyStaffGuide } from "@/components/pharmacy/PharmacyStaffGuide";
@@ -8,7 +9,11 @@ import { PharmacyAlternatives } from "@/components/pharmacy/PharmacyAlternatives
 import type { StaffPickup } from "@/lib/publicPharmacy";
 import { PharmacyTransfers } from "@/components/pharmacy/PharmacyTransfers";
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import Link from "next/link";
+import { organizationWorkspaceUrl } from "@/services/organization.service";
+import { useSetupBranchLocation } from "@/hooks/useSetupBranchLocation";
 import api from "@/lib/api";
 import { apiErrorMessage } from "@/lib/apiError";
 import { hasAnyPermission } from "@/lib/permissions";
@@ -63,7 +68,7 @@ interface SchemeDraft {
   active: boolean;
 }
 
-const blankMedicine = () => ({ name: "", genericName: "", batchNumber: "", expiryDate: "", stockQuantity: "0", costPrice: "", price: "", wholesaleDefault: "", wholesalePtr: "", wholesalePts: "", wholesaleSchemes: [] as SchemeDraft[], manufacturer: "", strength: "", rackLocation: "", category: "tablet", scheduleType: "general",
+const blankMedicine = () => ({ name: "", genericName: "", composition: "", batchNumber: "", expiryDate: "", stockQuantity: "0", costPrice: "", price: "", wholesaleDefault: "", wholesalePtr: "", wholesalePts: "", wholesaleSchemes: [] as SchemeDraft[], manufacturer: "", marketer: "", strength: "", rackLocation: "", category: "tablet", scheduleType: "general",
   barcodes: "", reorderLevel: "20", hsnCode: "", gstRate: "", baseUnit: "", packUnit: "", unitsPerPack: "", outerPackUnit: "", packsPerOuter: "", supplyBatch: "", supplyExpiry: "", supplyPrecision: "month", supplyMrp: "" });
 const medicineForms = ["tablet", "capsule", "syrup", "injection", "ointment", "drops", "inhaler", "other"];
 const baseUnits = ["tablet", "capsule", "ml", "g", "piece", "dose"], packUnits = ["strip", "box", "bottle", "vial", "tube", "ampoule", "sachet", "pack", "piece"];
@@ -71,23 +76,40 @@ const blankBatch = () => ({ unlinkedInwardReason: "", batchNumber: "", expiryDat
 const message = (error: unknown, fallback: string) => apiErrorMessage(error, fallback);
 
 export default function PharmacyPage() {
-  const user = useAuthStore(state => state.user);
-  const activeLocationId = useLocationStore(state => state.activeLocationId);
-  return <PharmacySession key={`${authScopeKey(user)}:${activeLocationId || ""}`} />;
+  return <Suspense fallback={<PharmacySkeleton counter={false} />}><PharmacyEntry /></Suspense>;
 }
 
-function PharmacySession() {
+function PharmacyEntry() {
   const user = useAuthStore(state => state.user);
+  const activeLocationId = useLocationStore(state => state.activeLocationId);
+  const params = useSearchParams();
+  const setupTab = params.get("setup");
+  const setupLocationId = params.get("setupLocationId") || "";
+  const setup = useSetupBranchLocation(setupLocationId, "/dashboard/pharmacy");
+  const router = useRouter();
+  if (setupLocationId && setup.unavailable) return <Alert variant="warning" title="Setup branch unavailable"
+    action={<Button onClick={() => router.replace("/dashboard/pharmacy")}>Open pharmacy</Button>}>Choose a branch assigned to your account.</Alert>;
+  if (setupLocationId && !setup.ready) return <PharmacySkeleton counter={setupTab === "counter"} />;
+  return <PharmacySession key={`${authScopeKey(user)}:${activeLocationId || ""}:${setupTab || ""}:${setupLocationId}`}
+    setupLocationId={setupLocationId} setupTab={setupTab === "inventory" || setupTab === "counter" ? setupTab : undefined} />;
+}
+
+function PharmacySession({ setupTab, setupLocationId }: { setupTab?: "inventory" | "counter"; setupLocationId: string }) {
+  const user = useAuthStore(state => state.user);
+  const router = useRouter();
   const { locations, fetchLocations, activeLocationId, setActiveLocation, error, isLoading, isLoaded } = useLocationStore();
   const canView = Boolean(user && !["patient", "family_member", "guest"].includes(user.role)) && hasAnyPermission(user, ...pharmacyEntryPermissions);
   useEffect(() => { if (canView) void fetchLocations(); }, [canView, fetchLocations]);
   const locationId = validSingleChoice(locations, location => location.id, activeLocationId || "");
   if (!canView) return <Alert variant="warning" title="Pharmacy access required">Your account cannot view pharmacy records.</Alert>;
   if (!error && (!isLoaded || isLoading && !locations.length)) return <PharmacySkeleton counter={user?.workspaceProfile === "pharmacy" || isCounterSalesUser(user)} />;
-  return <PharmacyWorkspace key={locationId} locationId={locationId} locations={locations} onLocationChange={id => setActiveLocation(id || null)} locationError={error} locationsLoading={isLoading} onRetryLocations={() => { void fetchLocations(true); }} />;
+  return <PharmacyWorkspace key={locationId} initialTab={setupTab} locationId={locationId} locations={locations} onLocationChange={id => {
+    setActiveLocation(id || null);
+    if (setupLocationId) router.replace("/dashboard/pharmacy");
+  }} locationError={error} locationsLoading={isLoading} onRetryLocations={() => { void fetchLocations(true); }} />;
 }
 
-function PharmacyWorkspace({ locationId, locations, onLocationChange, locationError, locationsLoading, onRetryLocations }: { locationId: string; locations: LocationInfo[]; onLocationChange: (id: string) => void; locationError: string | null; locationsLoading: boolean; onRetryLocations: () => void }) {
+function PharmacyWorkspace({ locationId, locations, onLocationChange, locationError, locationsLoading, onRetryLocations, initialTab }: { locationId: string; locations: LocationInfo[]; onLocationChange: (id: string) => void; locationError: string | null; locationsLoading: boolean; onRetryLocations: () => void; initialTab?: "inventory" | "counter" }) {
   const user = useAuthStore(state => state.user);
   const scope = authScopeKey(user);
   const [capabilities, setCapabilities] = useState<PharmacyCapabilities | null>(null);
@@ -106,7 +128,7 @@ function PharmacyWorkspace({ locationId, locations, onLocationChange, locationEr
   const alive = useRef(true);
   const writeLock = useRef(false);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-  const [activeTab, setActiveTab] = useState(user?.workspaceProfile === "pharmacy" || counterOnly ? "counter" : "inventory");
+  const [activeTab, setActiveTab] = useState<string>(initialTab || (user?.workspaceProfile === "pharmacy" || counterOnly ? "counter" : "inventory"));
   const [reportSeed, setReportSeed] = useState<{ kind: PharmacyReportKind; date: string }>();
   const [medicines, setMedicines] = useState<Medicine[]>([]);
   const [catalogPage, setCatalogPage] = useState(1);
@@ -123,6 +145,7 @@ function PharmacyWorkspace({ locationId, locations, onLocationChange, locationEr
   useEffect(() => { const timer = setTimeout(() => { setQuery(search.trim()); setCatalogPage(1); }, 250); return () => clearTimeout(timer); }, [search]);
   const [filter, setFilter] = useState("all");
   const [barcodeFilter, setBarcodeFilter] = useState<"all" | "assigned" | "missing">("all");
+  const [reviewStatus, setReviewStatus] = useState<"all" | "pending_any" | "pending_tax" | "pending_dispensing" | "missing_units" | "reference_drift">("all");
   const [stickerSeeds, setStickerSeeds] = useState<BatchStickerSeed[] | null>(null);
   const [medicineScanOpen, setMedicineScanOpen] = useState(false);
   const [dispenseSearch, setDispenseSearch] = useState("");
@@ -201,7 +224,7 @@ function PharmacyWorkspace({ locationId, locations, onLocationChange, locationEr
       setCapabilityError("Pharmacy access could not be checked. Retry before viewing records or making changes."); setReading(false); return;
     }
     const [catalog, prescriptions] = await Promise.allSettled([
-      current.actions.viewStock ? readMedicinePage(locationId, request.signal, { page: catalogPage, search: query, stockFilter: current.inventoryMode === "billing_only" ? "all" : filter, barcodeFilter }) : Promise.resolve({ items: [] as Medicine[], totalPages: 0, totalCount: 0, page: 1 }),
+      current.actions.viewStock ? readMedicinePage(locationId, request.signal, { page: catalogPage, search: query, stockFilter: current.inventoryMode === "billing_only" ? "all" : filter, barcodeFilter, reviewStatus }) : Promise.resolve({ items: [] as Medicine[], totalPages: 0, totalCount: 0, page: 1 }),
       catalogOnly ? Promise.resolve(null) : current.actions.viewRxQueue ? api.get(`/pharmacy/pending-prescriptions?locationId=${encodeURIComponent(locationId)}`, { signal: request.signal }).then(response => {
         if (!Array.isArray(response.data?.data)) throw new Error("Incomplete prescriptions");
         return response.data.data as PendingPrescription[];
@@ -219,7 +242,7 @@ function PharmacyWorkspace({ locationId, locations, onLocationChange, locationEr
     else if (prescriptions.status === "rejected") setPendingError("Prescriptions could not be loaded. Please try again.");
     setDataRevision(previous => previous + 1);
     setReading(false);
-  }, [beginRead, locationId, catalogPage, query, filter, barcodeFilter]);
+  }, [beginRead, locationId, catalogPage, query, filter, barcodeFilter, reviewStatus]);
   useEffect(() => { void fetchData(); }, [fetchData]);
 
   const acceptDispenseResult = useCallback(async (result: DispenseResult, key: string) => {
@@ -291,7 +314,7 @@ function PharmacyWorkspace({ locationId, locations, onLocationChange, locationEr
   function openMedicine(medicine?: Medicine, initialName = "", onCreated?: (name: string) => void) {
     afterMedicineCreated.current = onCreated;
     setEditingMedicine(medicine || null); setMedicineTab("medicine"); setErrors({});
-    setMedicineForm(medicine ? { ...blankMedicine(), name: medicine.name, genericName: medicine.genericName, batchNumber: medicine.batchNumber || "", expiryDate: medicine.expiryDate?.slice(0, 10) || "", stockQuantity: String(medicine.stockQuantity), costPrice: medicine.costPrice === undefined ? "" : String(medicine.costPrice), price: String(medicine.price),
+    setMedicineForm(medicine ? { ...blankMedicine(), name: medicine.name, genericName: medicine.genericName, composition: medicine.composition || "", batchNumber: medicine.batchNumber || "", expiryDate: medicine.expiryDate?.slice(0, 10) || "", stockQuantity: String(medicine.stockQuantity), costPrice: medicine.costPrice === undefined ? "" : String(medicine.costPrice), price: String(medicine.price),
       wholesaleDefault: medicine.wholesalePricing?.defaultRatePaise === undefined ? "" : String(medicine.wholesalePricing.defaultRatePaise / 100),
       wholesalePtr: medicine.wholesalePricing?.ptrPaise === undefined ? "" : String(medicine.wholesalePricing.ptrPaise / 100),
       wholesalePts: medicine.wholesalePricing?.ptsPaise === undefined ? "" : String(medicine.wholesalePricing.ptsPaise / 100),
@@ -302,7 +325,7 @@ function PharmacyWorkspace({ locationId, locations, onLocationChange, locationEr
         unit: scheme.unit || "base",
         active: scheme.active !== false,
       })),
-      manufacturer: medicine.manufacturer || "", strength: medicine.strength || "", rackLocation: medicine.rackLocation || "", category: medicine.category || "tablet", scheduleType: medicine.scheduleType || "general", barcodes: (medicine.barcodes || []).join(", "), reorderLevel: String(medicine.reorderLevel ?? 20), hsnCode: medicine.hsnCode || "", gstRate: medicine.gstRate === undefined ? "" : String(medicine.gstRate),
+      manufacturer: medicine.manufacturer || "", marketer: medicine.marketer || "", strength: medicine.strength || "", rackLocation: medicine.rackLocation || "", category: medicine.category || "tablet", scheduleType: medicine.scheduleType || "general", barcodes: (medicine.barcodes || []).join(", "), reorderLevel: String(medicine.reorderLevel ?? 20), hsnCode: medicine.hsnCode || "", gstRate: medicine.gstRate === undefined ? "" : String(medicine.gstRate),
       supplyBatch: medicine.billingSupply?.batchNumber || "", supplyExpiry: medicine.billingSupply?.expiry.value || "", supplyPrecision: medicine.billingSupply?.expiry.precision || "month", supplyMrp: medicine.billingSupply ? String(medicine.billingSupply.mrpPaise / 100) : "",
       baseUnit: medicine.unitDefinition?.baseUnit || "", packUnit: medicine.unitDefinition?.packUnit || "", unitsPerPack: medicine.unitDefinition ? String(medicine.unitDefinition.unitsPerPack) : "", outerPackUnit: medicine.unitDefinition?.outerPackUnit || "", packsPerOuter: medicine.unitDefinition?.packsPerOuter ? String(medicine.unitDefinition.packsPerOuter) : "" } : { ...blankMedicine(), name: initialName.slice(0, 200) });
     setMedicineOpen(true);
@@ -311,6 +334,22 @@ function PharmacyWorkspace({ locationId, locations, onLocationChange, locationEr
     if (medicine.unitDefinition) { setReceiptTarget(medicine); return; }
     if (pendingStockReceipt) { toast({ title: "Resolve the pending stock receipt before receiving more stock.", variant: "warning" }); return; }
     setBatchTarget(medicine); setBatchError(""); setBatchForm({ ...blankBatch(), purchaseCost: !canViewCost || medicine.costPrice === undefined ? "" : String(medicine.costPrice), sellingPrice: String(medicine.price), mrp: String(medicine.price) });
+  }
+  async function editCounterProduct(id: string) {
+    if (!canCatalog || !locationId) return;
+    const request = beginStockLookup();
+    try {
+      const { items } = await readMedicinePage(locationId, request.signal, { medicineIds: [id] });
+      if (!request.isCurrent() || !alive.current || authScopeKey(useAuthStore.getState().user) !== scope) return;
+      const medicine = items.find(item => item.id === id && item.locationId === locationId);
+      if (!medicine) throw new Error("The product is no longer available at this branch.");
+      openMedicine(medicine);
+      setMedicineTab(!medicine.unitDefinition ? "units" : "stock");
+    } catch (error) {
+      if (request.isCurrent() && alive.current && authScopeKey(useAuthStore.getState().user) === scope) {
+        toast({ title: "Could not open product", description: message(error, "Refresh the catalogue and try again."), variant: "error" });
+      }
+    }
   }
   function saveMedicine(event: React.FormEvent) {
     event.preventDefault();
@@ -373,9 +412,9 @@ function PharmacyWorkspace({ locationId, locations, onLocationChange, locationEr
       : undefined;
     setErrors(next);
     if (Object.keys(next).length) { setMedicineTab(next.name || next.genericName || next.batchNumber || next.expiryDate ? "medicine" : next.unitsPerPack || next.barcodes || next.hsnCode || next.gstRate ? "units" : "stock"); return; }
-    const payload = { name: medicineForm.name.trim(), genericName: medicineForm.genericName.trim(), ...(medicineForm.batchNumber ? { batchNumber: medicineForm.batchNumber.trim() } : {}), ...(medicineForm.expiryDate ? { expiryDate: medicineForm.expiryDate } : {}),
+    const payload = { name: medicineForm.name.trim(), genericName: medicineForm.genericName.trim(), ...(medicineForm.composition.trim() ? { composition: medicineForm.composition.trim() } : {}), ...(medicineForm.batchNumber ? { batchNumber: medicineForm.batchNumber.trim() } : {}), ...(medicineForm.expiryDate ? { expiryDate: medicineForm.expiryDate } : {}),
       stockQuantity: quantity, ...(canViewCost && medicineForm.costPrice.trim() ? { costPrice: cost } : {}), price: retail, ...(wholesalePricing ? { wholesalePricing } : {}), locationId: editingMedicine?.locationId || locationId,
-      manufacturer: medicineForm.manufacturer.trim(), strength: medicineForm.strength.trim(), rackLocation: medicineForm.rackLocation.trim(), category: medicineForm.category, scheduleType: medicineForm.scheduleType, reorderLevel, barcodes,
+      manufacturer: medicineForm.manufacturer.trim(), ...(medicineForm.marketer.trim() ? { marketer: medicineForm.marketer.trim() } : {}), strength: medicineForm.strength.trim(), rackLocation: medicineForm.rackLocation.trim(), category: medicineForm.category, scheduleType: medicineForm.scheduleType, reorderLevel, barcodes,
       ...(hasSupply ? { billingSupply: { batchNumber: medicineForm.supplyBatch.trim(), expiry: { precision: medicineForm.supplyPrecision, value: medicineForm.supplyExpiry }, mrpPaise } } : {}),
       ...(medicineForm.hsnCode ? { hsnCode: medicineForm.hsnCode } : {}), ...(medicineForm.gstRate.trim() ? { gstRate: Number(medicineForm.gstRate) } : {}),
       ...(medicineForm.baseUnit ? { unitDefinition: { baseUnit: medicineForm.baseUnit, packUnit: medicineForm.packUnit, unitsPerPack, ...(medicineForm.outerPackUnit ? { outerPackUnit: medicineForm.outerPackUnit, packsPerOuter } : {}) }, ...(editingMedicine ? { expectedUnitVersion: editingMedicine.unitDefinition?.version ?? 0 } : {}) } : {}) };
@@ -500,9 +539,16 @@ function PharmacyWorkspace({ locationId, locations, onLocationChange, locationEr
     {showStockTools && canCreate && <Button size="sm" disabled={!locationId || !actionable || reading} onClick={() => openMedicine()}><Plus size={16} aria-hidden="true" />Add medicine</Button>}
     {showStockTools && canCreate && <Button size="sm" variant="outline" disabled={!locationId || !actionable || reading} onClick={() => setCatalogueOpen(true)}>Find in catalogue</Button>}
   </>;
-  const inventory = <PharmacyInventory medicines={filteredMedicines} billingOnly={capabilities?.inventoryMode === "billing_only"} search={search} filter={filter} barcodeFilter={barcodeFilter} reading={reading || query !== search.trim()} loaded={catalogLoaded} error={catalogError} total={catalogTotal} page={catalogPage} pages={catalogPages} busy={Boolean(busy)} actionable={actionable && Boolean(locationId)} onSearch={setSearch} onFilter={value => { setFilter(value); setCatalogPage(1); }} onBarcodeFilter={value => { setBarcodeFilter(value); setCatalogPage(1); }} onPage={setCatalogPage} onRetry={fetchData} actionsFor={stockActionItems} onCreate={canCreate ? () => openMedicine() : undefined} onFind={canCreate ? () => setCatalogueOpen(true) : undefined} onOpenStickers={locationId && medicines.length ? seeds => setStickerSeeds(seeds ?? medicines.slice(0, 15).map(item => ({ medicineId: item.id }))) : undefined} onImport={capabilities?.importKinds?.length ? () => setImportOpen(true) : undefined} importDisabled={!locationId}>
+  const setupPath = organizationWorkspaceUrl(user?.organization_id, "overview", locationId);
+  const inventory = <>{initialTab === "inventory" && !search.trim() && <PharmacyFirstProductSetup medicines={medicines} locationId={locationId}
+    billingOnly={capabilities?.inventoryMode === "billing_only"} canChange={actionable} readRevision={dataRevision} setupPath={setupPath}
+    onAdd={canCreate ? () => openMedicine() : undefined} onEdit={canCatalog ? openMedicine : undefined}
+    onReview={canReviewProducts ? medicine => setReviewTarget(medicine.id) : undefined}
+    onReceive={canReceive ? openBatch : undefined} />}
+    <PharmacyInventory medicines={filteredMedicines} billingOnly={capabilities?.inventoryMode === "billing_only"} search={search} filter={filter} barcodeFilter={barcodeFilter} reviewStatus={reviewStatus} reading={reading || query !== search.trim()} loaded={catalogLoaded} error={catalogError} total={catalogTotal} page={catalogPage} pages={catalogPages} busy={Boolean(busy)} actionable={actionable && Boolean(locationId)} onSearch={setSearch} onFilter={value => { setFilter(value); setCatalogPage(1); }} onBarcodeFilter={value => { setBarcodeFilter(value); setCatalogPage(1); }} onReviewStatus={value => { setReviewStatus(value); setCatalogPage(1); }} onPage={setCatalogPage} onRetry={fetchData} actionsFor={stockActionItems} onCreate={canCreate ? () => openMedicine() : undefined} onFind={canCreate ? () => setCatalogueOpen(true) : undefined} onOpenStickers={locationId && medicines.length ? seeds => setStickerSeeds(seeds ?? medicines.slice(0, 15).map(item => ({ medicineId: item.id }))) : undefined} onImport={capabilities?.importKinds?.length ? () => setImportOpen(true) : undefined} importDisabled={!locationId}
+      bulkReview={locationId && canReviewProducts ? { locationId, onReviewed: () => { setCounterCatalogueRevision(value => value + 1); void fetchData(); } } : undefined}>
     {catalogLoaded && medicines.length > 0 && <details className={styles.details} onToggle={event => setShowHealth(event.currentTarget.open)}><summary>Stock on this page</summary>{showHealth && <ChartContainer title="Stock on this page" description="This overview covers the current page; Alerts lists batch expiry dates." height={180}><DonutChart height={180} data={[{ name: "In stock", value: medicines.filter(m => !lowStock(m)).length, color: "var(--chart-2)" }, { name: "Low stock", value: medicines.filter(m => lowStock(m) && m.stockQuantity > 0).length, color: "var(--chart-3)" }, { name: "Out of stock", value: medicines.filter(m => m.stockQuantity === 0).length, color: "var(--danger)" }].filter(value => value.value > 0)} /></ChartContainer>}</details>}
-  </PharmacyInventory>;
+  </PharmacyInventory></>;
   const dispensing = !locationId ? <p className={styles.empty}>Choose a location to view and dispense prescriptions.</p> : <section className={styles.panel} aria-label="Pending prescriptions">
     <div className={`${styles.toolbar} ${styles.toolbarSingle}`}><Input type="search" aria-label="Search prescriptions" icon={<Search size={16} />} placeholder="Patient, phone, token or medicine" value={dispenseSearch} onChange={event => setDispenseSearch(event.target.value)} /></div>
     <Table<PendingPrescription> variant="flat" density="compact" fitContent searchable={false} showColumnVisibility={false} keyField="encounterId" loading={reading && !pendingLoaded} error={pendingError} onRetry={fetchData} data={filteredPending} pagination={filteredPending.length > 10} columns={[
@@ -515,6 +561,9 @@ function PharmacyWorkspace({ locationId, locations, onLocationChange, locationEr
 
   if (locationId && !capabilities && !capabilityError) return <PharmacySkeleton counter={user?.workspaceProfile === "pharmacy" || counterOnly} />;
   return <div className={styles.workspace} data-counter-layout={compactCounter || undefined}>
+    {initialTab === "counter" && <div className="flex items-center justify-between gap-3 px-3 py-2 text-sm text-text-secondary">
+      <span>{selectedLocation?.name}</span><Link className="min-h-11 content-center font-medium text-accent underline" href={setupPath}>Check setup progress</Link>
+    </div>}
     {suppressGlobalHeading ? <h1 className="sr-only">{compactCounter || counterOnly ? "Counter sales" : "Pharmacy"}</h1> : <div className={styles.workspaceHeading}>
     <header className={styles.header}>
       <div><h1>{counterOnly ? "Counter sales" : "Pharmacy"}</h1><p>{counterOnly ? "Create bills, collect payments and manage your cash drawer" : "Sales, inventory and branch records"}</p></div>
@@ -562,7 +611,7 @@ function PharmacyWorkspace({ locationId, locations, onLocationChange, locationEr
         { label: "Refresh alerts", disabled: reading || Boolean(busy), onClick: () => { void fetchData(); } },
       ]} /></div></> : undefined} locationId={locationId} medicines={medicines} canManage={canReceive && actionable} onOpenAddBatch={openBatch} refreshKey={dataRevision} onShortbook={capabilities?.actions.managePurchases ? medicine => { if (medicine.unitDefinition) { setShortbookProduct({ ...medicine, unitDefinition: medicine.unitDefinition }); setActiveTab("purchases"); } } : undefined} onSupplierReturn={capabilities?.actions.viewPurchases && capabilities.actions.processReturn ? source => { setSupplierReturnTarget(source); setActiveTab("finance"); } : undefined} /> },
       { id: "purchases", label: "Purchases", content: <PharmacyPurchases capabilities={capabilities} initialShortbookProduct={shortbookProduct} locationId={locationId} canViewCost={Boolean(capabilities?.actions.viewCost)} canManage={Boolean(capabilities?.actions.managePurchases)} canReceive={Boolean(capabilities?.actions.receiveStock)} onCreateProduct={canCreate ? (name, onSaved) => openMedicine(undefined, name, onSaved) : undefined} /> },
-      { id: "counter", label: "Counter sale", content: <PharmacyCounter onViewHistory={capabilities?.actions.viewSales ? () => setActiveTab("sales") : undefined} toolbarContext={suppressGlobalHeading && locations.length > 1 ? locationContext : undefined} toolbarActions={suppressGlobalHeading ? refreshAction : undefined} initialPickup={pickupDraft} onPickupConsumed={consumePickupDraft} onPickupPrepared={() => { setPickupDraft(null); setActiveTab("pickups"); }} compact={user?.workspaceProfile === "pharmacy" || counterOnly} locationId={locationId} inventoryMode={capabilities?.inventoryMode || "tracked"} canCollect={Boolean(capabilities?.actions.collect)} canOpenTill={Boolean(capabilities?.actions.openTill)} canManageCatalog={canCatalog} canReceiveStock={canReceive} canReviewProducts={canReviewProducts} onCreateLocal={canCatalog ? name => openMedicine(undefined, name) : undefined} catalogueEditorOpen={medicineOpen} catalogueRevision={counterCatalogueRevision} onProductReviewed={() => { void fetchData(); }} /> },
+      { id: "counter", label: "Counter sale", content: <PharmacyCounter onViewHistory={capabilities?.actions.viewSales ? () => setActiveTab("sales") : undefined} toolbarContext={suppressGlobalHeading && locations.length > 1 ? locationContext : undefined} toolbarActions={suppressGlobalHeading ? refreshAction : undefined} initialPickup={pickupDraft} onPickupConsumed={consumePickupDraft} onPickupPrepared={() => { setPickupDraft(null); setActiveTab("pickups"); }} compact={user?.workspaceProfile === "pharmacy" || counterOnly} locationId={locationId} inventoryMode={capabilities?.inventoryMode || "tracked"} canCollect={Boolean(capabilities?.actions.collect)} canOpenTill={Boolean(capabilities?.actions.openTill)} canViewCost={Boolean(capabilities?.actions.viewCost)} canManageCatalog={canCatalog} canReceiveStock={canReceive} canReviewProducts={canReviewProducts} onCreateLocal={canCatalog ? name => openMedicine(undefined, name) : undefined} onEditProduct={canCatalog ? id => { void editCounterProduct(id); } : undefined} catalogueEditorOpen={medicineOpen} catalogueRevision={counterCatalogueRevision} onProductReviewed={() => { void fetchData(); }} /> },
       { id: "returns", label: "Returns", content: <PharmacyReturns initialInvoiceId={returnInvoice || undefined} locationId={locationId} canProcess={Boolean(capabilities?.actions.processReturn)} canApprove={Boolean(capabilities?.actions.approveReturn)} /> },
       { id: "daily", label: "Daily overview", content: <PharmacyDailyOverview locationId={locationId} canViewStock={Boolean(capabilities?.actions.viewStock && capabilities?.inventoryMode !== "billing_only")} canViewDrawer={Boolean(capabilities?.actions.viewTill)} onStock={() => setActiveTab("alerts")} onDrawer={() => setActiveTab("till")} onReport={(kind, date) => { setReportSeed({ kind, date }); setActiveTab("reports"); }} /> },
       { id: "reports", label: "Reports & exports", content: <PharmacyReports locationId={locationId} initial={reportSeed} /> },
@@ -582,10 +631,10 @@ function PharmacyWorkspace({ locationId, locations, onLocationChange, locationEr
         <Tabs variant="pills" activeTab={medicineTab} onChange={setMedicineTab} scrollActiveIntoView={false} tabs={[{ id: "medicine", label: "Medicine" }, { id: "stock", label: "Stock & pricing" }, { id: "units", label: "Units & codes" }]} />
         <fieldset disabled={Boolean(busy)} className={styles.form} hidden={medicineTab !== "medicine"}>
           <Input label="Medicine name *" value={medicineForm.name} onChange={event => setMedicineForm({ ...medicineForm, name: event.target.value })} error={errors.name} autoComplete="off" required />
-          <Input label="Generic composition *" value={medicineForm.genericName} onChange={event => setMedicineForm({ ...medicineForm, genericName: event.target.value })} error={errors.genericName} required />
-          <div className={styles.fieldGrid}><Input label="Strength" maxLength={80} value={medicineForm.strength} onChange={event => setMedicineForm({ ...medicineForm, strength: event.target.value })} /><Input label="Manufacturer" maxLength={200} value={medicineForm.manufacturer} onChange={event => setMedicineForm({ ...medicineForm, manufacturer: event.target.value })} /></div>
+          <div className={styles.fieldGrid}><Input label="Generic composition *" value={medicineForm.genericName} onChange={event => setMedicineForm({ ...medicineForm, genericName: event.target.value })} error={errors.genericName} required /><Input label="Exact composition (optional)" maxLength={500} value={medicineForm.composition} onChange={event => setMedicineForm({ ...medicineForm, composition: event.target.value })} /></div>
+          <div className={styles.fieldGrid}><Input label="Strength" maxLength={80} value={medicineForm.strength} onChange={event => setMedicineForm({ ...medicineForm, strength: event.target.value })} /><Input label="Manufacturer" maxLength={200} value={medicineForm.manufacturer} onChange={event => setMedicineForm({ ...medicineForm, manufacturer: event.target.value })} /><Input label="Marketer (optional)" maxLength={200} value={medicineForm.marketer} onChange={event => setMedicineForm({ ...medicineForm, marketer: event.target.value })} /></div>
           <div className={styles.fieldGrid}><Select label="Dosage form" value={medicineForm.category} onChange={event => setMedicineForm({ ...medicineForm, category: event.target.value })} options={medicineForms.map(value => ({ value, label: value }))} />
-            <Select label="Sale restrictions" value={medicineForm.scheduleType} disabled={Boolean(editingMedicine)} onChange={event => setMedicineForm({ ...medicineForm, scheduleType: event.target.value })} options={["general", "schedule_h", "schedule_h1", "schedule_x", "narcotic"].map(value => ({ value, label: value.replaceAll("_", " ") }))} /></div>
+            <Select label="Sale restrictions" value={medicineForm.scheduleType} disabled={Boolean(editingMedicine)} onChange={event => setMedicineForm({ ...medicineForm, scheduleType: event.target.value })} options={["general", "otc", "schedule_g", "schedule_h", "schedule_h1", "schedule_x", "narcotic"].map(value => ({ value, label: value.replaceAll("_", " ") }))} /></div>
           <p className={styles.meta}>Restricted supply needs separate classification and professional review. Existing sale restrictions are changed through that review.</p>
           {editingMedicine && (medicineForm.batchNumber || medicineForm.expiryDate) && <div className={styles.fieldGrid}><Input label="Catalog batch" value={medicineForm.batchNumber} readOnly /><Input label="Catalog expiry" value={medicineForm.expiryDate} readOnly /></div>}
         </fieldset>
@@ -741,9 +790,15 @@ function PharmacyWorkspace({ locationId, locations, onLocationChange, locationEr
             <Input containerClassName="min-w-0 flex-1" label="Barcode aliases" placeholder="Separate aliases with commas; keep leading zeros" value={medicineForm.barcodes} onChange={event => setMedicineForm({ ...medicineForm, barcodes: event.target.value })} error={errors.barcodes} />
             <Button type="button" size="sm" variant="outline" aria-label="Scan barcode into medicine" onClick={() => setMedicineScanOpen(true)} icon={<Camera size={15} aria-hidden="true" />}>Scan</Button>
             <Button type="button" size="sm" variant="outline" onClick={() => {
-              const generated = `EKV${String(Math.floor(10_000_000 + Math.random() * 89_999_999))}`;
-              const existing = medicineForm.barcodes.split(",").map(item => item.trim()).filter(Boolean);
-              if (!existing.includes(generated)) setMedicineForm({ ...medicineForm, barcodes: [...existing, generated].join(", ") });
+              void api.post("/pharmacy/barcodes/assign", { locationId: editingMedicine?.locationId || locationId, mode: "suggest" })
+                .then(res => {
+                  const generated = res.data?.data?.barcode;
+                  if (typeof generated === "string" && generated.trim()) {
+                    const existing = medicineForm.barcodes.split(",").map(item => item.trim()).filter(Boolean);
+                    if (!existing.includes(generated.trim())) setMedicineForm(prev => ({ ...prev, barcodes: [...existing, generated.trim()].join(", ") }));
+                  }
+                })
+                .catch(err => toast({ title: "Barcode could not be allocated", description: message(err, "Try again or enter a code manually."), variant: "error" }));
             }} icon={<Sparkles size={15} aria-hidden="true" />}>Generate</Button>
           </div>
           <div className={styles.fieldGrid}><Input label="HSN code" value={medicineForm.hsnCode} error={errors.hsnCode} readOnly={Boolean(editingMedicine)} onChange={event => setMedicineForm({ ...medicineForm, hsnCode: event.target.value })} />

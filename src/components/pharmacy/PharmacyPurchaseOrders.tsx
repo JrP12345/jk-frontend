@@ -29,6 +29,7 @@ import { parseReceiptPaise } from "@/lib/pharmacyStockReceipts";
 import api from "@/lib/api";
 import { money } from "./pharmacyWorkspace";
 import { PharmacyPackQuantity } from "./PharmacyPackQuantity";
+import { PharmacyCatalogueDiscovery } from "./PharmacyCatalogueDiscovery";
 import { PharmacyPurchaseOrderDocument } from "./PharmacyPurchaseOrderDocument";
 import { PharmacySupplierCollaboration } from "./PharmacySupplierCollaboration";
 import { PharmacySupplierResponseFile } from "./PharmacySupplierResponseFile";
@@ -638,6 +639,7 @@ function OrderForm({
   const [productSearch, setProductSearch] = useState("");
   const [supplierId, setSupplierId] = useState(order?.supplierId || "");
   const [productId, setProductId] = useState("");
+  const [discoveryOpen, setDiscoveryOpen] = useState(false);
   const [selectedSupplier, setSelectedSupplier] = useState<PharmacyParty | null>(null);
   const [error, setError] = useState("");
   const [lines, setLines] = useState<FormLine[]>(
@@ -837,6 +839,13 @@ function OrderForm({
                 >
                   Add order product
                 </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setDiscoveryOpen(true)}
+                >
+                  Find in shared catalogue
+                </Button>
               </div>
               {(products.error || products.next) && (
                 <div className="flex flex-wrap items-center gap-2">
@@ -903,6 +912,20 @@ function OrderForm({
           </fieldset>
         </form>
       </div>
+      {discoveryOpen && (
+        <PharmacyCatalogueDiscovery
+          locationId={locationId}
+          initialSearch={productSearch}
+          onClose={() => setDiscoveryOpen(false)}
+          onAdded={added => {
+            setDiscoveryOpen(false);
+            if (!lines.some(line => line.product.id === added.id)) {
+              setLines(previous => [...previous, { product: added, lineId: crypto.randomUUID(), packs: "1", loose: "0" }]);
+            }
+            setProductId("");
+          }}
+        />
+      )}
     </Modal>
   );
 }

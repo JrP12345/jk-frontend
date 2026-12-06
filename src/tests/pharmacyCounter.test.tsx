@@ -35,6 +35,19 @@ function clearFilters() {
   fireEvent.click(screen.getByRole("button", { name: "Product filters" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "Clear filters" }));
 }
+it("shows billing-only product blockers before adding an item to a bill", async () => {
+  const get = api.get.getMockImplementation()!;
+  api.get.mockImplementation((url, config) => url.includes("/sales/products?")
+    ? response({ items: [{ ...product, counterSetupBlockers: ["tax_review", "billing_supply"] }], nextCursor: null })
+    : get(url, config));
+  const onEditProduct = vi.fn();
+  render(<ToastProvider><PharmacyCounter locationId="branch" inventoryMode="billing_only" canCollect={false} canManageCatalog onEditProduct={onEditProduct} /></ToastProvider>);
+  expect(await screen.findByText("HSN, document unit and GST review")).toBeVisible();
+  expect(screen.getByText("Billing batch, expiry and MRP")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Add Ordinary product" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Edit product details" }));
+  expect(onEditProduct).toHaveBeenCalledWith(product.id);
+});
 it("confirms an added product briefly without changing the product card or bill", async () => {
   mount(false);
   const productButton = await screen.findByRole("button", { name: "Add Ordinary product" });

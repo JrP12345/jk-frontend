@@ -60,24 +60,35 @@ function CatalogueSession({ locationId, inventoryMode = "tracked", initialSearch
   return <Modal fitContent open presentation="sheet" onClose={onClose} busy={busy} title="Find in product catalogue" size="lg" bodyClassName={styles.dialog}>
     <div className="space-y-3">
       <p className="text-xs leading-relaxed text-text-secondary">Choose the exact brand, composition, strength, manufacturer and pack. Adding creates an empty branch product; prices, stock, batches and sale approvals are separate.</p>
-      {error && <Alert variant="error" title="Catalogue needs attention" action={<Button size="sm" variant="outline" disabled={busy} onClick={() => { setSelected(null); setConfirmed(false); setLoading(true); setAttempt(value => value + 1); }}>Retry search</Button>}>{error}</Alert>}
+      {error && (
+        <Alert
+          variant="error"
+          title="Catalogue needs attention"
+          action={!selected ? <Button size="sm" variant="outline" disabled={busy} onClick={() => { setError(""); setLoading(true); setAttempt(value => value + 1); }}>Retry search</Button> : undefined}
+        >
+          {error}
+        </Alert>
+      )}
       {!selected ? <div className="space-y-3">
         <Input size="sm" label="Search brand, generic, salt, manufacturer or barcode" value={search} maxLength={100} onChange={event => { beginRead(); setLoading(true); setPage(null); setCursor(undefined); setSearch(event.target.value); }} />
         {loading ? <div role="status" className="flex items-center gap-2 py-4 text-xs text-text-secondary"><Spinner size="sm" /><span>Searching catalogue…</span></div> : page?.items.length ? <ul className="space-y-2">{page.items.map(item => <li key={item.id} className={styles.card}>
-          <div className={styles.identity}><strong>{item.name}</strong><small>{[item.genericName || item.composition, item.strength, item.dosageForm, item.manufacturer, item.packSize].filter(Boolean).join(" · ")}</small>{item.supplierName && <small>Source supplier: {item.supplierName}</small>}<small>{item.provider} · {item.sourceId} · {item.release}</small></div>
+          <div className={styles.identity}><strong>{item.name}</strong><small>{[item.genericName || item.composition, item.strength, item.dosageForm, item.manufacturer, item.marketer ? `Mkt: ${item.marketer}` : "", item.packSize].filter(Boolean).join(" · ")}</small>{item.supplierName && <small>Source supplier: {item.supplierName}</small>}<small>{item.provider} · {item.sourceId} · {item.release}{item.sourceUpdatedOn ? ` · Updated ${item.sourceUpdatedOn.slice(0, 10)}` : ""}</small></div>
           <Button size="sm" variant="outline" onClick={() => { setSelected(item); setConfirmed(false); setError(""); }}>{item.alreadyAdded ? "Use branch product" : "Review & add"}</Button>
         </li>)}</ul> : !error && <p className="py-3 text-xs text-text-secondary">{page?.ready === false ? "No authorised reference dataset is loaded for this branch." : "No matching shared products."} You can create a local product or import your own product list now. External catalogue approval is not needed for your own products.</p>}
         <div className={styles.actions}>{cursor && <Button variant="outline" size="sm" onClick={() => { setLoading(true); setCursor(undefined); }}>First page</Button>}{page?.nextCursor && <Button variant="outline" size="sm" disabled={loading} onClick={() => { setLoading(true); setCursor(page.nextCursor!); }}>More products</Button>}
           {onCreateLocal && <Button size="sm" variant="outline" onClick={onCreateLocal}>Create local medicine instead</Button>}
           {onImportLocal && <Button size="sm" variant="outline" onClick={onImportLocal}>Import my product list</Button>}</div>
         <p className="text-xs text-text-secondary">{page?.sourceNotice || "Sources require verified commercial-use permission before products can be loaded."}</p>
+        {page?.sourceAttribution && <p className="text-[11px] text-text-secondary">{page.sourceAttribution}</p>}
       </div> : <form id={formId} onSubmit={add} className="space-y-3"><fieldset disabled={busy} className="space-y-3">
         <div className="space-y-1 rounded-xl border border-border/70 bg-surface-alt/40 p-3 text-xs">
           <strong className="text-sm font-semibold text-text">{selected.name}</strong>
-          <p className="text-text-secondary">{[selected.genericName || selected.composition, selected.strength, selected.manufacturer, selected.dosageForm, selected.packSize].filter(Boolean).join(" · ")}</p>
+          <p className="text-text-secondary">{[selected.genericName || selected.composition, selected.strength, selected.manufacturer, selected.marketer ? `Mkt: ${selected.marketer}` : "", selected.dosageForm, selected.packSize].filter(Boolean).join(" · ")}</p>
+          {selected.composition && selected.genericName && selected.composition !== selected.genericName && <p className="text-text-secondary">Composition: {selected.composition}</p>}
           {selected.supplierName && <p className="text-text-secondary">Source supplier: {selected.supplierName}. Confirm the actual manufacturer from the pack or purchase record.</p>}
           {selected.provider === "cdci" && <p className="text-text-secondary">CDCI is a medicine reference. Confirm the physical pack and units below; this source supplies no verified pack conversion, barcode, price or stock.</p>}
-          <p className="text-[11px] text-text-secondary">Source: {selected.provider} · {selected.sourceId} · {selected.release}</p>
+          <p className="text-[11px] text-text-secondary">Source: {selected.provider} · {selected.sourceId} · {selected.release}{selected.sourceUpdatedOn ? ` · Updated ${selected.sourceUpdatedOn.slice(0, 10)}` : ""}</p>
+          {selected.sourceIds?.product && <p className="text-[11px] text-text-secondary">Source refs: product {selected.sourceIds.product}{selected.sourceIds.generic ? ` · generic ${selected.sourceIds.generic}` : ""}</p>}
         </div>
         {selected.alreadyAdded ? <p className="text-xs text-text-secondary">This reference is already linked. {selected.linkedUnit && <>Existing pack: 1 {selected.linkedUnit.packUnit} = {selected.linkedUnit.unitsPerPack} {selected.linkedUnit.baseUnit}. </>}Continuing uses the existing branch product and retains its prices and units.</p> : <>
           {!selected.genericName && !selected.composition && <Input size="sm" label="Actual generic / formulation" required maxLength={500} value={form.genericName} onChange={event => change("genericName", event.target.value)} />}

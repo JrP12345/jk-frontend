@@ -8,6 +8,7 @@ import { useLatestRead } from "@/hooks/useLatestRead";
 import { authScopeKey } from "@/lib/authScope";
 import { useAuthStore } from "@/store/authStore";
 import { createPharmacyLocalClient } from "@/lib/pharmacyDrafts";
+import { apiErrorMessage } from "@/lib/apiError";
 import { orderError, type PurchaseOrder } from "@/lib/pharmacyPurchaseOrders";
 import {
   downloadSupplierDocument,
@@ -380,16 +381,38 @@ function CollaborationSession({
                   )}
 
                   <div className="space-y-1.5 border-t border-border/60 pt-3">
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      disabled={!confirmed || !data.access?.active || !data.emailAvailable}
-                      onClick={() => {
-                        void send("supplier-email", { expectedRevision: data.revision, confirmed: true });
-                      }}
-                    >
-                      Email link to current supplier address
-                    </Button>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={!confirmed || !data.access?.active || !data.emailAvailable}
+                        onClick={() => {
+                          void send("supplier-email", { expectedRevision: data.revision, confirmed: true });
+                        }}
+                      >
+                        Email link to current supplier address
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={!confirmed}
+                        onClick={() => {
+                          void (async () => {
+                            try {
+                              const { sendPurchaseOrderWhatsApp } = await import("@/lib/pharmacyWhatsapp");
+                              const queued = await sendPurchaseOrderWhatsApp(
+                                order.id,
+                                { locationId: order.locationId, expectedRevision: data.revision, confirmed: true, optInReference: "SUPPLIER-PORTAL" },
+                                `po_wa_${crypto.randomUUID()}`,
+                              );
+                              if (current()) setInfo(`Queued WhatsApp PO (${queued.reference || order.reference}).`);
+                            } catch (err) {
+                              if (current()) setError(apiErrorMessage(err, "Supplier WhatsApp share could not be queued."));
+                            }
+                          })();
+                        }}
+                      >
+                        Send PO via WhatsApp
+                      </Button>
                     {!data.emailAvailable && (
                       <p className="text-[11px] text-text-secondary">
                         Email delivery needs server SMTP configuration, a public HTTPS APP_URL and the existing outbound worker. Use the

@@ -1,5 +1,5 @@
 import api from "./api";
-import type { WholesaleEinvoiceState } from "./pharmacyWholesaleCompliance";
+import type { WholesaleDispatchDetails, WholesaleEinvoiceState, WholesaleEwayBillState } from "./pharmacyWholesaleCompliance";
 export type FinanceKind =
   | "supplier_return"
   | "supplier_credit"
@@ -46,7 +46,21 @@ export interface FinancialNoteSummary {
   referenceNumber?: string;
   eInvoice?: WholesaleEinvoiceState;
 }
-export interface SupplierStatement { supplierId: string; supplierName: string; locationId: string; currency: "INR"; purchases: SupplierObligation[]; openingBalances: SupplierObligation[]; returns: Array<{ id: string; purchaseId?: string; returnKind?: string; circularMode?: string; circularDocumentNumber?: string; expectedCreditPaise: number; confirmedCreditPaise: number }>; financialNotes?: FinancialNoteSummary[]; totals: Record<string, number> }
+export interface SupplierReturnRow {
+  id: string;
+  purchaseId?: string;
+  returnKind?: string;
+  circularMode?: string;
+  circularDocumentNumber?: string;
+  expectedCreditPaise: number;
+  confirmedCreditPaise: number;
+  compliance?: {
+    documentNumber: string;
+    eWayBill?: WholesaleEwayBillState;
+    dispatch?: WholesaleDispatchDetails;
+  };
+}
+export interface SupplierStatement { supplierId: string; supplierName: string; locationId: string; currency: "INR"; purchases: SupplierObligation[]; openingBalances: SupplierObligation[]; returns: SupplierReturnRow[]; financialNotes?: FinancialNoteSummary[]; totals: Record<string, number> }
 export interface CustomerLedgerCreditSummary {
   limitPaise: number | null;
   termsDays: number | null;
@@ -116,8 +130,10 @@ export interface CustomerStatement {
     sourceInvoiceNumber: string;
     issuedAt: string;
     payablePaise: number;
-    allocatedPaise: number;
-    remainingAllocatablePaise: number;
+    allocatedPaise?: number;
+    allocatedOutPaise?: number;
+    remainingAllocatablePaise?: number;
+    availableToAllocatePaise?: number;
     sourceRefundPayablePaise: number;
     taxAdjustment: string;
     reason?: string;
@@ -133,7 +149,8 @@ export interface CustomerStatement {
     bounceReason?: string;
     clearanceReference?: string;
     recordedAt: string;
-    allocations: Array<{ invoiceId: string; invoiceNumber: string; amountPaise: number }>;
+    intendedAllocations?: Array<{ invoiceId: string; invoiceNumber?: string; amountPaise: number }>;
+    allocations?: Array<{ invoiceId: string; invoiceNumber?: string; amountPaise: number }>;
   }>;
   pendingPdcs?: Array<{
     eventId: string;
@@ -144,7 +161,8 @@ export interface CustomerStatement {
     unallocatedAmountPaise: number;
     status: "pending_clearance";
     recordedAt: string;
-    allocations: Array<{ invoiceId: string; invoiceNumber: string; amountPaise: number }>;
+    intendedAllocations?: Array<{ invoiceId: string; invoiceNumber?: string; amountPaise: number }>;
+    allocations?: Array<{ invoiceId: string; invoiceNumber?: string; amountPaise: number }>;
   }>;
   paymentHistory?: Array<{
     id: string;
@@ -180,6 +198,7 @@ export interface CustomerStatement {
     periodBilledPaise: number;
     periodCollectedPaise: number;
     periodCreditedPaise: number;
+    periodRefundedPaise?: number;
     closingDuePaise: number;
   };
   openChallans?: Array<{

@@ -21,6 +21,7 @@ export interface WholesaleEinvoiceState {
     | "failed"
     | "cancelled";
   providerMode?: "blocked" | "manual_portal" | "gsp_api";
+  gatewayEnvironment?: "sandbox" | "production";
   docType?: "INV" | "CRN" | "DBN";
   irn?: string;
   ackNo?: string;
@@ -36,14 +37,21 @@ export interface WholesaleEinvoiceState {
   cancelReasonCode?: string;
   cancelRemarks?: string;
   cancelledAt?: string;
+  returnEwbApplicable?: boolean;
+  returnEwbMandatoryReason?: string;
+  returnEwbMode?: "none" | "buyer_ewb" | "seller_ewb" | "manual_portal";
+  returnEwbNo?: string;
 }
+
+export type EwbTargetKind = "invoice" | "challan" | "purchase_return";
 
 export interface WholesaleEwayBillState {
   applicable: boolean;
   mandatoryReason?: string;
   thresholdPaise?: number;
-  status: "not_applicable" | "pending" | "part_b_pending" | "generated" | "failed" | "cancelled";
+  status: "not_applicable" | "pending" | "reconciliation_required" | "part_b_pending" | "generated" | "failed" | "cancelled";
   providerMode?: "none" | "irp_integrated" | "gsp_api" | "manual_portal";
+  gatewayEnvironment?: "sandbox" | "production";
   ewbNo?: string;
   ewbDate?: string;
   validUntil?: string;
@@ -55,6 +63,12 @@ export interface WholesaleEwayBillState {
   vehicleNo?: string;
   vehicleType?: "regular" | "over_dimensional";
   distanceKm?: number;
+  coveredByChallanNumber?: string;
+  coveredByChallanEwbNo?: string;
+  outcomeUncertain?: boolean;
+  retryCount?: number;
+  extensionCount?: number;
+  lastExtendedAt?: string;
   errorMessage?: string;
 }
 
@@ -125,8 +139,21 @@ export interface WholesaleDeliveryChallan {
   convertedInvoiceId?: string;
   convertedInvoiceNumber?: string;
   convertedAt?: string;
+  conversions?: Array<{
+    invoiceId: string;
+    invoiceNumber: string;
+    convertedAt: string;
+    totalPaise: number;
+    units: number;
+  }>;
   returnedAt?: string;
   returnReason?: string;
+  partialReturns?: Array<{
+    returnedAt: string;
+    reason: string;
+    units: number;
+    returnEwbNo?: string;
+  }>;
 }
 
 export interface DispatchUpdatePayload {
@@ -208,26 +235,48 @@ export async function cancelEinvoiceIrn(invoiceId: string, payload: { locationId
   return res.data?.data as { invoiceId: string; eInvoice: WholesaleEinvoiceState };
 }
 
-export async function fetchEwbJson(targetKind: "invoice" | "challan", id: string, locationId: string) {
-  const segment = targetKind === "invoice" ? "invoices" : "challans";
-  const res = await api.get(`/pharmacy/wholesale/${segment}/${encodeURIComponent(id)}/e-way-bill/json?locationId=${encodeURIComponent(locationId)}`);
+function ewbBaseUrl(targetKind: EwbTargetKind, id: string): string {
+  const encoded = encodeURIComponent(id);
+  if (targetKind === "purchase_return") return `/pharmacy/purchase-returns/${encoded}/e-way-bill`;
+  return `/pharmacy/wholesale/${targetKind === "invoice" ? "invoices" : "challans"}/${encoded}/e-way-bill`;
+}
+
+export async function fetchEwbJson(targetKind: EwbTargetKind, id: string, locationId: string) {
+  const res = await api.get(`${ewbBaseUrl(targetKind, id)}/json?locationId=${encodeURIComponent(locationId)}`);
   return res.data?.data as { filename: string; payload: Record<string, unknown> };
 }
 
-export async function generateEwayBill(targetKind: "invoice" | "challan", id: string, locationId: string, idempotencyKey = `ewb_${crypto.randomUUID()}`) {
-  const segment = targetKind === "invoice" ? "invoices" : "challans";
-  const res = await api.post(`/pharmacy/wholesale/${segment}/${encodeURIComponent(id)}/e-way-bill/generate`, { locationId }, { headers: { "Idempotency-Key": idempotencyKey } });
-  return res.data?.data as { targetId: string; eWayBill: WholesaleEwayBillState };
+export async function generateEwayBill(targetKind: EwbTargetKind, id: string, locationId: string, idempotencyKey = `ewb_${crypto.randomUUID()}`) {
+  const res = await api.post(`${ewbBaseUrl(targetKind, id)}/generate`, { locationId }, { headers: { "Idempotency-Key": idempotencyKey } });
+  return res.data?.data as { targetId: string; eWayBill: WholesaleEwayBillState; reconciled?: boolean };
+}
+
+export async function reconcileEwayBill(targetKind: EwbTargetKind, id: string, locationId: string) {
+  const res = await api.post(`${ewbBaseUrl(targetKind, id)}/reconcile`, { locationId });
+  return res.data?.data as { targetId: string; eWayBill: WholesaleEwayBillState; reconciled?: boolean };
 }
 
 export async function recordManualEwayBill(
-  targetKind: "invoice" | "challan",
+  targetKind: EwbTargetKind,
   id: string,
-  payload: { locationId: string; ewbNo: string; ewbDate: string; validUntil?: string; vehicleNo?: string; transportMode?: TransportMode; consignmentRef?: string; consignmentDate?: string; transporterId?: string },
+  payload: {
+    locationId: string;
+    ewbNo: string;
+    ewbDate: string;
+    validUntil?: string;
+    vehicleNo?: string;
+    vehicleType?: "regular" | "over_dimensional";
+    transportMode?: TransportMode;
+    consignmentRef?: string;
+    consignmentDate?: string;
+    transporterId?: string;
+    transporterName?: string;
+    distanceKm?: number;
+    reconcileWithProvider?: boolean;
+  },
 ) {
-  const segment = targetKind === "invoice" ? "invoices" : "challans";
-  const res = await api.post(`/pharmacy/wholesale/${segment}/${encodeURIComponent(id)}/e-way-bill/manual`, payload);
-  return res.data?.data as { targetId: string; eWayBill: WholesaleEwayBillState };
+  const res = await api.post(`${ewbBaseUrl(targetKind, id)}/manual`, payload);
+  return res.data?.data as { targetId: string; eWayBill: WholesaleEwayBillState; reconciled?: boolean };
 }
 
 export async function getCreditNoteCompliance(creditNoteId: string, locationId: string) {
@@ -324,19 +373,59 @@ export async function cancelFinancialNoteIrn(
 }
 
 export async function updateEwayBillPartB(
-  targetKind: "invoice" | "challan",
+  targetKind: EwbTargetKind,
   id: string,
-  payload: { locationId: string; transportMode: TransportMode; vehicleNo?: string; consignmentRef?: string; consignmentDate?: string; transporterId?: string; reasonRem?: string },
+  payload: {
+    locationId: string;
+    transportMode: TransportMode;
+    vehicleNo?: string;
+    vehicleType?: "regular" | "over_dimensional";
+    consignmentRef?: string;
+    consignmentDate?: string;
+    transporterId?: string;
+    transporterName?: string;
+    fromPlace?: string;
+    fromStateCode?: string;
+    reasonCode?: "1" | "2" | "3" | "4" | "5";
+    reasonRem?: string;
+  },
 ) {
-  const segment = targetKind === "invoice" ? "invoices" : "challans";
-  const res = await api.post(`/pharmacy/wholesale/${segment}/${encodeURIComponent(id)}/e-way-bill/part-b`, payload);
+  const res = await api.post(`${ewbBaseUrl(targetKind, id)}/part-b`, payload);
   return res.data?.data as { targetId: string; eWayBill: WholesaleEwayBillState; dispatch?: WholesaleDispatchDetails };
 }
 
-export async function cancelEwayBill(targetKind: "invoice" | "challan", id: string, payload: { locationId: string; cancelReasonCode: "1" | "2" | "3" | "4"; cancelRemarks: string; manualPortalConfirmed?: boolean }) {
-  const segment = targetKind === "invoice" ? "invoices" : "challans";
-  const res = await api.post(`/pharmacy/wholesale/${segment}/${encodeURIComponent(id)}/e-way-bill/cancel`, payload);
+export async function extendEwayBill(
+  targetKind: EwbTargetKind,
+  id: string,
+  payload: {
+    locationId: string;
+    transportMode: TransportMode;
+    vehicleNo?: string;
+    consignmentRef?: string;
+    consignmentDate?: string;
+    fromPlace: string;
+    fromStateCode: string;
+    remainingDistance: number;
+    extnRsnCode: "1" | "2" | "3" | "4" | "5";
+    extnRemarks: string;
+    transitType?: "R" | "W" | "O";
+    consignmentStatus?: "M" | "T";
+    validUntil?: string;
+    manualPortalConfirmed?: boolean;
+  },
+) {
+  const res = await api.post(`${ewbBaseUrl(targetKind, id)}/extend`, payload);
   return res.data?.data as { targetId: string; eWayBill: WholesaleEwayBillState };
+}
+
+export async function cancelEwayBill(targetKind: EwbTargetKind, id: string, payload: { locationId: string; cancelReasonCode: "1" | "2" | "3" | "4"; cancelRemarks: string; manualPortalConfirmed?: boolean }) {
+  const res = await api.post(`${ewbBaseUrl(targetKind, id)}/cancel`, payload);
+  return res.data?.data as { targetId: string; eWayBill: WholesaleEwayBillState };
+}
+
+export async function updatePurchaseReturnDispatch(purchaseReturnId: string, payload: DispatchUpdatePayload) {
+  const res = await api.put(`/pharmacy/purchase-returns/${encodeURIComponent(purchaseReturnId)}/dispatch`, payload);
+  return res.data?.data as { id: string; targetKind: string; dispatch: WholesaleDispatchDetails; eWayBill?: WholesaleEwayBillState };
 }
 
 export async function listDeliveryChallans(locationId: string, status?: string): Promise<{ items: WholesaleDeliveryChallan[]; nextCursor: string | null }> {
@@ -405,7 +494,7 @@ export async function convertChallanToInvoice(
 
 export async function returnDeliveryChallan(
   challanId: string,
-  payload: { locationId: string; expectedChallanRevision?: number; reason: string; lines?: Array<{ lineId: string; quantity: number }> },
+  payload: { locationId: string; expectedChallanRevision?: number; reason: string; returnEwbNo?: string; lines?: Array<{ lineId: string; quantity: number }> },
   idempotencyKey: string,
 ) {
   const res = await api.post(`/pharmacy/wholesale/challans/${encodeURIComponent(challanId)}/return`, payload, {
@@ -422,4 +511,244 @@ export async function fetchChallanPdfBlob(challanId: string, locationId: string)
   const disposition = String((res.headers as Record<string, unknown> | undefined)?.["content-disposition"] || "");
   const matched = disposition.match(/filename="([^"]+)"/);
   return { blob, fileName: matched?.[1] || "delivery-challan.pdf" };
+}
+
+export type ComplianceGatewayProviderType =
+  | "taxpro_gsp"
+  | "sandbox_co_in"
+  | "cleartax_compatible"
+  | "nic_irp_v1"
+  | "generic_gsp_rest";
+
+export type ProviderOperationKey =
+  | "testConnection"
+  | "generateIrn"
+  | "getIrnByDoc"
+  | "cancelIrn"
+  | "generateEwbByIrn"
+  | "getEwbByIrn"
+  | "generateEwbStandalone"
+  | "getEwbByDoc"
+  | "getEwayBill"
+  | "updateEwbPartB"
+  | "extendEwbValidity"
+  | "cancelEwb";
+
+export interface ComplianceGatewayConnectionTestSummary {
+  testedAt: string;
+  testedEnvironment: "sandbox" | "production";
+  ok: boolean;
+  latencyMs: number;
+  diagnosticCode?: string;
+  correlationId?: string;
+  endpointTested?: string;
+  message?: string;
+  operationsChecked?: string[];
+}
+
+export interface ComplianceGatewayState {
+  locationId: string;
+  configured: boolean;
+  providerType: ComplianceGatewayProviderType;
+  environment: "sandbox" | "production";
+  baseUrl: string;
+  ewbBaseUrl?: string;
+  irpPreference?: "auto" | "1" | "2";
+  gstin: string;
+  clientId: string;
+  username: string;
+  enabled: boolean;
+  revision: number;
+  lastVerifiedAt?: string | null;
+  lastAuthError?: string | null;
+  lastAuthFailedAt?: string | null;
+  authFailureCount?: number;
+  lastConnectionTest?: ComplianceGatewayConnectionTestSummary | null;
+}
+
+export interface ComplianceProviderCapability {
+  providerType: ComplianceGatewayProviderType;
+  displayName: string;
+  integrationRoute: "direct_irp" | "gsp_passthrough" | "gsp_saas_api" | "custom_rest_bridge";
+  recommendedFor: string;
+  authMechanism: string;
+  encryptionScheme: string;
+  staticIpRequiredByTenant: boolean;
+  turnoverEligibility: string;
+  pricingModel: string;
+  credentialMapping: {
+    clientIdLabel: string;
+    clientSecretLabel: string;
+    usernameLabel: string;
+    passwordLabel: string;
+    ewbBaseUrlSupported: boolean;
+    irpPreferenceSupported: boolean;
+  };
+  approvedHosts: { sandbox: string[]; production: string[] };
+  operations: Record<
+    ProviderOperationKey,
+    { supported: boolean; status: "verified" | "conditional" | "unsupported"; note?: string }
+  >;
+  caveats: string[];
+}
+
+export interface ComplianceGatewayCapabilitiesResponse {
+  providers: ComplianceProviderCapability[];
+  nicKeyConfig: {
+    sandboxKeySource: string;
+    productionKeySource: string;
+    sandboxConfigured: boolean;
+    productionConfigured: boolean;
+  };
+}
+
+export interface ComplianceCallLogItem {
+  id: string;
+  operation: string;
+  targetKind: string;
+  targetId: string | null;
+  documentNumber: string | null;
+  correlationId: string;
+  environment: "sandbox" | "production";
+  providerType: string;
+  httpMethod: string | null;
+  endpointHost: string | null;
+  endpointPath: string | null;
+  httpStatus: number | null;
+  outcome:
+    | "success"
+    | "duplicate_recovered"
+    | "reconciliation_required"
+    | "auth_failed"
+    | "rate_limited"
+    | "validation_failed"
+    | "upstream_error"
+    | "not_found";
+  errorCode: string | null;
+  remediationHint: string | null;
+  sanitizedMessage: string | null;
+  latencyMs: number | null;
+  tokenRefreshed: boolean;
+  createdAt: string;
+}
+
+export interface ComplianceGatewayStatusResponse {
+  locationId: string;
+  gateway: ComplianceGatewayState;
+  taxProfileSummary: {
+    configured: boolean;
+    registration: string | null;
+    gstin: string | null;
+    eInvoiceMode: string;
+    eWayBillMode: string;
+    eWayBillEnabled: boolean;
+    manualFallbackAlwaysAvailable: boolean;
+  };
+  session: {
+    active: boolean;
+    tokenExpiresAt?: string;
+    remainingSeconds?: number;
+    irpRouted?: string;
+  };
+  throttle: {
+    windowCount: number;
+    windowLimit: number;
+    windowSeconds: number;
+    consecutiveValidationErrors: number;
+    cooldownRemainingSeconds: number;
+    lastErrorCode?: string;
+    lastErrorAt?: string;
+  } | null;
+  httpMetrics: Record<string, { state?: string; failures?: number; successes?: number; totalRequests?: number }>;
+  nicKeySource: string;
+  capabilities: ComplianceProviderCapability;
+  queueSummary: {
+    einvoicePending: number;
+    einvoiceReconciliationRequired: number;
+    einvoiceFailed: number;
+    ewbReconciliationRequired: number;
+    ewbFailed: number;
+    outboxPending: number;
+    outboxDeadLetter: number;
+  };
+  readinessChecks: Array<{
+    key: string;
+    label: string;
+    ok: boolean;
+    advisoryOnly?: boolean;
+    note?: string;
+  }>;
+  recentCallLogs: ComplianceCallLogItem[];
+}
+
+export interface ComplianceGatewayConnectionTestResult {
+  testedAt: string;
+  testedEnvironment: "sandbox" | "production";
+  ok: boolean;
+  latencyMs: number;
+  correlationId: string;
+  endpointTested: string;
+  message: string;
+  operationsChecked: string[];
+  providerType: ComplianceGatewayProviderType;
+  tokenExpiresAt: string | null;
+  publicKeySource: string | null;
+  savedConfigUpdated: boolean;
+}
+
+export async function fetchComplianceGateway(locationId: string, signal?: AbortSignal) {
+  const res = await api.get(`/pharmacy/compliance-gateway?locationId=${encodeURIComponent(locationId)}`, { signal });
+  return res.data?.data as ComplianceGatewayState;
+}
+
+export async function saveComplianceGateway(payload: {
+  locationId: string;
+  expectedRevision: number;
+  providerType: ComplianceGatewayProviderType;
+  environment: "sandbox" | "production";
+  baseUrl: string;
+  ewbBaseUrl?: string;
+  irpPreference?: "auto" | "1" | "2";
+  gstin: string;
+  clientId: string;
+  username: string;
+  clientSecret?: string;
+  password?: string;
+  enabled: boolean;
+  confirmed: boolean;
+}) {
+  const res = await api.put("/pharmacy/compliance-gateway", payload);
+  return res.data?.data as ComplianceGatewayState;
+}
+
+export async function fetchComplianceGatewayCapabilities(locationId: string, signal?: AbortSignal) {
+  const res = await api.get(`/pharmacy/compliance-gateway/capabilities?locationId=${encodeURIComponent(locationId)}`, { signal });
+  return res.data?.data as ComplianceGatewayCapabilitiesResponse;
+}
+
+export async function fetchComplianceGatewayStatus(locationId: string, signal?: AbortSignal) {
+  const res = await api.get(`/pharmacy/compliance-gateway/status?locationId=${encodeURIComponent(locationId)}`, { signal });
+  return res.data?.data as ComplianceGatewayStatusResponse;
+}
+
+export async function testComplianceGatewayConnection(payload: {
+  locationId: string;
+  providerType?: ComplianceGatewayProviderType;
+  environment?: "sandbox" | "production";
+  baseUrl?: string;
+  ewbBaseUrl?: string;
+  irpPreference?: "auto" | "1" | "2";
+  gstin?: string;
+  clientId?: string;
+  username?: string;
+  clientSecret?: string;
+  password?: string;
+}) {
+  const res = await api.post("/pharmacy/compliance-gateway/test", payload);
+  return res.data?.data as ComplianceGatewayConnectionTestResult;
+}
+
+export async function resetComplianceGatewaySession(locationId: string) {
+  const res = await api.post("/pharmacy/compliance-gateway/reset-session", { locationId });
+  return res.data?.data as { locationId: string; reset: boolean; session: { active: boolean } };
 }

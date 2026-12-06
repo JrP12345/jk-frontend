@@ -64,7 +64,7 @@ it("requires actual payout evidence and allocates one supplier payment across a 
   expect(api.post.mock.calls[0][1]).toMatchObject({ amountPaise: 15000, paymentMethod: "bank", manualConfirmed: true, allocations: [{ purchaseId: "purchase", amountPaise: 10000, expectedSettlementRevision: 0 }, { openingBalanceId: "opening", amountPaise: 5000, expectedSettlementRevision: 0 }] }); expect(sessionStorage.getItem(sessionStorage.key(0)!)).not.toMatch(/amountPaise|referenceNumber|reviewReference|Actual/);
 });
 it("records actual supplier note evidence separately from an expected return credit", async () => {
-  mount(); await chooseSupplier(); change("Supplier financial action", "supplier_credit"); change("Actual supplier amount (INR)", "59"); change("Actual supplier document/payment reference", "ACTUAL-NOTE-001"); change("Actual supplier credit date", "2026-10-20"); change("Supplier settlement review reference", "Actual note review"); change("Allocate Return purchase-return (INR)", "59"); fireEvent.click(screen.getByRole("checkbox", { name: /verified this actual supplier credit note/ })); fireEvent.click(screen.getByRole("button", { name: "Record confirmed supplier credit" })); await screen.findByText("Supplier credit recorded"); expect(api.post.mock.calls[0][1]).toMatchObject({ paymentMethod: "none", sourceDate: "2026-10-20", allocations: [{ purchaseReturnId: "purchase-return", amountPaise: 5900, expectedSettlementRevision: 0 }] });
+  mount(); await chooseSupplier(); change("Supplier financial action", "supplier_credit"); change("Actual supplier amount (INR)", "59"); change("Actual supplier document/payment reference", "ACTUAL-NOTE-001"); change("Actual supplier credit date", "2026-10-20"); change("Supplier settlement review reference", "Actual note review"); change("Allocate Supplier Return -> BILL-001 (INR)", "59"); fireEvent.click(screen.getByRole("checkbox", { name: /verified this actual supplier credit note/ })); fireEvent.click(screen.getByRole("button", { name: "Record confirmed supplier credit" })); await screen.findByText("Supplier credit recorded"); expect(api.post.mock.calls[0][1]).toMatchObject({ paymentMethod: "none", sourceDate: "2026-10-20", allocations: [{ purchaseReturnId: "purchase-return", amountPaise: 5900, expectedSettlementRevision: 0 }] });
 });
 it("reviews source-receipt quantities and posts supplier goods return without a money event", async () => {
   mount(); await chooseSupplier(); change("Supplier financial action", "supplier_return"); fireEvent.click(screen.getByRole("button", { name: "Review supplier return BILL-001" })); await screen.findByRole("region", { name: "Supplier received return source" }); change("Supplier return quantity RECEIVED", "2"); change("Actual supplier return reason", "Actual goods returned"); change("Supplier return review/reference", "Actual supplier source review"); fireEvent.click(screen.getByRole("button", { name: "Review expected supplier credit" })); await screen.findByRole("region", { name: "Supplier return credit review" }); fireEvent.click(screen.getByRole("button", { name: "Confirm supplier goods return" })); await screen.findByText("Supplier return recorded"); expect(api.post.mock.calls[1][1]).toMatchObject({ expectedCreditPaise: 5900, lines: [{ receiptId: "receipt", receiptLineId: "receipt-line", quantity: 2, expectedStockRevision: 1 }] }); expect(api.post.mock.calls.some(([url]) => url.includes("/settlements/"))).toBe(false);
@@ -269,6 +269,58 @@ it("issues a financial-only Credit Note from the Customer Debit / Credit Notes t
   );
 });
 
+it("allocates unlinked supplier notes to a target bill and renders customer PDC intendedAllocations and credit note availableToAllocatePaise without crashing", async () => {
+  const prevGet = api.get.getMockImplementation()!;
+  api.get.mockImplementation(async (url: string) => {
+    if (url.includes("/customers/customer/statement?")) {
+      return response({
+        ...customer,
+        invoices: [{ invoiceId: "invoice-2", invoiceNumber: "W001/26-27/009", documentVersion: 4, totalPaise: 15000, paidPaise: 0, creditedPaise: 0, balancePaise: 15000, refundedPaise: 0, refundPayablePaise: 0, paymentRevision: 0 }],
+        creditNotes: [{ creditNoteId: "cn-unabs", creditNoteNumber: "CRN-001", sourceInvoiceId: "invoice", payablePaise: 6000, allocatedOutPaise: 1000, availableToAllocatePaise: 5000 }],
+        pendingPdcs: [{ eventId: "pdc-1", paymentMethod: "cheque", amountPaise: 4000, chequeDate: "2026-12-10", bankName: "HDFC", referenceNumber: "CHQ-771", status: "pending_clearance", intendedAllocations: [{ invoiceId: "invoice-2", invoiceNumber: "W001/26-27/009", amountPaise: 4000 }] }],
+        pdcs: [{ eventId: "pdc-1", paymentMethod: "cheque", amountPaise: 4000, chequeDate: "2026-12-10", bankName: "HDFC", referenceNumber: "CHQ-771", status: "pending_clearance", intendedAllocations: [{ invoiceId: "invoice-2", invoiceNumber: "W001/26-27/009", amountPaise: 4000 }] }],
+        periodSummary: { openingDuePaise: 0, periodInvoicedPaise: 15000, periodCollectedPaise: 0, periodCreditedPaise: 5000, periodRefundedPaise: 0, closingDuePaise: 10000 },
+        totals: { duePaise: 15000, refundPayablePaise: 0, refundedPaise: 0 },
+      });
+    }
+    if (url.includes("/suppliers/supplier/statement?")) {
+      return response({
+        ...supplier,
+        returns: [{ id: "unlinked-ret", circularDocumentNumber: "DC-EXP-99", expectedCreditPaise: 5000, confirmedCreditPaise: 0 }],
+        financialNotes: [{ id: "unlinked-fn", noteNumber: "FDN-SUP-01", noteKind: "credit_note", totalPaise: 3000, remainingClaimPaise: 3000, reason: "Scheme discount" }],
+      });
+    }
+    return prevGet(url);
+  });
+
+  const view = mount();
+  await chooseSupplier();
+  change("Supplier financial action", "supplier_credit");
+  change("Actual supplier amount (INR)", "30");
+  change("Actual supplier document/payment reference", "SUP-CR-99");
+  change("Actual supplier credit date", "2026-10-20");
+  change("Supplier settlement review reference", "Allocate unlinked scheme note");
+  change("Allocate Claim FDN-SUP-01 -> BILL-001 (INR)", "30");
+  fireEvent.click(screen.getByRole("checkbox", { name: /verified this actual supplier credit note/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Record confirmed supplier credit" }));
+  await screen.findByText("Supplier credit recorded");
+  expect(api.post.mock.calls.at(-1)?.[1]).toMatchObject({
+    allocations: [{ financialNoteId: "unlinked-fn", purchaseId: "purchase", amountPaise: 3000, expectedSettlementRevision: 0 }],
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Done with financial command" }));
+
+  fireEvent.click(screen.getByRole("tab", { name: "Customer dues & refunds" }));
+  fireEvent.click(screen.getByRole("button", { name: "Search customer statements" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Open customer statement Actual customer" }));
+  await screen.findByRole("region", { name: "Customer balance statement" });
+  fireEvent.click(screen.getByRole("tab", { name: /^Credit Notes/ }));
+  expect((await screen.findAllByText(/CRN-001/)).length).toBeGreaterThan(0);
+  fireEvent.click(screen.getByRole("tab", { name: /Post-Dated Cheques/ }));
+  await screen.findByText("Cheque CHQ-771");
+  expect(screen.getByText(/Against:/)).toBeInTheDocument();
+  view.unmount();
+});
+
 it("records route / salesman beat bulk collections from Customer dues & refunds", async () => {
   api.post.mockRejectedValueOnce(new Error("Connection lost after submission"));
   api.post.mockResolvedValueOnce(
@@ -320,4 +372,56 @@ it("records route / salesman beat bulk collections from Customer dues & refunds"
     }),
     expect.anything(),
   );
+});
+
+it("allocates unlinked supplier notes to a target bill and renders customer PDC intendedAllocations and credit note availableToAllocatePaise without crashing", async () => {
+  const prevGet = api.get.getMockImplementation()!;
+  api.get.mockImplementation(async (url: string) => {
+    if (url.includes("/customers/customer/statement?")) {
+      return response({
+        ...customer,
+        invoices: [{ invoiceId: "invoice-2", invoiceNumber: "W001/26-27/009", documentVersion: 4, totalPaise: 15000, paidPaise: 0, creditedPaise: 0, balancePaise: 15000, refundedPaise: 0, refundPayablePaise: 0, paymentRevision: 0 }],
+        creditNotes: [{ creditNoteId: "cn-unabs", creditNoteNumber: "CRN-001", sourceInvoiceId: "invoice", payablePaise: 6000, allocatedOutPaise: 1000, availableToAllocatePaise: 5000 }],
+        pendingPdcs: [{ eventId: "pdc-1", paymentMethod: "cheque", amountPaise: 4000, chequeDate: "2026-12-10", bankName: "HDFC", referenceNumber: "CHQ-771", status: "pending_clearance", intendedAllocations: [{ invoiceId: "invoice-2", invoiceNumber: "W001/26-27/009", amountPaise: 4000 }] }],
+        pdcs: [{ eventId: "pdc-1", paymentMethod: "cheque", amountPaise: 4000, chequeDate: "2026-12-10", bankName: "HDFC", referenceNumber: "CHQ-771", status: "pending_clearance", intendedAllocations: [{ invoiceId: "invoice-2", invoiceNumber: "W001/26-27/009", amountPaise: 4000 }] }],
+        periodSummary: { openingDuePaise: 0, periodInvoicedPaise: 15000, periodCollectedPaise: 0, periodCreditedPaise: 5000, periodRefundedPaise: 0, closingDuePaise: 10000 },
+        totals: { duePaise: 15000, refundPayablePaise: 0, refundedPaise: 0 },
+      });
+    }
+    if (url.includes("/suppliers/supplier/statement?")) {
+      return response({
+        ...supplier,
+        returns: [{ id: "unlinked-ret", circularDocumentNumber: "DC-EXP-99", expectedCreditPaise: 5000, confirmedCreditPaise: 0 }],
+        financialNotes: [{ id: "unlinked-fn", noteNumber: "FDN-SUP-01", noteKind: "credit_note", totalPaise: 3000, remainingClaimPaise: 3000, reason: "Scheme discount" }],
+      });
+    }
+    return prevGet(url);
+  });
+
+  const view = mount();
+  await chooseSupplier();
+  change("Supplier financial action", "supplier_credit");
+  change("Actual supplier amount (INR)", "30");
+  change("Actual supplier document/payment reference", "SUP-CR-99");
+  change("Actual supplier credit date", "2026-10-20");
+  change("Supplier settlement review reference", "Allocate unlinked scheme note");
+  change("Allocate Claim FDN-SUP-01 -> BILL-001 (INR)", "30");
+  fireEvent.click(screen.getByRole("checkbox", { name: /verified this actual supplier credit note/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Record confirmed supplier credit" }));
+  await screen.findByText("Supplier credit recorded");
+  expect(api.post.mock.calls.at(-1)?.[1]).toMatchObject({
+    allocations: [{ financialNoteId: "unlinked-fn", purchaseId: "purchase", amountPaise: 3000, expectedSettlementRevision: 0 }],
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Done with financial command" }));
+
+  fireEvent.click(screen.getByRole("tab", { name: "Customer dues & refunds" }));
+  fireEvent.click(screen.getByRole("button", { name: "Search customer statements" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Open customer statement Actual customer" }));
+  await screen.findByRole("region", { name: "Customer balance statement" });
+  fireEvent.click(screen.getByRole("tab", { name: /^Credit Notes/ }));
+  expect((await screen.findAllByText(/CRN-001/)).length).toBeGreaterThan(0);
+  fireEvent.click(screen.getByRole("tab", { name: /Post-Dated Cheques/ }));
+  await screen.findByText("Cheque CHQ-771");
+  expect(screen.getByText(/Against:/)).toBeInTheDocument();
+  view.unmount();
 });

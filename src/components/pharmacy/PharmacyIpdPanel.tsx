@@ -1,9 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Plus, RefreshCw } from "lucide-react";
 import { Alert, Badge, Button, Card, Input, Select, Spinner, Table } from "@/components/ui";
 import Modal from "@/components/queue/QueueDialog";
+import api from "@/lib/api";
+import { useAuthStore } from "@/store/authStore";
 import {
   adjudicatePharmacyClaim,
   consumeCrashCart,
@@ -17,11 +19,13 @@ import {
   recordMarAdministration,
   replenishCrashCart,
   returnIpdWardStock,
+  saveCrashCart,
   type CrashCartItem,
   type InsuranceSplitQuote,
   type IpdRequisitionItem,
   type PharmacyClaimItem,
 } from "@/lib/pharmacyIpdInsurance";
+import { Checkbox } from "@/components/ui";
 import { purchasePage, type PurchaseProduct } from "@/services/pharmacyPurchase.service";
 import { parseReceiptPaise } from "@/lib/pharmacyStockReceipts";
 import { money } from "./pharmacyWorkspace";
@@ -48,31 +52,66 @@ export function PharmacyIpdPanel({ locationId, canManage, canReturn }: { locatio
   const [ceilingRupees, setCeilingRupees] = useState("");
   const [quote, setQuote] = useState<InsuranceSplitQuote | null>(null);
   const [newReqOpen, setNewReqOpen] = useState(false);
+  const [newCartOpen, setNewCartOpen] = useState(false);
+  const [issueTarget, setIssueTarget] = useState<IpdRequisitionItem | null>(null);
+  const [dischargeTarget, setDischargeTarget] = useState<IpdRequisitionItem | null>(null);
   const [marTarget, setMarTarget] = useState<IpdRequisitionItem | null>(null);
   const [consumeTarget, setConsumeTarget] = useState<CrashCartItem | null>(null);
+  const loadSeqRef = useRef(0);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    const seq = ++loadSeqRef.current;
     setReadError("");
     try {
       const [r, c, cl] = await Promise.all([
         listIpdRequisitions(locationId),
         listCrashCarts(locationId),
-        listPharmacyClaims(locationId),
+        listPharmacyClaims(locationId).catch((err: unknown) => {
+          const status = (err as { response?: { status?: number } })?.response?.status;
+          if (status === 403 || status === 404) return [] as PharmacyClaimItem[];
+          throw err;
+        }),
       ]);
+      if (seq !== loadSeqRef.current) return;
       setReqs(r);
       setCarts(c);
       setClaims(cl);
     } catch (err) {
+      if (seq !== loadSeqRef.current) return;
       setReadError(err instanceof Error ? err.message : "Failed to load IPD, crash-cart & claim records.");
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) setLoading(false);
     }
   }, [locationId]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    let active = true;
+    const seq = ++loadSeqRef.current;
+    void Promise.all([
+      listIpdRequisitions(locationId),
+      listCrashCarts(locationId),
+      listPharmacyClaims(locationId).catch((err: unknown) => {
+        const status = (err as { response?: { status?: number } })?.response?.status;
+        if (status === 403 || status === 404) return [] as PharmacyClaimItem[];
+        throw err;
+      }),
+    ])
+      .then(([r, c, cl]) => {
+        if (!active || seq !== loadSeqRef.current) return;
+        setReadError("");
+        setReqs(r);
+        setCarts(c);
+        setClaims(cl);
+      })
+      .catch(err => {
+        if (!active || seq !== loadSeqRef.current) return;
+        setReadError(err instanceof Error ? err.message : "Failed to load IPD, crash-cart & claim records.");
+      })
+      .finally(() => {
+        if (active && seq === loadSeqRef.current) setLoading(false);
+      });
+    return () => { active = false; };
+  }, [locationId]);
 
   async function handleQuote(e: React.FormEvent) {
     e.preventDefault();
@@ -93,19 +132,26 @@ export function PharmacyIpdPanel({ locationId, canManage, canReturn }: { locatio
     }
   }
 
-  async function handleIssueRequisition(reqItem: IpdRequisitionItem) {
+  async function handleIssueRequisition(
+    reqItem: IpdRequisitionItem,
+    options?: { doctorId?: string; vaultCustodyVerified?: boolean },
+  ) {
     setError("");
     setNotice("");
     try {
-      await issueIpdRequisition(reqItem._id, locationId);
+      await issueIpdRequisition(reqItem._id, locationId, options);
       setNotice(`Issued ward requisition for ${reqItem.admissionRef}.`);
+      setIssueTarget(null);
       void load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to issue ward requisition.");
     }
   }
 
-  async function handleDischarge(reqItem: IpdRequisitionItem) {
+  async function handleDischarge(
+    reqItem: IpdRequisitionItem,
+    extra?: { encounterId?: string; doctorId?: string; payerName?: string; policyNumber?: string; defaultCopayPercent?: number },
+  ) {
     setError("");
     setNotice("");
     try {
@@ -113,8 +159,11 @@ export function PharmacyIpdPanel({ locationId, canManage, canReturn }: { locatio
         locationId,
         admissionRef: reqItem.admissionRef,
         patientId: reqItem.patientId,
+        ...extra,
       });
-      setNotice(`Posted IPD discharge invoice ${res.invoiceNumber} (₹${res.totalAmount.toFixed(2)}).`);
+      const claimSuffix = res.claim ? ` · Claim ${res.claim.claimNumber} filed` : "";
+      setNotice(`Posted IPD discharge invoice ${res.invoiceNumber} (${money(res.totalAmount)})${claimSuffix}.`);
+      setDischargeTarget(null);
       void load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to reconcile IPD discharge.");
@@ -167,10 +216,10 @@ export function PharmacyIpdPanel({ locationId, canManage, canReturn }: { locatio
         </form>
         {quote && (
           <div className="mt-2.5 flex flex-wrap gap-4 text-xs">
-            <span>Payer share: <strong>{money(quote.payerSharePaise)}</strong></span>
-            <span>Patient co-pay: <strong>{money(quote.patientCopayPaise)}</strong></span>
+            <span>Payer share: <strong>{money(quote.payerSharePaise / 100)}</strong></span>
+            <span>Patient co-pay: <strong>{money(quote.patientCopayPaise / 100)}</strong></span>
             {quote.preAuthExceededPaise > 0 && (
-              <span className="text-danger">Pre-auth excess: {money(quote.preAuthExceededPaise)}</span>
+              <span className="text-danger">Pre-auth excess: {money(quote.preAuthExceededPaise / 100)}</span>
             )}
           </div>
         )}
@@ -232,19 +281,29 @@ export function PharmacyIpdPanel({ locationId, canManage, canReturn }: { locatio
                   render: r => (
                     <div className="flex flex-wrap gap-1.5">
                       {r.status === "requested" && canManage && (
-                        <Button size="sm" variant="secondary" onClick={() => void handleIssueRequisition(r)}>
-                          Issue
-                        </Button>
+                        <>
+                          <Button size="sm" variant="secondary" onClick={() => void handleIssueRequisition(r)}>
+                            Issue
+                          </Button>
+                          <Button size="sm" variant="outline" onClick={() => setIssueTarget(r)}>
+                            Issue (Rx/Vault)
+                          </Button>
+                        </>
                       )}
-                      {["issued", "partially_returned"].includes(r.status) && (canManage || canReturn) && (
+                      {["issued", "partially_returned"].includes(r.status) && !r.dischargeReconciled && (canManage || canReturn) && (
                         <Button size="sm" variant="outline" onClick={() => setMarTarget(r)}>
                           MAR / Return
                         </Button>
                       )}
                       {["issued", "partially_returned"].includes(r.status) && !r.dischargeReconciled && canManage && (
-                        <Button size="sm" onClick={() => void handleDischarge(r)}>
-                          Discharge bill
-                        </Button>
+                        <>
+                          <Button size="sm" onClick={() => void handleDischarge(r)}>
+                            Discharge bill
+                          </Button>
+                          <Button size="sm" variant="outline" onClick={() => setDischargeTarget(r)}>
+                            Discharge + TPA
+                          </Button>
+                        </>
                       )}
                     </div>
                   ),
@@ -256,7 +315,15 @@ export function PharmacyIpdPanel({ locationId, canManage, canReturn }: { locatio
           </div>
 
           <div className="space-y-2">
-            <h4 className="text-xs font-semibold text-text-primary">OT / ICU Crash-Cart Par-Level & Expiry Monitor</h4>
+            <div className="flex items-center justify-between">
+              <h4 className="text-xs font-semibold text-text-primary">OT / ICU Crash-Cart Par-Level & Expiry Monitor</h4>
+              {canManage && (
+                <Button size="sm" variant="outline" onClick={() => setNewCartOpen(true)}>
+                  <Plus size={14} className="mr-1" aria-hidden="true" />
+                  New crash cart
+                </Button>
+              )}
+            </div>
             <Table variant="flat" density="compact" showColumnVisibility={false}
               columns={[
                 {
@@ -316,7 +383,7 @@ export function PharmacyIpdPanel({ locationId, canManage, canReturn }: { locatio
               columns={[
                 { key: "num", header: "Claim #", render: cl => <span className="text-xs font-medium">{cl.claimNumber}</span> },
                 { key: "payer", header: "TPA / Policy", render: cl => <span className="text-xs">{cl.payerName} · {cl.policyNumber}</span> },
-                { key: "amt", header: "Claimed", render: cl => <span className="text-xs">₹{cl.totalClaimAmount.toFixed(2)}</span> },
+                { key: "amt", header: "Claimed", render: cl => <span className="text-xs">{money(cl.totalClaimAmount)}</span> },
                 { key: "status", header: "Status", render: cl => <Badge variant={cl.status === "settled" ? "success" : cl.status === "rejected" ? "danger" : "info"}>{cl.status}</Badge> },
                 {
                   key: "actions",
@@ -381,6 +448,37 @@ export function PharmacyIpdPanel({ locationId, canManage, canReturn }: { locatio
           }}
         />
       )}
+
+      {newCartOpen && (
+        <NewCrashCartModal
+          locationId={locationId}
+          onClose={() => setNewCartOpen(false)}
+          onCreated={() => {
+            setNewCartOpen(false);
+            void load();
+          }}
+        />
+      )}
+
+      {issueTarget && (
+        <IssueWithRxModal
+          requisition={issueTarget}
+          onClose={() => setIssueTarget(null)}
+          onConfirm={(doctorId, vaultCustodyVerified) => {
+            void handleIssueRequisition(issueTarget, { doctorId: doctorId || undefined, vaultCustodyVerified });
+          }}
+        />
+      )}
+
+      {dischargeTarget && (
+        <DischargeReconcileModal
+          requisition={dischargeTarget}
+          onClose={() => setDischargeTarget(null)}
+          onConfirm={extra => {
+            void handleDischarge(dischargeTarget, extra);
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -395,6 +493,8 @@ function NewRequisitionModal({
   onCreated: () => void;
 }) {
   const [products, setProducts] = useState<PurchaseProduct[]>([]);
+  const [patients, setPatients] = useState<Array<{ id: string; name: string; phone?: string }>>([]);
+  const [patientId, setPatientId] = useState("");
   const [admissionRef, setAdmissionRef] = useState("");
   const [wardName, setWardName] = useState("ICU-1");
   const [bedNumber, setBedNumber] = useState("");
@@ -404,10 +504,25 @@ function NewRequisitionModal({
   const [error, setError] = useState("");
 
   useEffect(() => {
-    void purchasePage<PurchaseProduct>("purchase-products", locationId).then(res => {
-      setProducts(res.items);
-      if (res.items[0]) setMedicineId(res.items[0].id);
-    });
+    let active = true;
+    void purchasePage<PurchaseProduct>("purchase-products", locationId)
+      .then(res => {
+        if (!active) return;
+        setProducts(res.items);
+        if (res.items[0]) setMedicineId(res.items[0].id);
+      })
+      .catch(err => {
+        if (active) setError(err instanceof Error ? err.message : "Could not load pharmacy products.");
+      });
+    void api
+      .get("/patients?limit=25")
+      .then(res => {
+        if (!active) return;
+        const rows = (res.data?.data?.patients || res.data?.data?.items || []) as Array<{ id?: string; _id?: string; name?: string; phone?: string }>;
+        setPatients(rows.map(p => ({ id: String(p.id || p._id || ""), name: String(p.name || "Patient"), phone: p.phone })).filter(p => p.id));
+      })
+      .catch(() => { /* patient list may be gated for pharmacy-only staff */ });
+    return () => { active = false; };
   }, [locationId]);
 
   async function handleSubmit(e: React.FormEvent) {
@@ -421,6 +536,7 @@ function NewRequisitionModal({
     try {
       await createIpdRequisition({
         locationId,
+        ...(patientId ? { patientId } : {}),
         admissionRef: admissionRef.trim(),
         wardName: wardName.trim() || "General Ward",
         bedNumber: bedNumber.trim() || undefined,
@@ -443,6 +559,18 @@ function NewRequisitionModal({
           <Input size="sm" label="Ward" value={wardName} onChange={e => setWardName(e.target.value)} />
           <Input size="sm" label="Bed" value={bedNumber} onChange={e => setBedNumber(e.target.value)} />
         </div>
+        {patients.length > 0 && (
+          <Select
+            size="sm"
+            label="Admitted patient (for discharge billing)"
+            value={patientId}
+            onChange={e => setPatientId(e.target.value)}
+            options={[
+              { value: "", label: "Ward stock indent (select patient at discharge)" },
+              ...patients.map(p => ({ value: p.id, label: `${p.name}${p.phone ? ` · ${p.phone}` : ""}` })),
+            ]}
+          />
+        )}
         <div className="grid grid-cols-3 gap-2">
           <div className="col-span-2">
             <Select
@@ -583,6 +711,254 @@ function CrashCartConsumeModal({
           <Button type="submit" size="sm" disabled={busy}>Record usage</Button>
         </div>
       </form>
+    </Modal>
+  );
+}
+
+function NewCrashCartModal({
+  locationId,
+  onClose,
+  onCreated,
+}: {
+  locationId: string;
+  onClose: () => void;
+  onCreated: () => void;
+}) {
+  const [products, setProducts] = useState<PurchaseProduct[]>([]);
+  const [cartCode, setCartCode] = useState("");
+  const [wardOrOtName, setWardOrOtName] = useState("ICU-1");
+  const [sealNumber, setSealNumber] = useState("");
+  const [medicineId, setMedicineId] = useState("");
+  const [parLevelQty, setParLevelQty] = useState("5");
+  const [currentQty, setCurrentQty] = useState("0");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    void purchasePage<PurchaseProduct>("purchase-products", locationId)
+      .then(res => {
+        if (!active) return;
+        setProducts(res.items);
+        if (res.items[0]) setMedicineId(res.items[0].id);
+      })
+      .catch(err => {
+        if (active) setError(err instanceof Error ? err.message : "Could not load pharmacy products.");
+      });
+    return () => { active = false; };
+  }, [locationId]);
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!cartCode.trim() || !medicineId) {
+      setError("Crash cart code and medicine are required.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await saveCrashCart({
+        locationId,
+        cartCode: cartCode.trim(),
+        wardOrOtName: wardOrOtName.trim() || "OT-1",
+        ...(sealNumber.trim() ? { sealNumber: sealNumber.trim() } : {}),
+        items: [{ medicineId, parLevelQty: Math.max(1, Number(parLevelQty || 1)), currentQty: Math.max(0, Number(currentQty || 0)) }],
+      });
+      onCreated();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save crash cart.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal fitContent open title="Configure OT / ICU Crash Cart" onClose={onClose} size="md">
+      <form onSubmit={handleSubmit} className="space-y-3">
+        {error && <Alert variant="error">{error}</Alert>}
+        <div className="grid grid-cols-3 gap-2">
+          <Input size="sm" label="Cart code" value={cartCode} onChange={e => setCartCode(e.target.value)} placeholder="ICU-CART-01" />
+          <Input size="sm" label="Ward / OT" value={wardOrOtName} onChange={e => setWardOrOtName(e.target.value)} />
+          <Input size="sm" label="Seal #" value={sealNumber} onChange={e => setSealNumber(e.target.value)} placeholder="Optional" />
+        </div>
+        <div className="grid grid-cols-4 gap-2">
+          <div className="col-span-2">
+            <Select
+              size="sm"
+              label="Par medicine"
+              value={medicineId}
+              onChange={e => setMedicineId(e.target.value)}
+              options={products.map(p => ({ value: p.id, label: p.name }))}
+            />
+          </div>
+          <Input size="sm" label="Par qty" type="number" min={1} value={parLevelQty} onChange={e => setParLevelQty(e.target.value)} />
+          <Input size="sm" label="Initial stock" type="number" min={0} value={currentQty} onChange={e => setCurrentQty(e.target.value)} />
+        </div>
+        <div className="flex justify-end gap-2">
+          <Button type="button" size="sm" variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button type="submit" size="sm" disabled={busy}>{busy ? "Saving..." : "Save crash cart"}</Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function IssueWithRxModal({
+  requisition,
+  onClose,
+  onConfirm,
+}: {
+  requisition: IpdRequisitionItem;
+  onClose: () => void;
+  onConfirm: (doctorId: string, vaultCustodyVerified: boolean) => void;
+}) {
+  const user = useAuthStore(state => state.user);
+  const orgId = user?.organization_id || "";
+  const [doctorId, setDoctorId] = useState("");
+  const [doctors, setDoctors] = useState<Array<{ id: string; name: string; role: string }>>([]);
+  const [vaultVerified, setVaultVerified] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    if (!orgId) return () => { active = false; };
+    void api
+      .get(`/onboarding/organizations/${encodeURIComponent(orgId)}/members`)
+      .then(res => {
+        if (!active) return;
+        setDoctors((res.data?.data?.members || []) as Array<{ id: string; name: string; role: string }>);
+      })
+      .catch(() => { /* optional directory when member list is unavailable */ });
+    return () => { active = false; };
+  }, [orgId]);
+
+  const prescriberOptions = [
+    { value: "", label: "General / auto-select branch prescriber" },
+    ...(doctors.length
+      ? doctors.map(d => ({ value: d.id, label: `${d.name} (${d.role})` }))
+      : user?.id
+        ? [{ value: user.id, label: `${user.name || "Signed-in clinician"} (${user.role || "staff"})` }]
+        : []),
+  ];
+
+  return (
+    <Modal fitContent open title={`Issue Requisition · ${requisition.admissionRef}`} onClose={onClose} size="sm">
+      <div className="space-y-3">
+        <Select
+          size="sm"
+          label="Reviewed prescriber (required for Sch H/H1/X)"
+          value={doctorId}
+          onChange={e => setDoctorId(e.target.value)}
+          options={prescriberOptions}
+        />
+        <Checkbox
+          label="Schedule X / NDPS vault custody & signed indent verified"
+          checked={vaultVerified}
+          onChange={e => setVaultVerified(e.target.checked)}
+        />
+        <div className="flex justify-end gap-2">
+          <Button type="button" size="sm" variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button type="button" size="sm" onClick={() => onConfirm(doctorId.trim(), vaultVerified)}>Confirm issue</Button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function DischargeReconcileModal({
+  requisition,
+  onClose,
+  onConfirm,
+}: {
+  requisition: IpdRequisitionItem;
+  onClose: () => void;
+  onConfirm: (extra: { patientId?: string; doctorId?: string; payerName?: string; policyNumber?: string; defaultCopayPercent?: number }) => void;
+}) {
+  const user = useAuthStore(state => state.user);
+  const orgId = user?.organization_id || "";
+  const [patientId, setPatientId] = useState("");
+  const [patients, setPatients] = useState<Array<{ id: string; name: string; phone?: string }>>([]);
+  const [doctorId, setDoctorId] = useState("");
+  const [doctors, setDoctors] = useState<Array<{ id: string; name: string; role: string }>>([]);
+  const [payerName, setPayerName] = useState("");
+  const [policyNumber, setPolicyNumber] = useState("");
+  const [copayPct, setCopayPct] = useState("10");
+
+  useEffect(() => {
+    let active = true;
+    if (orgId) {
+      void api
+        .get(`/onboarding/organizations/${encodeURIComponent(orgId)}/members`)
+        .then(res => {
+          if (active) setDoctors((res.data?.data?.members || []) as Array<{ id: string; name: string; role: string }>);
+        })
+        .catch(() => { /* optional */ });
+    }
+    void api
+      .get("/patients?limit=25")
+      .then(res => {
+        if (!active) return;
+        const rows = (res.data?.data?.patients || res.data?.data?.items || []) as Array<{ id?: string; _id?: string; name?: string; phone?: string }>;
+        setPatients(rows.map(p => ({ id: String(p.id || p._id || ""), name: String(p.name || "Patient"), phone: p.phone })).filter(p => p.id));
+      })
+      .catch(() => { /* optional */ });
+    return () => { active = false; };
+  }, [orgId]);
+
+  return (
+    <Modal fitContent open title={`Discharge Reconciliation · ${requisition.admissionRef}`} onClose={onClose} size="md">
+      <div className="space-y-3">
+        <div className="grid grid-cols-2 gap-2">
+          {!requisition.patientId && patients.length > 0 && (
+            <Select
+              size="sm"
+              label="Admitted patient *"
+              value={patientId}
+              onChange={e => setPatientId(e.target.value)}
+              options={[
+                { value: "", label: "Select patient" },
+                ...patients.map(p => ({ value: p.id, label: `${p.name}${p.phone ? ` · ${p.phone}` : ""}` })),
+              ]}
+            />
+          )}
+          <Select
+            size="sm"
+            label="Attending doctor (optional)"
+            value={doctorId}
+            onChange={e => setDoctorId(e.target.value)}
+            options={[
+              { value: "", label: "Auto-resolve from requisition" },
+              ...(doctors.length
+                ? doctors.map(d => ({ value: d.id, label: `${d.name} (${d.role})` }))
+                : user?.id
+                  ? [{ value: user.id, label: `${user.name || "Current user"} (${user.role || "staff"})` }]
+                  : []),
+            ]}
+          />
+          <Input size="sm" label="TPA / Insurer (optional Claim)" value={payerName} onChange={e => setPayerName(e.target.value)} />
+          <Input size="sm" label="Policy Number (for Claim)" value={policyNumber} onChange={e => setPolicyNumber(e.target.value)} />
+        </div>
+        {payerName.trim() && (
+          <Input size="sm" label="Co-pay (%)" type="number" min={0} max={100} value={copayPct} onChange={e => setCopayPct(e.target.value)} />
+        )}
+        <div className="flex justify-end gap-2">
+          <Button type="button" size="sm" variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button
+            type="button"
+            size="sm"
+            onClick={() =>
+              onConfirm({
+                ...(patientId ? { patientId } : {}),
+                ...(doctorId ? { doctorId } : {}),
+                ...(payerName.trim() && policyNumber.trim()
+                  ? { payerName: payerName.trim(), policyNumber: policyNumber.trim(), defaultCopayPercent: Number(copayPct || 0) }
+                  : {}),
+              })
+            }
+          >
+            Post discharge bill
+          </Button>
+        </div>
+      </div>
     </Modal>
   );
 }

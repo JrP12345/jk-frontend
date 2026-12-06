@@ -79,6 +79,37 @@ it("keeps existing flat-plan clients separate from the product catalogue request
   expect(api.get).toHaveBeenCalledWith("/billing/plans");
   expect(api.get).toHaveBeenCalledWith("/billing/plans?kind=location_products", expect.anything());
 });
+it("loads product choices for the effective organization and previews its assigned private plan", async () => {
+  const assignedPlan = { ...productPlan, name: "Assigned pharmacy", rootOnlyPharmacy: true };
+  vi.mocked(api.get).mockImplementation(async url => response(String(url) === "/billing/plans/for-organization?organizationId=org-a"
+    ? [assignedPlan]
+    : [{ id: "location-a", name: "Existing clinic" }]));
+  render(<ProductQuotePanel />);
+  expect(await screen.findByRole("combobox", { name: "Product catalogue" })).toHaveTextContent("Assigned pharmacy");
+  await chooseProduct("Standalone pharmacy");
+  fireEvent.click(screen.getByRole("button", { name: "Preview product quote" }));
+  await screen.findByRole("region", { name: "Product quote" });
+  expect(api.post).toHaveBeenCalledWith("/billing/quote?organizationId=org-a", expect.objectContaining({ planId: assignedPlan.id }));
+});
+it("clears clinic products and doctor seats when switching to a standalone pharmacy plan", async () => {
+  vi.mocked(api.get).mockImplementation(async url => response(String(url).includes("/billing/plans")
+    ? [{ ...productPlan, id: "mixed-plan", name: "Mixed catalogue" }, { ...productPlan, name: "Pharmacy catalogue", standalonePharmacyOnly: true }]
+    : [{ id: "location-a", name: "Existing clinic" }]));
+  render(<ProductQuotePanel />);
+  const catalogue = await screen.findByRole("combobox", { name: "Product catalogue" });
+  fireEvent.click(catalogue);
+  fireEvent.click(screen.getByRole("option", { name: "Mixed catalogue" }));
+  await chooseProduct("Clinic and pharmacy at this location");
+  fireEvent.change(screen.getByLabelText("Required doctor seats"), { target: { value: "2" } });
+  fireEvent.click(catalogue);
+  fireEvent.click(screen.getByRole("option", { name: "Pharmacy catalogue" }));
+  expect(screen.queryByLabelText("Required doctor seats")).not.toBeInTheDocument();
+  expect(screen.getByRole("combobox", { name: "Products for Existing clinic" })).toHaveTextContent("Standalone pharmacy");
+  fireEvent.click(screen.getByRole("button", { name: "Preview product quote" }));
+  await waitFor(() => expect(api.post).toHaveBeenCalledWith("/billing/quote?organizationId=org-a", expect.objectContaining({
+    planId: productPlan.id, doctorSeats: 0, locations: [{ locationId: "location-a", clinic: false, pharmacy: true }],
+  })));
+});
 it("passes only the reviewed quote to purchase and disables selection while checkout is busy", async () => {
   const purchase = vi.fn(), view = render(<ProductQuotePanel onPurchase={purchase} />);
   await chooseProduct("Standalone pharmacy"); fireEvent.click(screen.getByRole("button", { name: "Preview product quote" }));

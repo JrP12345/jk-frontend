@@ -9,7 +9,8 @@ import { apiErrorMessage } from "@/lib/apiError";
 import { authScopeKey } from "@/lib/authScope";
 import { useAuthStore } from "@/store/authStore";
 import { parseReceiptPaise } from "@/lib/pharmacyStockReceipts";
-import { readPurchase, type PharmacyParty, type PurchaseDraft } from "@/services/pharmacyPurchase.service";
+import { hasAnyPermission } from "@/lib/permissions";
+import { decidePurchaseVariance, readPurchase, type PharmacyParty, type PurchaseDraft, type PurchaseVarianceApproval } from "@/services/pharmacyPurchase.service";
 import {
   purchaseDeliveryPayload,
   purchaseReceivingPlan,
@@ -144,6 +145,15 @@ export function PharmacyPurchaseOperations({
   const [cursor, setCursor] = useState<string | null>(null);
   const [historyError, setHistoryError] = useState("");
   const beginHistory = useRef(0);
+  const currentOperator = useAuthStore(state => state.user);
+  const canApproveVariance = hasAnyPermission(currentOperator, "PHARMACY_APPROVE_RATE_VARIANCE", "MANAGE_ORGANIZATION");
+  const [varianceOverride, setVarianceOverride] = useState<{ key: string; value: PurchaseVarianceApproval | undefined } | null>(null);
+  const purchaseKey = `${purchase.id}:${purchase.revision}`;
+  const varianceApproval = varianceOverride?.key === purchaseKey ? varianceOverride.value : purchase.varianceApproval;
+  const [varianceRef, setVarianceRef] = useState("");
+  const [varianceNote, setVarianceNote] = useState("");
+  const [varianceBusy, setVarianceBusy] = useState(false);
+  const [varianceError, setVarianceError] = useState("");
 
   const fetchHistory = useCallback(
     async (after?: string) => {
@@ -170,6 +180,34 @@ export function PharmacyPurchaseOperations({
       }
     } catch (failure) {
       if (current() && sequence === beginHistory.current) setHistoryError(message(failure));
+    }
+  }
+
+  async function submitVarianceDecision(decision: "approved" | "rejected") {
+    if (!postingMode || varianceBusy || !varianceApproval) return;
+    const reviewReference = varianceRef.trim();
+    if (reviewReference.length < 3) {
+      setVarianceError("Enter an approval or rejection reference (at least 3 characters).");
+      return;
+    }
+    setVarianceBusy(true);
+    setVarianceError("");
+    try {
+      const updated = await decidePurchaseVariance(purchase.id, {
+        locationId: purchase.locationId,
+        expectedRevision: purchase.revision,
+        decision,
+        reviewReference,
+        ...(varianceNote.trim().length >= 3 ? { reviewNote: varianceNote.trim() } : {}),
+      });
+      setVarianceOverride({ key: purchaseKey, value: updated.varianceApproval });
+      setVarianceRef("");
+      setVarianceNote("");
+      onChanged();
+    } catch (failure) {
+      setVarianceError(message(failure));
+    } finally {
+      setVarianceBusy(false);
     }
   }
 
@@ -372,7 +410,14 @@ export function PharmacyPurchaseOperations({
               type="submit"
               form="purchase-operation-form"
               loading={busy}
-              disabled={disabled || (postingMode && (!party || Boolean(lookupError)))}
+              disabled={
+                disabled ||
+                (postingMode &&
+                  (!party ||
+                    Boolean(lookupError) ||
+                    varianceApproval?.status === "pending_approval" ||
+                    varianceApproval?.status === "rejected"))
+              }
             >
               {postingMode ? "Post saved supplier invoice" : "Record purchase delivery"}
             </Button>
@@ -427,6 +472,106 @@ export function PharmacyPurchaseOperations({
         {plan.error && (
           <Alert variant="error" title="Purchase quantities unavailable">
             {plan.error}
+          </Alert>
+        )}
+
+        {postingMode && varianceApproval && varianceApproval.status !== "none" && (
+          <Alert
+            variant={
+              varianceApproval.status === "approved"
+                ? "success"
+                : varianceApproval.status === "rejected"
+                  ? "error"
+                  : "warning"
+            }
+            title={
+              varianceApproval.status === "approved"
+                ? "Supplier rate variance approved"
+                : varianceApproval.status === "rejected"
+                  ? "Supplier rate variance rejected"
+                  : "Supplier rate variance requires supervisor approval"
+            }
+          >
+            <div className="space-y-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge
+                  variant={
+                    varianceApproval.status === "approved"
+                      ? "success"
+                      : varianceApproval.status === "rejected"
+                        ? "error"
+                        : "warning"
+                  }
+                >
+                  {varianceApproval.status.replace(/_/g, " ")}
+                </Badge>
+                <span>
+                  {varianceApproval.exceededCount} line(s) exceed contracted or PO tolerance by{" "}
+                  {money((varianceApproval.totalOverchargePaise || 0) / 100)}.
+                </span>
+              </div>
+              {purchase.lines.some(line => line.varianceSnapshot?.exceeded) && (
+                <ul className="space-y-1 text-[11px] text-text-secondary">
+                  {purchase.lines
+                    .filter(line => line.varianceSnapshot?.exceeded)
+                    .map(line => (
+                      <li key={line.lineId}>
+                        {line.medicineSnapshot.name}: expected{" "}
+                        {money((line.varianceSnapshot!.expectedUnitRatePaise || 0) / 100)} vs invoiced{" "}
+                        {money((line.varianceSnapshot!.effectiveUnitRatePaise || 0) / 100)} (overcharge{" "}
+                        {money((line.varianceSnapshot!.totalVariancePaise || 0) / 100)})
+                      </li>
+                    ))}
+                </ul>
+              )}
+              {varianceApproval.reviewReference && (
+                <p>
+                  Decision ref: {varianceApproval.reviewReference}
+                  {varianceApproval.reviewNote ? ` · ${varianceApproval.reviewNote}` : ""}
+                </p>
+              )}
+              {varianceApproval.status === "pending_approval" && (
+                canApproveVariance ? (
+                  <div className="space-y-2 rounded-lg border border-border/70 bg-surface p-2.5">
+                    {varianceError && <p className="text-error-text">{varianceError}</p>}
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <Input
+                        size="sm"
+                        label="Variance review reference"
+                        value={varianceRef}
+                        onChange={e => setVarianceRef(e.target.value)}
+                      />
+                      <Input
+                        size="sm"
+                        label="Variance review note"
+                        value={varianceNote}
+                        onChange={e => setVarianceNote(e.target.value)}
+                      />
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        size="xs"
+                        loading={varianceBusy}
+                        disabled={varianceBusy || varianceRef.trim().length < 3}
+                        onClick={() => void submitVarianceDecision("approved")}
+                      >
+                        Approve variance
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={varianceBusy || varianceRef.trim().length < 3}
+                        onClick={() => void submitVarianceDecision("rejected")}
+                      >
+                        Reject variance
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <p>A supervisor with rate-variance approval permission must review this draft before posting.</p>
+                )
+              )}
+            </div>
           </Alert>
         )}
 

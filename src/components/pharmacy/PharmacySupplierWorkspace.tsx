@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Download, RotateCw } from "lucide-react";
-import { Alert, Badge, Button, Spinner, Tabs } from "@/components/ui";
+import { Download, RotateCw, Truck } from "lucide-react";
+import { Alert, Badge, Button, Input, Select, Spinner, Tabs } from "@/components/ui";
 import Modal from "@/components/queue/QueueDialog";
 import { useLatestRead } from "@/hooks/useLatestRead";
 import { authScopeKey } from "@/lib/authScope";
@@ -10,6 +10,15 @@ import { useAuthStore } from "@/store/authStore";
 import { supplierStatement, type SupplierStatement } from "@/lib/pharmacyFinance";
 import { listOrders, orderError, type OrderSummary } from "@/lib/pharmacyPurchaseOrders";
 import { downloadSupplierDocument, startSupplierDownload, supplierArchive } from "@/lib/pharmacySupplierCollaboration";
+import {
+  fetchEwbJson,
+  generateEwayBill,
+  reconcileEwayBill,
+  recordManualEwayBill,
+  updatePurchaseReturnDispatch,
+  type TransportMode,
+} from "@/lib/pharmacyWholesaleCompliance";
+import { triggerBlobDownload } from "@/lib/pharmacyWholesaleInvoice";
 import { purchasePage, type PharmacyParty, type PurchaseDraft } from "@/services/pharmacyPurchase.service";
 import { money } from "./pharmacyWorkspace";
 
@@ -56,6 +65,30 @@ function Workspace({
   const key = `${tab}:${cursor || ""}:${attempt}`;
   const loading = loaded !== key;
   const [returnPage, setReturnPage] = useState(0);
+  const [activeReturnId, setActiveReturnId] = useState<string | null>(null);
+  const [retBusy, setRetBusy] = useState(false);
+  const [retNotice, setRetNotice] = useState("");
+  const [retTransMode, setRetTransMode] = useState<TransportMode>("road");
+  const [retVehicleNo, setRetVehicleNo] = useState("");
+  const [retEwbNo, setRetEwbNo] = useState("");
+  const [retEwbDate, setRetEwbDate] = useState("");
+  const [retValidUntil, setRetValidUntil] = useState("");
+
+  async function runReturnComplianceAction(label: string, fn: () => Promise<void>) {
+    if (retBusy) return;
+    setRetBusy(true);
+    setError("");
+    setRetNotice("");
+    try {
+      await fn();
+      setRetNotice(label);
+      setAttempt(v => v + 1);
+    } catch (failure) {
+      setError(orderError(failure));
+    } finally {
+      setRetBusy(false);
+    }
+  }
 
   useEffect(() => {
     const request = read();
@@ -276,23 +309,172 @@ function Workspace({
                 <div className="space-y-2 border-t border-border/70 pt-3">
                   <h3 className="text-xs font-semibold text-text">Returns and expected credits</h3>
                   <p className="text-[11px] text-text-secondary">
-                    Expected credit changes no balance until an actual supplier credit note is recorded.
+                    Expected credit changes no balance until an actual supplier credit note is recorded. Outward return goods movement tracks Rule 138 E-Way Bill and dispatch compliance separately.
                   </p>
+                  {retNotice && <Alert variant="success">{retNotice}</Alert>}
                   {statement.returns.slice(returnPage * 25, (returnPage + 1) * 25).map(row => (
                     <article
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface p-3"
+                      className="space-y-2 rounded-xl border border-border bg-surface p-3"
                       key={row.id}
                     >
-                      <span className="tabular-nums text-text-secondary">
-                        Expected {money(row.expectedCreditPaise / 100)} · Confirmed {money(row.confirmedCreditPaise / 100)}
-                        {row.circularDocumentNumber ? ` · Ref ${row.circularDocumentNumber}` : ""}
-                      </span>
-                      {row.purchaseId ? (
-                        <Button size="xs" variant="outline" onClick={() => onInvoice(row.purchaseId!)}>
-                          Review returned purchase
-                        </Button>
-                      ) : (
-                        <span className="text-[11px] text-text-secondary">Unlinked expiry return</span>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                          <span className="tabular-nums text-text-secondary">
+                            Expected {money(row.expectedCreditPaise / 100)} · Confirmed {money(row.confirmedCreditPaise / 100)}
+                            {row.circularDocumentNumber ? ` · Ref ${row.circularDocumentNumber}` : ""}
+                            {row.compliance?.documentNumber ? ` · Doc ${row.compliance.documentNumber}` : ""}
+                          </span>
+                          {row.compliance?.eWayBill?.applicable && (
+                            <Badge variant={row.compliance.eWayBill.status === "generated" ? "success" : "warning"}>
+                              EWB {row.compliance.eWayBill.status.replaceAll("_", " ")}
+                              {row.compliance.eWayBill.ewbNo ? ` · ${row.compliance.eWayBill.ewbNo}` : ""}
+                            </Badge>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            icon={<Truck size={12} />}
+                            onClick={() => {
+                              setActiveReturnId(prev => (prev === row.id ? null : row.id));
+                              setRetTransMode(row.compliance?.dispatch?.transportMode || "road");
+                              setRetVehicleNo(row.compliance?.dispatch?.vehicleNo || "");
+                              setRetEwbNo(row.compliance?.eWayBill?.ewbNo || "");
+                              setRetEwbDate(row.compliance?.eWayBill?.ewbDate || "");
+                              setRetValidUntil(row.compliance?.eWayBill?.validUntil || "");
+                            }}
+                          >
+                            Return EWB / Dispatch
+                          </Button>
+                          {row.purchaseId ? (
+                            <Button size="xs" variant="outline" onClick={() => onInvoice(row.purchaseId!)}>
+                              Review returned purchase
+                            </Button>
+                          ) : (
+                            <span className="text-[11px] text-text-secondary">Unlinked expiry return</span>
+                          )}
+                        </div>
+                      </div>
+                      {activeReturnId === row.id && (
+                        <div className="space-y-2 border-t border-border/60 pt-2">
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-5">
+                            <Select
+                              size="sm"
+                              label="Transport mode"
+                              value={retTransMode}
+                              onChange={e => setRetTransMode(e.target.value as TransportMode)}
+                              options={[
+                                { value: "road", label: "Road" },
+                                { value: "rail", label: "Rail" },
+                                { value: "air", label: "Air" },
+                                { value: "ship", label: "Ship" },
+                              ]}
+                            />
+                            <Input size="sm" label="Vehicle No" value={retVehicleNo} onChange={e => setRetVehicleNo(e.target.value.toUpperCase())} />
+                            <Input size="sm" label="Portal EWB No" maxLength={12} value={retEwbNo} onChange={e => setRetEwbNo(e.target.value.replace(/\D/g, "").slice(0, 12))} />
+                            <Input size="sm" label="EWB Date" placeholder="DD/MM/YYYY HH:mm:ss" value={retEwbDate} onChange={e => setRetEwbDate(e.target.value)} />
+                            <Input size="sm" label="Valid Until" placeholder="DD/MM/YYYY HH:mm:ss" value={retValidUntil} onChange={e => setRetValidUntil(e.target.value)} />
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              disabled={retBusy}
+                              onClick={() => {
+                                void runReturnComplianceAction("Saved return transport.", async () => {
+                                  await updatePurchaseReturnDispatch(row.id, {
+                                    locationId,
+                                    expectedDispatchRevision: row.compliance?.dispatch?.revision ?? 0,
+                                    mode: "delivery",
+                                    status: "packed",
+                                    transportMode: retTransMode,
+                                    ...(retVehicleNo.trim() ? { vehicleNo: retVehicleNo.trim() } : {}),
+                                  });
+                                });
+                              }}
+                            >
+                              Save transport
+                            </Button>
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              disabled={retBusy}
+                              onClick={() => {
+                                void runReturnComplianceAction("Downloaded supplier return EWB JSON.", async () => {
+                                  const res = await fetchEwbJson("purchase_return", row.id, locationId);
+                                  triggerBlobDownload(new Blob([JSON.stringify(res.payload, null, 2)], { type: "application/json" }), res.filename);
+                                });
+                              }}
+                            >
+                              EWB JSON
+                            </Button>
+                            {["gsp_api", "irp_integrated"].includes(row.compliance?.eWayBill?.providerMode || "") && !row.compliance?.eWayBill?.ewbNo && (
+                              <>
+                                <Button
+                                  size="xs"
+                                  disabled={retBusy}
+                                  onClick={() => {
+                                    void runReturnComplianceAction("Generated supplier return EWB.", async () => {
+                                      await generateEwayBill("purchase_return", row.id, locationId);
+                                    });
+                                  }}
+                                >
+                                  Generate EWB
+                                </Button>
+                                <Button
+                                  size="xs"
+                                  variant="outline"
+                                  disabled={retBusy}
+                                  onClick={() => {
+                                    void runReturnComplianceAction("Reconciled supplier return EWB.", async () => {
+                                      await reconcileEwayBill("purchase_return", row.id, locationId);
+                                    });
+                                  }}
+                                >
+                                  Reconcile EWB
+                                </Button>
+                              </>
+                            )}
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              disabled={retBusy || retEwbNo.length !== 12 || !retEwbDate.trim()}
+                              onClick={() => {
+                                void runReturnComplianceAction("Saved portal EWB on supplier return.", async () => {
+                                  await recordManualEwayBill("purchase_return", row.id, {
+                                    locationId,
+                                    ewbNo: retEwbNo,
+                                    ewbDate: retEwbDate.trim(),
+                                    ...(retValidUntil.trim() ? { validUntil: retValidUntil.trim() } : {}),
+                                    transportMode: retTransMode,
+                                    ...(retVehicleNo.trim() ? { vehicleNo: retVehicleNo.trim() } : {}),
+                                  });
+                                });
+                              }}
+                            >
+                              Save Portal EWB
+                            </Button>
+                            <Button
+                              size="xs"
+                              disabled={retBusy}
+                              onClick={() => {
+                                void runReturnComplianceAction("Supplier return marked dispatched.", async () => {
+                                  await updatePurchaseReturnDispatch(row.id, {
+                                    locationId,
+                                    expectedDispatchRevision: (row.compliance?.dispatch?.revision ?? 0),
+                                    mode: "delivery",
+                                    status: "dispatched",
+                                    transportMode: retTransMode,
+                                    ...(retVehicleNo.trim() ? { vehicleNo: retVehicleNo.trim() } : {}),
+                                  });
+                                });
+                              }}
+                            >
+                              Dispatch Return
+                            </Button>
+                          </div>
+                        </div>
                       )}
                     </article>
                   ))}

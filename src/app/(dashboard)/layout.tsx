@@ -1,6 +1,7 @@
 "use client";
 
 import { useAuthStore } from "@/store/authStore";
+import { organizationWorkspaceUrl } from "@/services/organization.service";
 import { Sidebar, Button, Spinner, Dropdown, Avatar, useToast, EkavyuLogo, EkavyuIcon, Select, Badge, cn, ModeSwitcher, LogoLoader } from "@/components/ui";
 import { useSwipeGesture } from "@/hooks/useSwipeGesture";
 import { NotificationBell } from "@/components/notifications/NotificationBell";
@@ -170,25 +171,38 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
   };
 
   const handleExitImpersonation = async () => {
+    const returnPath = () => {
+      try {
+        const saved = JSON.parse(sessionStorage.getItem("ekavyu-platform-return-org") || "null");
+        sessionStorage.removeItem("ekavyu-platform-return-org");
+        if (typeof saved?.id === "string" && /^[a-f\d]{24}$/i.test(saved.id)) {
+          const branch = typeof saved.branchId === "string" && /^[a-f\d]{24}$/i.test(saved.branchId) ? saved.branchId : undefined;
+          return organizationWorkspaceUrl(saved.id, "overview", branch);
+        }
+      } catch { /* The root dashboard is safe when return context is unavailable. */ }
+      return "/dashboard";
+    };
     try {
       setIsExiting(true);
       await stopImpersonation();
+      const restored = useAuthStore.getState().user;
+      if (restored?.role !== "root" || restored.impersonatedBy) throw new Error("Platform session could not be verified");
       toast({
         title: "Returned to platform account",
         description: "You are using your administrator account again.",
         variant: "info",
       });
-      router.push("/dashboard");
+      router.push(returnPath());
     } catch (err: any) {
       await checkAuth();
       const currentUser = useAuthStore.getState().user;
-      if (currentUser?.role === "root" || !(currentUser?.impersonatedBy && currentUser.impersonatedBy.id)) {
+      if (currentUser?.role === "root" && !currentUser.impersonatedBy) {
         toast({
           title: "Platform account restored",
           description: "You are using your administrator account again.",
           variant: "info",
         });
-        router.push("/dashboard");
+        router.push(returnPath());
       } else {
         toast({
           title: "Could not return to platform account",

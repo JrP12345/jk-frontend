@@ -3,12 +3,19 @@ import type { PurchaseProduct } from "@/services/pharmacyPurchase.service";
 
 export interface GlobalCatalogueProduct {
   id: string; name: string; genericName: string; composition: string; strength: string; dosageForm: string;
-  manufacturer: string; packSize: string; barcodes: string[]; provider: string; sourceId: string; release: string; revision: number; alreadyAdded: boolean;
+  manufacturer: string; marketer?: string; packSize: string; barcodes: string[]; provider: string; sourceId: string; release: string; revision: number; alreadyAdded: boolean;
   supplierName?: string; sourceUpdatedOn?: string;
   linkedUnit?: PurchaseProduct["unitDefinition"];
   sourceIds?: { product?: string; generic?: string; supplier?: string; substances?: string[]; dosageForms?: string[]; routes?: string[] };
 }
-export interface GlobalCataloguePage { items: GlobalCatalogueProduct[]; nextCursor: string | null; sourceNotice: string; ready?: boolean }
+export interface GlobalCataloguePage {
+  items: GlobalCatalogueProduct[];
+  nextCursor: string | null;
+  sourceNotice: string;
+  ready?: boolean;
+  sourceAttribution?: string;
+  countryRestricted?: boolean;
+}
 export async function searchGlobalProducts(locationId: string, search: string, cursor?: string, signal?: AbortSignal): Promise<GlobalCataloguePage> {
   const params = new URLSearchParams({ locationId, search, ...(cursor ? { cursor } : {}) });
   // Numeric scans use exact barcode matching; literal name searches never become regex input.

@@ -31,6 +31,9 @@ export interface WhatsAppSettingsData {
     sendTurnApproaching: boolean;
     sendQueueDelayAlert?: boolean;
     sendDisruptionAlert?: boolean;
+    sendPharmacyReceiptWhatsApp?: boolean;
+    sendPharmacyReminderWhatsApp?: boolean;
+    sendPharmacyProcurementWhatsApp?: boolean;
   };
   availablePacks: WhatsAppPack[];
 }

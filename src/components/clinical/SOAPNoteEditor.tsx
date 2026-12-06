@@ -129,6 +129,7 @@ export function SOAPNoteEditor({ patientId, locationId, encounterId: initialEnco
   const [showMedDropdown, setShowMedDropdown] = useState(false);
   const [searchingMeds, setSearchingMeds] = useState(false);
   const [selectedMedStock, setSelectedMedStock] = useState<number | null>(null);
+  const [selectedMedicine, setSelectedMedicine] = useState<{ id?: string; baseUnit?: string } | null>(null);
 
   // Clinical Templates Pre-built List
   const CLINICAL_TEMPLATES = [
@@ -342,10 +343,21 @@ export function SOAPNoteEditor({ patientId, locationId, encounterId: initialEnco
       return;
     }
 
-    setPrescriptions((prev) => [...prev, { name: cleanName, dosage: medDosage.trim(), duration: medDuration.trim() || "5 days" }]);
+    setPrescriptions((prev) => [
+      ...prev,
+      {
+        name: cleanName,
+        dosage: medDosage.trim(),
+        duration: medDuration.trim() || "5 days",
+        ...(selectedMedicine?.id ? { medicineId: selectedMedicine.id } : {}),
+        ...(selectedMedicine?.baseUnit ? { authorizedBaseUnit: selectedMedicine.baseUnit } : {}),
+      },
+    ]);
     setMedName("");
     setMedDosage("");
     setMedDuration("");
+    setSelectedMedicine(null);
+    setSelectedMedStock(null);
     setMessage(null);
   };
 
@@ -738,7 +750,7 @@ export function SOAPNoteEditor({ patientId, locationId, encounterId: initialEnco
 
             <div className="flex flex-wrap sm:flex-nowrap gap-2 relative">
               <div className="flex-1 min-w-0 w-full sm:min-w-[200px] relative">
-                <Input aria-label="Search medication catalog" type="text" placeholder="Search Drug Name or Generic..." value={medName} onChange={(e) => setMedName(e.target.value)} onFocus={() => { if (medicineResults.length > 0) setShowMedDropdown(true); }} disabled={isSigned} size="sm" />
+                <Input aria-label="Search medication catalog" type="text" placeholder="Search Drug Name or Generic..." value={medName} onChange={(e) => { setMedName(e.target.value); setSelectedMedicine(null); }} onFocus={() => { if (medicineResults.length > 0) setShowMedDropdown(true); }} disabled={isSigned} size="sm" />
 
                 {/* Autocomplete Dropdown Overlay */}
                 {showMedDropdown && (
@@ -747,25 +759,32 @@ export function SOAPNoteEditor({ patientId, locationId, encounterId: initialEnco
                       <div className="p-2.5 text-center text-text-muted">Searching catalog...</div>
                     ) : (
                       medicineResults.map((m) => (
-                        <button
+                        <Button
                           type="button"
+                          variant="ghost"
+                          fullWidth
                           key={m.id || m._id}
                           onClick={() => {
                             setMedName(`${m.name} (${m.genericName})`);
                             setSelectedMedStock(m.stockQuantity);
+                            setSelectedMedicine({ id: m.id || m._id, baseUnit: m.unitDefinition?.baseUnit });
                             setShowMedDropdown(false);
                           }}
-                          className="w-full text-left p-2.5 hover:bg-surface-hover cursor-pointer flex justify-between items-center transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus-ring"
+                          className="h-auto w-full justify-between rounded-none p-2.5 text-left font-normal"
                         >
-                          <div>
-                            <span className="font-bold text-text block">{m.name}</span>
-                            <span className="text-[11px] text-text-secondary">{m.genericName}</span>
+                          <div className="min-w-0">
+                            <span className="flex flex-wrap items-center gap-1 font-bold text-text">
+                              <span>{m.name}{m.strength ? ` ${m.strength}` : ""}</span>
+                              {m.scheduleType && m.scheduleType !== "general" && <Badge variant="neutral" size="sm">{String(m.scheduleType).replaceAll("_", " ")}</Badge>}
+                              {m.saleControl?.blocked && <Badge variant="warning" size="sm">Sale hold</Badge>}
+                            </span>
+                            <span className="block truncate text-[11px] text-text-secondary">{m.genericName}{m.unitDefinition?.baseUnit ? ` · ${m.unitDefinition.baseUnit}` : ""}</span>
                           </div>
-                          <div className="text-right">
+                          <div className="shrink-0 text-right">
                             <span className="text-xs font-bold text-accent dark:text-accent">₹{m.price}</span>
                             <span className="text-[10px] text-text-muted block">Stock: {m.stockQuantity}</span>
                           </div>
-                        </button>
+                        </Button>
                       ))
                     )}
                   </div>

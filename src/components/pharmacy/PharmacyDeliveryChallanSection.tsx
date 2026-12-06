@@ -1,22 +1,27 @@
 "use client";
 
 import { useCallback, useState } from "react";
-import { Download, FileCheck2, RotateCcw, SlidersHorizontal, Truck } from "lucide-react";
-import { Alert, Badge, Button, Card, CardTitle, Input, Select } from "@/components/ui";
+import { Download, FileCheck2, RefreshCw, RotateCcw, SlidersHorizontal, Truck } from "lucide-react";
+import { Alert, Badge, Button, Card, CardTitle, Checkbox, Input, Select } from "@/components/ui";
 import { apiErrorMessage } from "@/lib/apiError";
 import { formatCurrency } from "@/lib/currency";
 import type { WholesaleCustomer, WholesaleQuoteInput } from "@/lib/pharmacyWholesale";
 import { triggerBlobDownload } from "@/lib/pharmacyWholesaleInvoice";
+import { sendDeliveryChallanWhatsApp } from "@/lib/pharmacyWhatsapp";
 import {
+  cancelEwayBill,
   convertChallanToInvoice,
+  extendEwayBill,
   fetchChallanPdfBlob,
   fetchEwbJson,
   generateEwayBill,
   issueDeliveryChallan,
   listDeliveryChallans,
+  reconcileEwayBill,
   recordManualEwayBill,
   returnDeliveryChallan,
   updateChallanDispatch,
+  updateEwayBillPartB,
   type ChallanMovementReason,
   type DispatchStatus,
   type TransportMode,
@@ -56,6 +61,7 @@ export function PharmacyDeliveryChallanSection({
   const [reasonNotes, setReasonNotes] = useState("");
   const [returnTargetId, setReturnTargetId] = useState<string | null>(null);
   const [returnReason, setReturnReason] = useState("");
+  const [returnEwbNo, setReturnEwbNo] = useState("");
   const [convertTargetId, setConvertTargetId] = useState<string | null>(null);
   const [convertTermsDays, setConvertTermsDays] = useState("");
   const [convertOverrideRef, setConvertOverrideRef] = useState("");
@@ -77,6 +83,13 @@ export function PharmacyDeliveryChallanSection({
   const [manualEwbNo, setManualEwbNo] = useState("");
   const [manualEwbDate, setManualEwbDate] = useState("");
   const [manualEwbValidUntil, setManualEwbValidUntil] = useState("");
+  const [extFromPlace, setExtFromPlace] = useState("");
+  const [extFromState, setExtFromState] = useState("");
+  const [extRemarks, setExtRemarks] = useState("");
+  const [extValidUntil, setExtValidUntil] = useState("");
+  const [extManualConfirmed, setExtManualConfirmed] = useState(false);
+  const [cancelReasonCode, setCancelReasonCode] = useState<"1" | "2" | "3" | "4">("1");
+  const [cancelRemarks, setCancelRemarks] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -229,6 +242,91 @@ export function PharmacyDeliveryChallanSection({
     }
   }
 
+  async function handleReconcileChallanEwb(ch: WholesaleDeliveryChallan) {
+    if (busy || !canSellWholesale) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const res = await reconcileEwayBill("challan", ch.id, locationId);
+      setNotice(
+        res.reconciled && res.eWayBill.ewbNo
+          ? `Reconciled active E-Way Bill ${res.eWayBill.ewbNo} on challan ${ch.challanNumber}.`
+          : `No active portal E-Way Bill returned for challan ${ch.challanNumber}.`,
+      );
+      await load();
+    } catch (err) {
+      setError(errMsg(err, "Challan E-Way Bill reconciliation failed."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSyncChallanPartB(ch: WholesaleDeliveryChallan) {
+    if (busy || !canSellWholesale) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      await updateEwayBillPartB("challan", ch.id, {
+        locationId,
+        transportMode: dispTransMode,
+        ...(dispVehicleNo.trim() ? { vehicleNo: dispVehicleNo.trim().toUpperCase() } : {}),
+        ...(dispConsignmentRef.trim() ? { consignmentRef: dispConsignmentRef.trim() } : {}),
+        ...(dispTransporterId.trim() ? { transporterId: dispTransporterId.trim().toUpperCase() } : {}),
+        ...(dispTransporterName.trim() ? { transporterName: dispTransporterName.trim() } : {}),
+      });
+      setNotice(`Part B conveyance updated on challan ${ch.challanNumber}.`);
+      await load();
+    } catch (err) {
+      setError(errMsg(err, "Challan Part B update failed."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleExtendChallanEwb(ch: WholesaleDeliveryChallan) {
+    if (busy || !canSellWholesale) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const res = await extendEwayBill("challan", ch.id, {
+        locationId,
+        transportMode: dispTransMode,
+        ...(dispVehicleNo.trim() ? { vehicleNo: dispVehicleNo.trim().toUpperCase() } : {}),
+        ...(dispConsignmentRef.trim() ? { consignmentRef: dispConsignmentRef.trim() } : {}),
+        fromPlace: extFromPlace.trim(),
+        fromStateCode: extFromState.trim(),
+        remainingDistance: Math.max(1, Number(dispDistanceKm || 50)),
+        extnRsnCode: "3",
+        extnRemarks: extRemarks.trim(),
+        ...(extValidUntil.trim() ? { validUntil: extValidUntil.trim() } : {}),
+        ...(ch.eWayBill?.providerMode === "manual_portal" ? { manualPortalConfirmed: extManualConfirmed } : {}),
+      });
+      setNotice(`Extended validity on challan ${ch.challanNumber} to ${res.eWayBill.validUntil || "portal value"}.`);
+      await load();
+    } catch (err) {
+      setError(errMsg(err, "Challan E-Way Bill extension failed."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCancelChallanEwb(ch: WholesaleDeliveryChallan) {
+    if (busy || !canSellWholesale || cancelRemarks.trim().length < 3) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      await cancelEwayBill("challan", ch.id, {
+        locationId,
+        cancelReasonCode,
+        cancelRemarks: cancelRemarks.trim(),
+        ...(ch.eWayBill?.providerMode === "manual_portal" ? { manualPortalConfirmed: true } : {}),
+      });
+      setNotice(`E-Way Bill cancelled on challan ${ch.challanNumber}.`);
+      setCancelRemarks("");
+      await load();
+    } catch (err) {
+      setError(errMsg(err, "Challan E-Way Bill cancellation failed."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function openPartialPanel(ch: WholesaleDeliveryChallan) {
     if (partialTargetId === ch.id) {
       setPartialTargetId(null);
@@ -318,6 +416,7 @@ export function PharmacyDeliveryChallanSection({
           locationId,
           ...(ch.revision !== undefined ? { expectedChallanRevision: ch.revision } : {}),
           reason: partialReturnReason.trim(),
+          ...(returnEwbNo.trim() ? { returnEwbNo: returnEwbNo.trim() } : {}),
           lines: selectedLines,
         },
         `whl_pret_${crypto.randomUUID()}`,
@@ -325,6 +424,7 @@ export function PharmacyDeliveryChallanSection({
       setNotice(`Returned selected quantities on Challan ${res.challanNumber} (${res.status}) and restored stock.`);
       setPartialTargetId(null);
       setPartialReturnReason("");
+      setReturnEwbNo("");
       await load();
       onChallanChanged?.();
     } catch (err) {
@@ -394,12 +494,14 @@ export function PharmacyDeliveryChallanSection({
           locationId,
           ...(ch.revision !== undefined ? { expectedChallanRevision: ch.revision } : {}),
           reason: returnReason.trim(),
+          ...(returnEwbNo.trim() ? { returnEwbNo: returnEwbNo.trim() } : {}),
         },
         `whl_cret_${crypto.randomUUID()}`,
       );
       setNotice(`Delivery Challan ${res.challanNumber} marked returned and stock restored.`);
       setReturnTargetId(null);
       setReturnReason("");
+      setReturnEwbNo("");
       await load();
       onChallanChanged?.();
     } catch (err) {
@@ -494,6 +596,24 @@ export function PharmacyDeliveryChallanSection({
                       }}
                     >
                       Challan PDF
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => {
+                        setError("");
+                        setNotice("");
+                        void sendDeliveryChallanWhatsApp(
+                          ch.id,
+                          { locationId, confirmed: true },
+                          `chl_wa_${crypto.randomUUID()}`,
+                        )
+                          .then(res => setNotice(`WhatsApp delivery queued for challan ${res.documentNumber || ch.challanNumber}.`))
+                          .catch(err => setError(errMsg(err, "Could not queue challan WhatsApp share.")));
+                      }}
+                    >
+                      WhatsApp
                     </Button>
                     {(ch.eWayBill?.applicable || ch.eWayBill?.ewbNo) && (
                       <Button
@@ -615,13 +735,18 @@ export function PharmacyDeliveryChallanSection({
                     </div>
                   </div>
                 )}
+                {ch.conversions && ch.conversions.length > 0 && (
+                  <p className="text-[11px] text-text-secondary">
+                    Converted invoices: {ch.conversions.map(c => c.invoiceNumber).join(", ")}
+                  </p>
+                )}
                 {ch.dispatch && (ch.dispatch.vehicleNo || ch.dispatch.transporterName || ch.dispatch.status !== "not_dispatched") && (
                   <p className="text-text-secondary">
                     Dispatch: <strong>{ch.dispatch.status.replaceAll("_", " ")}</strong>
                     {ch.dispatch.transportMode ? ` · ${ch.dispatch.transportMode.toUpperCase()}` : ""}
                     {ch.dispatch.vehicleNo ? ` · Veh ${ch.dispatch.vehicleNo}` : ""}
                     {ch.dispatch.consignmentRef ? ` · LR ${ch.dispatch.consignmentRef}` : ""}
-                    {ch.eWayBill?.ewbNo ? ` · EWB ${ch.eWayBill.ewbNo}` : ch.eWayBill?.applicable ? ` · EWB ${ch.eWayBill.status}` : ""}
+                    {ch.eWayBill?.ewbNo ? ` · EWB ${ch.eWayBill.ewbNo}${ch.eWayBill.validUntil ? ` (valid till ${ch.eWayBill.validUntil})` : ""}` : ch.eWayBill?.applicable ? ` · EWB ${ch.eWayBill.status}` : ""}
                   </p>
                 )}
                 {ch.convertedInvoiceNumber && (
@@ -712,27 +837,77 @@ export function PharmacyDeliveryChallanSection({
                       </Button>
                     </div>
                     {(ch.eWayBill?.applicable || ch.eWayBill?.ewbNo) && (
-                      <div className="grid grid-cols-1 gap-2 rounded-lg border border-border/60 bg-surface-alt/20 p-2 sm:grid-cols-4 sm:items-end">
-                        <Input size="sm" label="Portal EWB No *" value={manualEwbNo} onChange={e => setManualEwbNo(e.target.value)} />
-                        <Input size="sm" label="EWB Date *" placeholder="2026-11-29 14:30:00" value={manualEwbDate} onChange={e => setManualEwbDate(e.target.value)} />
-                        <Input size="sm" label="Valid Until" placeholder="2026-11-30 23:59:00" value={manualEwbValidUntil} onChange={e => setManualEwbValidUntil(e.target.value)} />
-                        <div className="flex flex-wrap gap-1.5">
-                          <Button size="xs" variant="outline" loading={busy} disabled={!manualEwbNo.trim() || !manualEwbDate.trim()} onClick={() => { void handleSaveManualChallanEwb(ch); }}>
-                            Save Portal EWB
-                          </Button>
-                          {ch.eWayBill?.providerMode === "gsp_api" && !ch.eWayBill?.ewbNo && (
-                            <Button size="xs" loading={busy} onClick={() => { void handleGenerateChallanEwb(ch); }}>
-                              Generate API EWB
+                      <div className="space-y-2 rounded-lg border border-border/60 bg-surface-alt/20 p-2">
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-4 sm:items-end">
+                          <Input size="sm" label="Portal EWB No *" maxLength={12} value={manualEwbNo} onChange={e => setManualEwbNo(e.target.value.replace(/\D/g, "").slice(0, 12))} />
+                          <Input size="sm" label="EWB Date *" placeholder="DD/MM/YYYY HH:mm:ss" value={manualEwbDate} onChange={e => setManualEwbDate(e.target.value)} />
+                          <Input size="sm" label="Valid Until" placeholder="DD/MM/YYYY HH:mm:ss" value={manualEwbValidUntil} onChange={e => setManualEwbValidUntil(e.target.value)} />
+                          <div className="flex flex-wrap gap-1.5">
+                            <Button size="xs" variant="outline" loading={busy} disabled={manualEwbNo.length !== 12 || !manualEwbDate.trim()} onClick={() => { void handleSaveManualChallanEwb(ch); }}>
+                              Save Portal EWB
                             </Button>
-                          )}
+                            {(ch.eWayBill?.providerMode === "gsp_api" || ch.eWayBill?.providerMode === "irp_integrated") && !ch.eWayBill?.ewbNo && (
+                              <>
+                                <Button size="xs" loading={busy} onClick={() => { void handleGenerateChallanEwb(ch); }}>
+                                  Generate API EWB
+                                </Button>
+                                <Button size="xs" variant="outline" icon={<RefreshCw size={12} />} loading={busy} onClick={() => { void handleReconcileChallanEwb(ch); }}>
+                                  Reconcile EWB
+                                </Button>
+                              </>
+                            )}
+                            {ch.eWayBill?.ewbNo && ["generated", "part_b_pending"].includes(ch.eWayBill.status) && (
+                              <Button size="xs" variant="outline" loading={busy} onClick={() => { void handleSyncChallanPartB(ch); }}>
+                                Sync Part-B
+                              </Button>
+                            )}
+                          </div>
                         </div>
+                        {ch.eWayBill?.ewbNo && ch.eWayBill.status === "generated" && (
+                          <div className="grid grid-cols-1 gap-2 border-t border-border/50 pt-2 sm:grid-cols-4 sm:items-end">
+                            <Input size="sm" label="Transit place (Extend)" value={extFromPlace} onChange={e => setExtFromPlace(e.target.value)} />
+                            <Input size="sm" label="State code" maxLength={2} value={extFromState} onChange={e => setExtFromState(e.target.value.replace(/\D/g, "").slice(0, 2))} />
+                            <Input size="sm" label="Extend remarks *" maxLength={50} value={extRemarks} onChange={e => setExtRemarks(e.target.value)} />
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {ch.eWayBill.providerMode === "manual_portal" && (
+                                <Input size="sm" label="New Valid Until *" placeholder="DD/MM/YYYY HH:mm:ss" value={extValidUntil} onChange={e => setExtValidUntil(e.target.value)} />
+                              )}
+                              <Button
+                                size="xs"
+                                variant="outline"
+                                loading={busy}
+                                disabled={!extFromPlace.trim() || extFromState.length !== 2 || extRemarks.trim().length < 3 || (ch.eWayBill.providerMode === "manual_portal" && !extValidUntil.trim())}
+                                onClick={() => { void handleExtendChallanEwb(ch); }}
+                              >
+                                Extend Validity
+                              </Button>
+                            </div>
+                            {ch.eWayBill.providerMode === "manual_portal" && (
+                              <div className="sm:col-span-4">
+                                <Checkbox label="Confirm challan EWB extension was completed on NIC portal (-8h/+8h window)" checked={extManualConfirmed} onChange={e => setExtManualConfirmed(e.target.checked)} />
+                              </div>
+                            )}
+                          </div>
+                        )}
+                        {ch.eWayBill?.ewbNo && ["generated", "part_b_pending"].includes(ch.eWayBill.status) && !["dispatched", "in_transit", "delivered"].includes(ch.dispatch?.status || "") && (
+                          <div className="grid grid-cols-1 gap-2 border-t border-border/50 pt-2 sm:grid-cols-4 sm:items-end">
+                            <Select size="sm" label="Cancel reason" value={cancelReasonCode} onChange={e => setCancelReasonCode(e.target.value as "1" | "2" | "3" | "4")} options={[{ value: "1", label: "1 Duplicate" }, { value: "2", label: "2 Order Cancelled" }, { value: "3", label: "3 Data Entry" }, { value: "4", label: "4 Others" }]} />
+                            <div className="sm:col-span-2">
+                              <Input size="sm" label="Cancel remarks *" maxLength={50} value={cancelRemarks} onChange={e => setCancelRemarks(e.target.value)} />
+                            </div>
+                            <Button size="xs" variant="danger" loading={busy} disabled={cancelRemarks.trim().length < 3} onClick={() => { void handleCancelChallanEwb(ch); }}>
+                              Cancel EWB
+                            </Button>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
                 )}
                 {returnTargetId === ch.id && (
-                  <div className="grid grid-cols-1 gap-2 border-t border-border/60 pt-2 sm:grid-cols-[1fr_auto_auto] sm:items-end">
+                  <div className="grid grid-cols-1 gap-2 border-t border-border/60 pt-2 sm:grid-cols-[1fr_12rem_auto_auto] sm:items-end">
                     <Input size="sm" label="Return / restock reason *" value={returnReason} onChange={e => setReturnReason(e.target.value)} />
+                    <Input size="sm" label="Return EWB No (optional)" maxLength={12} value={returnEwbNo} onChange={e => setReturnEwbNo(e.target.value.replace(/\D/g, "").slice(0, 12))} />
                     <Button size="xs" loading={busy} disabled={returnReason.trim().length < 3} onClick={() => { void handleReturnChallan(ch); }}>
                       Confirm Restock Return
                     </Button>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import api from "@/lib/api";
 import { authScopeKey } from "@/lib/authScope";
 import { hasAnyPermission } from "@/lib/permissions";
@@ -20,6 +20,8 @@ import { stockCountStorageKey } from "@/lib/pharmacyStockReconciliation";
 interface Props {
   location: { id: string; name: string; organizationId?: string };
   organizationId?: string;
+  setupAction?: "issuer" | "retail";
+  setupIssuerDefaults?: { legalName: string; address: string; city: string };
   onClose: () => void;
   onSaved: () => void;
 }
@@ -28,7 +30,7 @@ export function PharmacyCapabilitySettings(props: Props) {
   const user = useAuthStore(state => state.user);
   return <CapabilitySettingsSession key={`${authScopeKey(user)}:${props.organizationId || props.location.organizationId || "session"}:${props.location.id}`} {...props} />;
 }
-function CapabilitySettingsSession({ location, organizationId, onClose, onSaved }: Props) {
+function CapabilitySettingsSession({ location, organizationId, onClose, onSaved, setupAction, setupIssuerDefaults }: Props) {
   const user = useAuthStore(state => state.user);
   const scope = authScopeKey(user);
   const [settings, setSettings] = useState<PharmacyCapabilities | null>(null);
@@ -42,11 +44,13 @@ function CapabilitySettingsSession({ location, organizationId, onClose, onSaved 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
-  const [issuerOpen, setIssuerOpen] = useState(false), [issuerBusy, setIssuerBusy] = useState(false);
+  const [issuerOpen, setIssuerOpen] = useState(setupAction === "issuer"), [issuerBusy, setIssuerBusy] = useState(false);
   const [numberingOpen, setNumberingOpen] = useState(false);
   const [deviceOpen, setDeviceOpen] = useState(false);
   const [countOpen, setCountOpen] = useState(false);
   const [pharmacistsOpen, setPharmacistsOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const advancedId = useId();
   const alive = useRef(true);
   const saveLock = useRef(false);
   const path = organizationPath(`/pharmacy/locations/${encodeURIComponent(location.id)}/settings`, organizationId || location.organizationId);
@@ -63,14 +67,14 @@ function CapabilitySettingsSession({ location, organizationId, onClose, onSaved 
     api.get(path, { signal: controller.signal }).then(response => {
       const current = parsePharmacyCapabilities(response.data?.data, location.id);
       if (!controller.signal.aborted && authScopeKey(useAuthStore.getState().user) === scope) {
-        setSettings(current); setEnabled(current.enabled); setRetailEnabled(current.retailEnabled !== false); setWholesaleEnabled(Boolean(current.wholesaleEnabled)); setInventoryMode(current.inventoryMode || "tracked");
-        setStockOnly(current.retailEnabled === false && !current.wholesaleEnabled && current.inventoryMode !== "billing_only");
+        setSettings(current); setEnabled(setupAction === "retail" || current.enabled); setRetailEnabled(setupAction === "retail" || current.retailEnabled !== false); setWholesaleEnabled(Boolean(current.wholesaleEnabled)); setInventoryMode(current.inventoryMode || "tracked");
+        setStockOnly(setupAction !== "retail" && current.retailEnabled === false && !current.wholesaleEnabled && current.inventoryMode !== "billing_only");
       }
     }).catch(() => {
       if (!controller.signal.aborted) setError("Pharmacy settings could not be loaded. Reload before changing access.");
     }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [path, location.id, scope, reload]);
+  }, [path, location.id, scope, reload, setupAction]);
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
@@ -121,8 +125,15 @@ function CapabilitySettingsSession({ location, organizationId, onClose, onSaved 
   if (pharmacistsOpen && issuerOrganizationId) return <PharmacyProfessionalReview organizationId={issuerOrganizationId} locationId={location.id} onClose={() => setPharmacistsOpen(false)} />;
 
   const needsIssuerSetup = Boolean(settings && error && /gst|wholesale|licence|issuer|regular/i.test(error));
+  const guidedRetail = setupAction === "retail";
+  const showAdvanced = !guidedRetail || advancedOpen || issuerOpen;
 
-  return <Modal fitContent open presentation="sheet" onClose={onClose} busy={saving || issuerBusy} title="Pharmacy settings" description={location.name} size={issuerOpen || numberingOpen || deviceOpen ? "lg" : "md"} footer={<>
+  if (setupAction === "issuer" && canManageIssuer && issuerOrganizationId) {
+    return <Modal open presentation="sheet" onClose={onClose} busy={issuerBusy} title="Review branch issuer" description={location.name} size="xl">
+      <PharmacyIssuerSettings locationId={location.id} organizationId={issuerOrganizationId} onBusyChange={setIssuerBusy} onReviewed={onClose} defaults={setupIssuerDefaults} />
+    </Modal>;
+  }
+  return <Modal fitContent open presentation="sheet" onClose={onClose} busy={saving || issuerBusy} title={setupAction === "retail" ? "Enable retail counter" : "Pharmacy settings"} description={location.name} size={issuerOpen || numberingOpen || deviceOpen ? "lg" : "md"} footer={<>
     <Button size="sm" variant="outline" disabled={saving || issuerBusy} onClick={onClose}>Cancel</Button>
     <Button size="sm" type="submit" form="pharmacy-capability-settings" loading={saving} disabled={issuerBusy || loading || !settings || !settings.actions.manageSettings || !canManage || reference.trim().length < 3}>Save pharmacy settings</Button>
   </>}>
@@ -147,8 +158,9 @@ function CapabilitySettingsSession({ location, organizationId, onClose, onSaved 
       )}
       {settings && <>
         <div className="space-y-3 rounded-xl border border-border/70 bg-surface-alt/30 p-3.5">
-          <Checkbox label="Enable pharmacy at this location" checked={enabled} disabled={!canManage || saving || issuerBusy || !settings.actions.manageSettings} onChange={event => { setEnabled(event.target.checked); if (!event.target.checked) setWholesaleEnabled(false); }} />
-          {enabled && <Checkbox label="Stock-only warehouse" checked={stockOnly} disabled={!canManage || saving || issuerBusy || !settings.actions.manageSettings} onChange={event => {
+          {guidedRetail ? <p className="text-sm text-text">Saving enables pharmacy and retail counter access at this branch.</p> :
+            <Checkbox label="Enable pharmacy at this location" checked={enabled} disabled={!canManage || saving || issuerBusy || !settings.actions.manageSettings} onChange={event => { setEnabled(event.target.checked); if (!event.target.checked) setWholesaleEnabled(false); }} />}
+          {enabled && setupAction !== "retail" && <Checkbox label="Stock-only warehouse" checked={stockOnly} disabled={!canManage || saving || issuerBusy || !settings.actions.manageSettings} onChange={event => {
             setStockOnly(event.target.checked);
             setRetailEnabled(!event.target.checked);
             setWholesaleEnabled(false);
@@ -156,27 +168,28 @@ function CapabilitySettingsSession({ location, organizationId, onClose, onSaved 
             setError("");
           }} />}
           {!stockOnly && <>
-          <div className="space-y-1">
+          {!guidedRetail && <div className="space-y-1">
             <Checkbox label="Enable retail counter & clinical dispensing (B2C)" checked={retailEnabled} disabled={!enabled || !canManage || saving || issuerBusy || !settings.actions.manageSettings} onChange={event => { setRetailEnabled(event.target.checked); if (error) setError(""); }} />
             {enabled && !retailEnabled && (
               <p className="pl-6 text-xs text-text-secondary">Distributor-only branch: retail POS counter, outside prescriptions and dispensing queue are disabled while B2B wholesale billing remains active.</p>
             )}
-          </div>
-          <div className="space-y-1">
+          </div>}
+          {setupAction !== "retail" && <div className="space-y-1">
             <Checkbox label="Enable outbound wholesale / B2B billing" checked={wholesaleEnabled} disabled={!enabled || !canManage || saving || issuerBusy || !settings.actions.manageSettings} onChange={event => { setWholesaleEnabled(event.target.checked); if (error) setError(""); }} />
             {wholesaleEnabled && (
               <p className="pl-6 text-xs text-text-secondary">Requires Regular GST registration and Form 20B/21B wholesale drug licence numbers in Review issuer and licence details below.</p>
             )}
-          </div>
-          <Select label="Branch inventory mode" value={inventoryMode} disabled={!canManage || saving || issuerBusy || !settings.actions.manageSettings} onChange={event => setInventoryMode(event.target.value as "tracked" | "billing_only")} options={[{ value: "tracked", label: "Track stock and batches" }, { value: "billing_only", label: "Billing only — no stock tracking" }]} />
-          <div className="space-y-1 rounded-lg border border-border/60 bg-surface/60 px-2.5 py-2 text-xs text-text-secondary">
+          </div>}
+          <Select label="Branch inventory mode" value={inventoryMode} disabled={!canManage || saving || issuerBusy || !settings.actions.manageSettings} onChange={event => setInventoryMode(event.target.value as "tracked" | "billing_only")} options={[{ value: "tracked", label: "Track stock and batches" }, { value: "billing_only", label: "Billing only — no stock tracking" }]}
+            hint={inventoryMode === "tracked" ? "Receive batches and record stock movements as you sell." : "Issue bills from the catalogue using documented supply details. Sales leave stock counts alone."} />
+          {(!guidedRetail || showAdvanced) && <div className="space-y-1 rounded-lg border border-border/60 bg-surface/60 px-2.5 py-2 text-xs text-text-secondary">
             <p className="font-medium text-text">Controlled medicines (Schedule X &amp; NDPS)</p>
             <p>Schedule X (Form 20F/20G): <strong className="text-text">{settings.scheduleXEnabled ? "Verified enabled" : "Disabled pending statutory & pharmacist qualification"}</strong></p>
             <p>NDPS Essential Narcotics (Ch. VA / Form 3E / 3F): <strong className="text-text">{settings.ndpsEnabled ? "Verified enabled" : "Disabled pending NDPS licensing & qualification"}</strong></p>
-          </div>
+          </div>}
           </>}
         </div>
-        <p className="text-xs leading-relaxed text-text-secondary">This applies to the whole branch. Billing-only sales use catalogue prices and printed supply details without deducting stock. Existing stock and invoices are preserved. Use physical reconciliation to return to stock tracking after billing-only sales.</p>
+        {!guidedRetail && <p className="text-xs leading-relaxed text-text-secondary">This applies to the whole branch. Existing stock and invoices are preserved. Use physical reconciliation to return to stock tracking after billing-only sales.</p>}
         {(settings.inventoryMode === "billing_only" || hasPendingCount) && <section className="space-y-2 rounded-xl border border-border/70 bg-surface-alt/25 p-3" aria-label="Return to stock tracking">
           <p className="text-xs text-text-secondary">Reconciliation pauses new branch sales while you count actual batches. Closing the count leaves the branch paused. Confirming records stock adjustments and enables tracking.</p>
           <Button type="button" size="sm" variant="outline" disabled={saving || issuerBusy || !canCount || !hasPendingCount && settings.enabled && reference.trim().length < 3} onClick={() => { void beginCount(); }}>{hasPendingCount ? "Check earlier physical count" : settings.enabled ? "Pause branch & count stock" : "Count stock & enable tracking"}</Button>
@@ -187,11 +200,16 @@ function CapabilitySettingsSession({ location, organizationId, onClose, onSaved 
         {!settings.moduleEnabled && <Alert variant="warning" title="Organization pharmacy module disabled">The organization module must also be enabled for staff operations.</Alert>}
         <p className="text-xs text-text-secondary">Enabling requires a reviewed pharmacy issuer profile with operating licence details. Enter the reference for your actual review.</p>
         <Input label="Review reference *" value={reference} maxLength={500} disabled={saving || !canManage} onChange={event => setReference(event.target.value)} required minLength={3} />
-        <p className="text-xs text-text-secondary">Disabling stops new stock changes and prescription supply. Authorized history and recovery of committed operations stay available.</p>
+        {!guidedRetail && <p className="text-xs text-text-secondary">Disabling stops new stock changes and prescription supply. Authorized history and recovery of committed operations stay available.</p>}
       </>}
     </form>
     {settings?.actions.manageSettings && settings.enabled && settings.moduleEnabled && settings.retailEnabled !== false && canManage && <div className="mt-4 border-t border-border/60 pt-4"><PharmacyStorefrontSettings locationId={location.id} organizationId={issuerOrganizationId} /></div>}
     {settings && canManageIssuer && issuerOrganizationId && <section className="mt-4 space-y-3 border-t border-border/60 pt-4" aria-label="Branch issuer administration">
+      {guidedRetail && <Button type="button" size="sm" variant="outline" aria-expanded={showAdvanced} aria-controls={advancedId} disabled={saving || issuerBusy} onClick={() => {
+        if (showAdvanced) setIssuerOpen(false);
+        setAdvancedOpen(!showAdvanced);
+      }}>{showAdvanced ? "Hide advanced settings" : "Advanced settings"}</Button>}
+      <div id={advancedId} hidden={!showAdvanced} className="space-y-3">
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <Button type="button" size="sm" variant={issuerOpen ? "primary" : "outline"} disabled={saving || issuerBusy || !settings.moduleEnabled} onClick={() => setIssuerOpen(value => !value)}>{issuerOpen ? "Hide issuer details" : "Review issuer and licence details"}</Button>
         <Button type="button" size="sm" variant={numberingOpen ? "primary" : "outline"} disabled={saving || issuerBusy || !settings.moduleEnabled} onClick={() => setNumberingOpen(value => !value)}>{numberingOpen ? "Hide invoice numbering" : "Configure invoice numbering"}</Button>
@@ -201,6 +219,7 @@ function CapabilitySettingsSession({ location, organizationId, onClose, onSaved 
       {issuerOpen && <div className="rounded-xl border border-border/70 p-3.5"><PharmacyIssuerSettings locationId={location.id} organizationId={issuerOrganizationId} disabled={saving || issuerBusy} onBusyChange={setIssuerBusy} /></div>}
       {numberingOpen && <div className="rounded-xl border border-border/70 p-3.5"><PharmacyInvoiceNumberingSettings locationId={location.id} organizationId={issuerOrganizationId} disabled={saving || issuerBusy} onBusyChange={setIssuerBusy} /></div>}
       {deviceOpen && <div className="rounded-xl border border-border/70 p-3.5"><PharmacyOfflineDeviceSettings locationId={location.id} organizationId={issuerOrganizationId} disabled={saving || issuerBusy} onBusyChange={setIssuerBusy} /></div>}
+      </div>
     </section>}
   </Modal>;
 }

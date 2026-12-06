@@ -449,7 +449,7 @@ function ShortbookSession({ locationId, canManage, initialProduct, onDraft, onOr
                     onClick={() =>
                       onOrder({
                         lines: ready.map(row => ({ product: row.product!, quantity: row.quantity })),
-                        notes: `Shortbook ${ready.map(row => row.id).join(", ")}`,
+                        notes: `Shortbook ${ready.map(row => /^[a-f\d]{24}$/i.test(row.id) ? (row.product?.name || "item") : row.id).join(", ")}`,
                       })
                     }
                   >
@@ -463,7 +463,7 @@ function ShortbookSession({ locationId, canManage, initialProduct, onDraft, onOr
                   onClick={() =>
                     onDraft({
                       lines: ready.map(row => ({ product: row.product!, quantity: row.quantity })),
-                      notes: `Shortbook ${ready.map(row => row.id).join(", ")}`,
+                      notes: `Shortbook ${ready.map(row => /^[a-f\d]{24}$/i.test(row.id) ? (row.product?.name || "item") : row.id).join(", ")}`,
                     })
                   }
                 >

@@ -2,7 +2,19 @@ import api from "./api";
 import type { CounterInvoice } from "./pharmacyCollections";
 import { canPrintPharmacyInvoice } from "./pharmacyInvoice";
 
-export interface ExternalMedicine { id: string; name: string; genericName: string; scheduleType: string; baseUnit: string; unitVersion: number; dispensingRevision: number }
+export interface ExternalMedicine {
+  id: string;
+  name: string;
+  genericName: string;
+  strength?: string | null;
+  manufacturer?: string | null;
+  scheduleType: string;
+  baseUnit: string;
+  packUnit?: string;
+  unitsPerPack?: number;
+  unitVersion: number;
+  dispensingRevision: number;
+}
 export interface ExternalPrescriptionInput {
   locationId: string; reference: string; issuedOn: string; validUntil: string; patientName: string; patientAddress: string; patientPhone: string;
   prescriberName: string; prescriberAddress: string; prescriberRegistration: string; prescriberCouncil: string; prescriberReviewReference: string; sourceReference: string; reviewConfirmed: boolean;
@@ -35,6 +47,6 @@ export async function readExternalPrescriptionBill(locationId: string, invoiceId
 }
 export async function externalMedicines(locationId: string, search: string, signal?: AbortSignal) {
   const page = (await api.get("/pharmacy/external-prescriptions/products", { params: { locationId, search }, signal })).data?.data;
-  if (!Array.isArray(page?.items) || page.items.length > 50 || page.items.some((row: ExternalMedicine) => !row.id || !row.name || !row.baseUnit || !Number.isSafeInteger(row.unitVersion) || row.unitVersion < 1 || !Number.isSafeInteger(row.dispensingRevision) || row.dispensingRevision < 1 || !["general", "schedule_h", "schedule_h1"].includes(row.scheduleType))) throw Error("Reviewed medicines could not be loaded");
+  if (!Array.isArray(page?.items) || page.items.length > 50 || page.items.some((row: ExternalMedicine) => !row.id || !row.name || !row.baseUnit || !Number.isSafeInteger(row.unitVersion) || row.unitVersion < 1 || !Number.isSafeInteger(row.dispensingRevision) || row.dispensingRevision < 1 || !["general", "otc", "schedule_g", "schedule_h", "schedule_h1", "schedule_x", "narcotic"].includes(row.scheduleType))) throw Error("Reviewed medicines could not be loaded");
   return page.items as ExternalMedicine[];
 }

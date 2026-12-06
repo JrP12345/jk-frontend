@@ -20,6 +20,7 @@ vi.mock("@/components/ui", async original => ({ ...await original<typeof import(
 const plan = { id: "1".repeat(24), name: "Reviewed synthetic trial", fingerprint: "a".repeat(64), currency: "INR", monthlyTotalPaise: 49900, maxStaff: 5, trialDays: 7 };
 const proof = { requestId: "2".repeat(24), setupToken: "b".repeat(64), completionKey: "saved-completion-key" };
 const owner: User = { id: "3".repeat(24), name: "Owner", email: "owner@example.test", organization_id: "4".repeat(24), role: "admin", workspaceProfile: "pharmacy", mfaEnrollmentRequired: false, permissions: ["MANAGE_ORGANIZATION", "MANAGE_STAFF", "VIEW_LOCATIONS", "PHARMACY_SELL"] };
+const setupDestination = `/dashboard/organizations?organizationId=${owner.organization_id}&section=overview`;
 const storageKey = "ekavyu:pharmacy-onboarding:anonymous";
 const response = (data: unknown) => ({ data: { data } });
 const checkAuth = vi.fn(async () => useAuthStore.setState({ user: owner, isAuthenticated: true }));
@@ -40,7 +41,7 @@ it("uses the published offer and verified owner flow, retaining only opaque reco
   await details(); const saved = JSON.parse(sessionStorage.getItem(storageKey)!); expect(saved).toMatchObject({ requestId: proof.requestId, setupToken: proof.setupToken }); expect(Object.keys(saved).sort()).toEqual(["completionKey", "requestId", "setupToken"]);
   expect(screen.queryByDisplayValue("StrongPassword123!")).not.toBeInTheDocument();
   expect(vi.mocked(api.post).mock.calls[0][1]).toMatchObject({ planId: plan.id, planFingerprint: plan.fingerprint, city: "Pune", password: "StrongPassword123!" });
-  await verify(); fireEvent.click(screen.getByRole("button", { name: "Create or resume pharmacy workspace" })); await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/dashboard"));
+  await verify(); fireEvent.click(screen.getByRole("button", { name: "Create or resume pharmacy workspace" })); await waitFor(() => expect(router.replace).toHaveBeenCalledWith(setupDestination));
   expect(checkAuth).toHaveBeenCalledOnce(); expect(sessionStorage.getItem(storageKey)).toBeNull(); expect(useAuthStore.getState().user?.mfaEnrollmentRequired).toBe(false);
 });
 it("resumes a recorded business after connection loss using the original completion key", async () => {
@@ -53,12 +54,29 @@ it("resumes a recorded business after connection loss using the original complet
 it("requires an existing account authenticator before adopting its pharmacy session", async () => {
   sessionStorage.setItem(storageKey, JSON.stringify(proof)); vi.mocked(api.post).mockImplementation(async url => response(url.endsWith("/status") ? { state: "verified" } : url.endsWith("/complete") ? { twoFactorRequired: true, twoFactorToken: "server-bound-business-challenge" } : { user: owner }));
   render(<PharmacyOnboarding />); fireEvent.click(await screen.findByRole("button", { name: "Create or resume pharmacy workspace" })); await screen.findByRole("form", { name: "Verify account authenticator" }); expect(checkAuth).not.toHaveBeenCalled();
-  fireEvent.change(screen.getByLabelText("Authenticator code"), { target: { value: "123456" } }); fireEvent.submit(screen.getByRole("form", { name: "Verify account authenticator" })); await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/dashboard"));
+  fireEvent.change(screen.getByLabelText("Authenticator code"), { target: { value: "123456" } }); fireEvent.submit(screen.getByRole("form", { name: "Verify account authenticator" })); await waitFor(() => expect(router.replace).toHaveBeenCalledWith(setupDestination));
   expect(api.post).toHaveBeenCalledWith("/auth/login/verify-2fa", { twoFactorToken: "server-bound-business-challenge", otp: "123456" });
 });
 it("allows explicit recovery from a malformed saved proof without submitting it", async () => {
   sessionStorage.setItem(storageKey, "malformed"); render(<PharmacyOnboarding />); await screen.findByText("Saved business setup reference needs review"); expect(screen.getByRole("button", { name: "Send business verification code" })).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "Begin new verification" })); await waitFor(() => expect(screen.getByRole("button", { name: "Send business verification code" })).toBeEnabled()); expect(sessionStorage.getItem(storageKey)).toBeNull(); expect(api.post).not.toHaveBeenCalled();
+});
+it("retries unavailable offers without treating the failure as an empty catalogue", async () => {
+  vi.mocked(api.get).mockRejectedValueOnce(new Error("Network unavailable")).mockResolvedValue(response({ items: [plan] }));
+  render(<PharmacyOnboarding />);
+  expect(await screen.findByText("Pharmacy trials could not be loaded")).toBeInTheDocument();
+  expect(screen.queryByText(/No reviewed pharmacy trial/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Reload trials" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Send business verification code" })).toBeEnabled());
+});
+it("asks for an explicit choice when more than one pharmacy offer is available", async () => {
+  vi.mocked(api.get).mockResolvedValue(response({ items: [plan, { ...plan, id: "7".repeat(24), name: "Another trial" }] }));
+  render(<PharmacyOnboarding />);
+  const trial = await screen.findByRole("combobox", { name: "Published pharmacy trial *" });
+  expect(screen.getByRole("button", { name: "Send business verification code" })).toBeDisabled();
+  fireEvent.click(trial);
+  fireEvent.click(screen.getByRole("option", { name: "Another trial / 7 days" }));
+  expect(screen.getByRole("button", { name: "Send business verification code" })).toBeEnabled();
 });
 it("does not fabricate offers or start a business when no trial is published", async () => {
   vi.mocked(api.get).mockResolvedValue(response({ items: [] })); render(<PharmacyOnboarding />); await screen.findByText(/No reviewed pharmacy trial/); expect(screen.getByRole("button", { name: "Send business verification code" })).toBeDisabled(); expect(api.post).not.toHaveBeenCalled();

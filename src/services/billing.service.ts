@@ -16,6 +16,9 @@ export interface SaaSPlan {
   currency: string;
   trialDays: number;
   selfServicePharmacy?: boolean;
+  rootOnlyPharmacy?: boolean;
+  standalonePharmacyOnly?: boolean;
+  editVersion?: number;
   status: string;
   displayOrder: number;
   isPopular: boolean;
@@ -137,8 +140,9 @@ export interface DowngradeValidationResult {
 }
 
 export const billingService = {
-  async getProductPlans(signal?: AbortSignal): Promise<ProductPlan[]> {
-    const response = await api.get("/billing/plans?kind=location_products", { signal });
+  async getProductPlans(signal?: AbortSignal, organizationId?: string): Promise<ProductPlan[]> {
+    const path = organizationId ? `/billing/plans/for-organization?organizationId=${encodeURIComponent(organizationId)}` : "/billing/plans?kind=location_products";
+    const response = await api.get(path, { signal });
     if (!Array.isArray(response.data?.data)) throw new Error("Product catalogue response is incomplete");
     return response.data.data;
   },
@@ -266,13 +270,20 @@ export const billingService = {
     return res.data.data;
   },
 
-  async adminGetPaymentReviews() {
+  async adminGetPaymentReviews(): Promise<Array<{
+    _id: string;
+    organizationId?: { name?: string };
+    planId?: { name?: string };
+    amount?: number;
+    razorpayOrderId?: string;
+    razorpayPaymentId?: string;
+  }>> {
     const res = await api.get("/admin/billing/payment-reviews");
     return res.data.data;
   },
 
-  async adminExtendTrial(subscriptionId: string, extraDays: number = 15) {
-    const res = await api.post(`/admin/billing/subscriptions/${subscriptionId}/extend-trial`, { extraDays });
+  async adminExtendTrial(subscriptionId: string, extraDays: number, expected: { expectedStatus: string; expectedEnd: string }) {
+    const res = await api.post(`/admin/billing/subscriptions/${subscriptionId}/extend-trial`, { extraDays, ...expected });
     return res.data.data;
   },
 

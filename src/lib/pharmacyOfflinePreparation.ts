@@ -7,7 +7,7 @@ import type { PharmacyTaxDocument } from "./pharmacyInvoice";
 
 export interface OfflinePreparationScope { organizationId: string; locationId: string; actorId: string; authorityId: string; deviceId: string; enrollmentId: string }
 export interface PreparedOfflineProduct {
-  id: string; name: string; genericName: string; barcodes: string[];
+  id: string; name: string; genericName: string; strength?: string; manufacturer?: string; barcodes: string[];
   unitDefinition: { version: number; baseUnit: string; packUnit: string; unitsPerPack: number; outerPackUnit?: string; packsPerOuter?: number };
   stockQuantity: number; availableQuantity: number; stockRevision: number; dispensingRevision: number; taxRevision: number;
   hsnSacCode: string; unitCode: string; gstRateBps: number; classificationGstRateBps: number; taxTreatment: string; taxReviewReference: string;

@@ -14,6 +14,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 const org: OrganizationRecord = { id: "org-a", name: "Synthetic pharmacy", city: "Surat", plan: "starter", status: "active", workspaceProfile: "pharmacy", primaryAdmin: { name: "Owner", twoFactorEnabled: true, isActive: true } };
 const branch = { id: "branch-a", name: "Synthetic branch", organizationId: org.id, address: "Synthetic address", phone: "9876543210" };
 const capabilities = { locationId: branch.id, revision: 0, enabled: false, moduleEnabled: true, mode: "configured", commercialEntitlement: "active", actions: Object.fromEntries(pharmacyActions.map(action => [action, true])) };
+const readiness = { organizationId: org.id, locationId: branch.id, profile: "pharmacy", step: "enable_retail" };
 const issuer = { organizationId: org.id, locationId: branch.id, revision: 1, registration: "unregistered", legalName: "Synthetic issuer", address: "Synthetic address", stateCode: "24", gstin: "", drugLicenceNumbers: ["SYNTHETIC-ONLY"], authorisedSignatory: "Owner", reviewReference: "Synthetic review", pricesIncludeTax: true, electronicReportingRequired: false, minimumHsnDigits: 4, issueSupported: true };
 const offer = { id: "a".repeat(24), name: "Reviewed pharmacy trial", trialDays: 7, monthlyTotalPaise: 49900, currency: "INR", maxStaff: 5, fingerprint: "b".repeat(64) };
 const productPlan = { id: "product-plan", slug: "pharmacy-products", name: "Pharmacy products", trialDays: 7, commercialFamily: "location_products", commercialPricing: { revision: 1 } };
@@ -24,7 +25,7 @@ beforeEach(() => {
   HTMLElement.prototype.scrollIntoView = vi.fn();
   vi.spyOn(api, "get").mockImplementation(async path => {
     const url = String(path);
-    return response(url.includes("/capabilities") ? capabilities : url.includes("/tax-profile") ? issuer : url.includes("/onboarding/options") ? { items: [offer] } : url.includes("/billing/plans") ? [productPlan] : [branch]);
+    return response(url.includes("/readiness") ? readiness : url.includes("/capabilities") || url.includes("/settings?") ? capabilities : url.includes("/tax-profile") ? issuer : url.includes("/onboarding/options") ? { items: [offer] } : url.includes("/billing/plans") ? [productPlan] : [branch]);
   });
   vi.spyOn(api, "post").mockImplementation(async path => response(String(path).startsWith("/billing/quote") ? quote : { organization: { id: org.id } }));
   vi.spyOn(api, "put").mockResolvedValue(response({ ...org }));
@@ -34,23 +35,23 @@ afterEach(() => vi.restoreAllMocks());
 it("checks actual pharmacy branch settings without doctor or public booking requests", async () => {
   const navigate = vi.fn();
   render(<OrganizationPharmacySetup organization={org} onNavigate={navigate} />);
-  const checklist = await screen.findByRole("list", { name: "Pharmacy setup checklist" });
-  expect(within(checklist).getByText("Pharmacy enabled at this branch").parentElement).toHaveTextContent("Needs attention");
-  expect(within(checklist).getByText("Commercial pharmacy access").parentElement).toHaveTextContent("Complete");
+  const enable = await screen.findByRole("button", { name: "Enable retail counter" });
+  expect(screen.getByText("Workspace created")).toBeInTheDocument();
   expect(screen.queryByText("Public booking setup")).not.toBeInTheDocument();
   expect(vi.mocked(api.get).mock.calls.every(([url]) => !String(url).startsWith("/public/"))).toBe(true);
-  fireEvent.click(screen.getByRole("button", { name: "Review pharmacy subscription" }));
-  expect(navigate).toHaveBeenCalledWith("subscription");
+  fireEvent.click(enable);
+  expect(await screen.findByRole("dialog", { name: "Enable retail counter" })).toBeInTheDocument();
+  expect(navigate).not.toHaveBeenCalled();
   expect(api.post).not.toHaveBeenCalled();
   expect(api.put).not.toHaveBeenCalled();
 });
-it("requires branch selection and never accepts a foreign capability response", async () => {
-  vi.mocked(api.get).mockImplementation(async path => response(String(path).includes("capabilities") ? { ...capabilities, locationId: "foreign" } : String(path).includes("tax-profile") ? issuer : [branch, { ...branch, id: "branch-b", name: "Second branch" }]));
+it("requires branch selection and never accepts a foreign readiness response", async () => {
+  vi.mocked(api.get).mockImplementation(async path => response(String(path).includes("/readiness") ? { ...readiness, locationId: "foreign" } : [branch, { ...branch, id: "branch-b", name: "Second branch" }]));
   render(<OrganizationPharmacySetup organization={org} onNavigate={vi.fn()} />);
   fireEvent.click(await screen.findByRole("combobox", { name: "Review pharmacy branch" }));
   fireEvent.click(screen.getByRole("option", { name: branch.name }));
   await screen.findByText("Branch checks unavailable");
-  expect(screen.queryByRole("list", { name: "Pharmacy setup checklist" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Enable retail counter" })).not.toBeInTheDocument();
 });
 it("does not expose branch settings without location permission", () => {
   useAuthStore.setState({ user: { id: "staff", name: "Staff", email: "staff@example.test", role: "cashier", organization_id: org.id, permissions: [] } });
@@ -60,9 +61,7 @@ it("does not expose branch settings without location permission", () => {
 });
 it("keeps authenticator setup optional and outside pharmacy readiness checks", async () => {
   render(<OrganizationPharmacySetup organization={{ ...org, primaryAdmin: { name: "Owner", twoFactorEnabled: false, isActive: true } }} onNavigate={vi.fn()} />);
-  const checklist = await screen.findByRole("list", { name: "Pharmacy setup checklist" });
-  expect(within(checklist).queryByText(/authenticator|MFA/i)).not.toBeInTheDocument();
-  expect(screen.getByText(/Authenticator setup is optional/)).toBeInTheDocument();
+  await screen.findByRole("button", { name: "Enable retail counter" });
   expect(screen.queryByRole("button", { name: "Require staff authenticator setup" })).not.toBeInTheDocument();
   expect(api.put).not.toHaveBeenCalled();
 });
@@ -145,12 +144,12 @@ it("does not expose Root product grants to organization administrators", async (
 });
 it("discards a late branch check after the organization changes", async () => {
   let finish!: (value: ReturnType<typeof response>) => void;
-  vi.mocked(api.get).mockImplementation(async path => String(path).includes("capabilities") ? new Promise(resolve => { finish = resolve; }) : response(String(path).includes("tax-profile") ? issuer : [branch]));
+  vi.mocked(api.get).mockImplementation(async path => String(path).includes("readiness") ? new Promise(resolve => { finish = resolve; }) : response([branch]));
   const view = render(<OrganizationPharmacySetup organization={org} onNavigate={vi.fn()} />);
   await waitFor(() => expect(finish).toBeTypeOf("function"));
   vi.mocked(api.get).mockResolvedValue(response([]));
   view.rerender(<OrganizationPharmacySetup organization={{ ...org, id: "org-b" }} onNavigate={vi.fn()} />);
-  await screen.findByText("Create an active pharmacy branch");
-  await act(async () => finish(response({ ...capabilities, enabled: true })));
-  expect(screen.queryByRole("list", { name: "Pharmacy setup checklist" })).not.toBeInTheDocument();
+  await screen.findByText("Add an active branch");
+  await act(async () => finish(response({ ...readiness, step: "first_bill" })));
+  expect(screen.queryByText("Try your first bill")).not.toBeInTheDocument();
 });

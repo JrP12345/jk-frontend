@@ -501,7 +501,15 @@ function TransferSession({ locationId, locations, canStart }: Props) {
             </div>
           )}
 
-          {sourceBranch && (selected.challanId || selected.interBranchInvoiceId) && <PharmacyTransferCompliance key={`${selected.id}:${selected.revision}`} locationId={locationId} transferId={selected.id} canEdit={selected.status === "approved" && !locked && canStart} />}
+          {sourceBranch && (selected.challanId || selected.interBranchInvoiceId) && (
+            <PharmacyTransferCompliance
+              key={`${selected.id}:${selected.revision}`}
+              locationId={locationId}
+              transferId={selected.id}
+              canEdit={["approved", "in_transit"].includes(selected.status) && !locked && canStart}
+              transferStatus={selected.status}
+            />
+          )}
           {selected.events && (
             <div className="space-y-2">
               <p className="text-xs font-semibold text-text">Custody stages</p>

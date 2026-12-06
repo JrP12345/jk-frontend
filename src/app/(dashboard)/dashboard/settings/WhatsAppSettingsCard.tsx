@@ -44,6 +44,9 @@ export default function WhatsAppSettingsCard({
     sendTurnApproaching: false,
     sendQueueDelayAlert: true,
     sendDisruptionAlert: true,
+    sendPharmacyReceiptWhatsApp: true,
+    sendPharmacyReminderWhatsApp: true,
+    sendPharmacyProcurementWhatsApp: true,
   });
 
   const { data: config, isLoading, isError, refetch } = useQuery({
@@ -67,6 +70,9 @@ export default function WhatsAppSettingsCard({
           sendTurnApproaching: config.notifications.sendTurnApproaching ?? false,
           sendQueueDelayAlert: config.notifications.sendQueueDelayAlert ?? true,
           sendDisruptionAlert: config.notifications.sendDisruptionAlert ?? true,
+          sendPharmacyReceiptWhatsApp: config.notifications.sendPharmacyReceiptWhatsApp ?? true,
+          sendPharmacyReminderWhatsApp: config.notifications.sendPharmacyReminderWhatsApp ?? true,
+          sendPharmacyProcurementWhatsApp: config.notifications.sendPharmacyProcurementWhatsApp ?? true,
         });
       }
     }
@@ -544,6 +550,31 @@ export default function WhatsAppSettingsCard({
                   disabled={mode === "disabled"}
                 />
               </div>
+
+              <Toggle
+                label="Pharmacy retail & B2B bills"
+                description="Allow staff to send retail bills, wholesale GST invoices, and delivery challans over WhatsApp."
+                checked={notifications.sendPharmacyReceiptWhatsApp}
+                onChange={(sendPharmacyReceiptWhatsApp) => setNotifications({ ...notifications, sendPharmacyReceiptWhatsApp })}
+                disabled={mode === "disabled"}
+                className="w-full items-center justify-between rounded-2xl border border-border/70 bg-surface-alt/40 p-3.5 [&>button]:order-last [&>button]:after:absolute [&>button]:after:-inset-3"
+              />
+              <Toggle
+                label="Pharmacy refill, dues & recall alerts"
+                description="Send consented refill/dues follow-ups and urgent batch recall alerts on WhatsApp."
+                checked={notifications.sendPharmacyReminderWhatsApp}
+                onChange={(sendPharmacyReminderWhatsApp) => setNotifications({ ...notifications, sendPharmacyReminderWhatsApp })}
+                disabled={mode === "disabled"}
+                className="w-full items-center justify-between rounded-2xl border border-border/70 bg-surface-alt/40 p-3.5 [&>button]:order-last [&>button]:after:absolute [&>button]:after:-inset-3"
+              />
+              <Toggle
+                label="Pharmacy supplier orders (PO)"
+                description="Send submitted purchase order PDFs and response portal links to suppliers on WhatsApp."
+                checked={notifications.sendPharmacyProcurementWhatsApp}
+                onChange={(sendPharmacyProcurementWhatsApp) => setNotifications({ ...notifications, sendPharmacyProcurementWhatsApp })}
+                disabled={mode === "disabled"}
+                className="w-full items-center justify-between rounded-2xl border border-border/70 bg-surface-alt/40 p-3.5 [&>button]:order-last [&>button]:after:absolute [&>button]:after:-inset-3"
+              />
             </div>
           </div>
 

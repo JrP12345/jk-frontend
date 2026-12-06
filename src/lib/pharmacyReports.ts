@@ -38,7 +38,7 @@ export const channelFilterReportKinds = new Set<PharmacyReportKind>(["sales", "t
 export const gstRateFilterReportKinds = new Set<PharmacyReportKind>(["gstr1_hsn", "tax_rate_summary", "tax", "wholesale_products"]);
 export const customerFilterReportKinds = new Set<PharmacyReportKind>(["sales", "tax", "collections", "sales_returns", "customer_dues", "receivables_ageing", "cash_events", "gross_margin", "gstr1_b2b", "gstr1_cdn", "gstr1_hsn", "tax_rate_summary", "wholesale_customers"]);
 export const gstr1JsonExportKinds = new Set<PharmacyReportKind>(["gstr1_b2b", "gstr1_cdn", "gstr1_hsn", "tax_rate_summary", "tax"]);
-export const tallyExportKinds = new Set<PharmacyReportKind>(["tax", "gstr1_b2b", "sales_returns", "gstr1_cdn", "collections", "cash_events", "purchases", "delivery_challans"]);
+export const tallyExportKinds = new Set<PharmacyReportKind>(["tax", "gstr1_b2b", "sales_returns", "gstr1_cdn", "collections", "cash_events", "purchases", "purchase_returns", "delivery_challans"]);
 export interface ReportFilters { locationId: string; startDate?: string; endDate?: string; limit: number; days: number; cursor?: string; channel?: PharmacyReportChannel; customerId?: string; gstRate?: number | string }
 export interface ReportColumn { key: string; label: string; format: "text" | "integer" | "paise" | "date" }
 export type ReportRow = Record<string, string | number | null> & { id: string };

@@ -87,7 +87,7 @@ export async function readPharmacyImportFile(file: File, largeCatalogue = false)
   return csv;
 }
 
-export function splitCatalogueCsv(csv: string): string[] {
+export function splitCatalogueFile(csv: string): { batches: string[]; rowCount: number } {
   // Preserve the original record bytes, including quoted newlines and escaped quotes.
   // Scan record boundaries without interpreting cell values. Server preview validates cells.
   const rows: string[] = [];
@@ -119,5 +119,9 @@ export function splitCatalogueCsv(csv: string): string[] {
     size += bytes;
   }
   chunks.push([header, ...batch].join("\r\n"));
-  return chunks.length === 1 && encoder.encode(csv).length <= MAX_BYTES ? [csv] : chunks;
+  return { batches: chunks.length === 1 && encoder.encode(csv).length <= MAX_BYTES ? [csv] : chunks, rowCount: data.length };
+}
+
+export function splitCatalogueCsv(csv: string): string[] {
+  return splitCatalogueFile(csv).batches;
 }

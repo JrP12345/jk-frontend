@@ -149,13 +149,15 @@ export function PharmacyInwardChallanPanel({ locationId, canManage, canReceive, 
                     {row.status === "reconciled" ? "Reconciled" : "Open"}
                   </Badge>
                   {row.linkedPurchaseInvoiceNumber && (
-                    <button
+                    <Button
                       type="button"
-                      className="text-left text-[11px] text-primary underline"
+                      size="xs"
+                      variant="ghost"
+                      className="h-auto justify-start px-0 py-0 text-left text-[11px] underline"
                       onClick={() => row.linkedPurchaseId && onOpenInvoice?.(row.linkedPurchaseId)}
                     >
                       Inv {row.linkedPurchaseInvoiceNumber}
-                    </button>
+                    </Button>
                   )}
                 </div>
               ),
@@ -265,6 +267,22 @@ function ReceiveChallanModal({
     if (parsedLines.some(l => !l.medicineId || !l.batchNumber || !l.expiry.value || l.packs + l.looseUnits <= 0)) {
       setError("Each line requires a medicine, batch number, expiry (YYYY-MM or YYYY-MM-DD), and positive quantity.");
       return;
+    }
+    for (const l of parsedLines) {
+      const prod = products.find(p => p.id === l.medicineId);
+      const perPack = prod?.unitDefinition?.unitsPerPack || 1;
+      if (l.looseUnits >= perPack) {
+        setError(`Loose units for ${prod?.name || "selected medicine"} must be less than ${perPack} (${prod?.unitDefinition?.baseUnit || "units"} per ${prod?.unitDefinition?.packUnit || "pack"}).`);
+        return;
+      }
+      if (l.gs1Qr && prod?.barcodes?.length) {
+        const scannedGtin = parseGs1Qr(l.gs1Qr).gtin;
+        const normalizedBarcodes = new Set(prod.barcodes.flatMap(b => /^\d{13}$/.test(b) ? [b, `0${b}`] : [b]));
+        if (scannedGtin && !normalizedBarcodes.has(scannedGtin)) {
+          setError(`GS1 GTIN (${scannedGtin}) does not match barcodes recorded for ${prod.name}.`);
+          return;
+        }
+      }
     }
     setBusy(true);
     try {
@@ -401,6 +419,14 @@ function ReceiveChallanModal({
                   setLines(prev => prev.map((r, i) => (i === idx ? { ...r, sellingRupees: e.target.value } : r)))
                 }
               />
+              <Input
+                size="sm"
+                label="MRP/unit (₹, optional)"
+                value={line.mrpRupees}
+                onChange={e =>
+                  setLines(prev => prev.map((r, i) => (i === idx ? { ...r, mrpRupees: e.target.value } : r)))
+                }
+              />
             </div>
           ))}
         </div>
@@ -481,7 +507,7 @@ function ReconcileChallanModal({
             { value: "", label: invoices.length ? "Select posted invoice" : "No posted invoices for supplier" },
             ...invoices.map(inv => ({
               value: inv.id,
-              label: `${inv.supplierInvoiceNumber} · ${money(inv.statedTotalPaise)}`,
+              label: `${inv.supplierInvoiceNumber} · ${money(inv.statedTotalPaise / 100)}`,
             })),
           ]}
         />

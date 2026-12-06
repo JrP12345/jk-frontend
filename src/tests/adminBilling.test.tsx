@@ -32,15 +32,18 @@ describe("Platform billing workspace", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Create plan", exact: true }));
     const dialog = screen.getByRole("dialog", { name: "Create plan" });
     fireEvent.click(within(dialog).getByRole("combobox", { name: "Plan pricing model" }));
-    fireEvent.click(screen.getByRole("option", { name: "Location products — clinics and pharmacies" }));
+    fireEvent.click(screen.getByRole("option", { name: "Standalone pharmacy" }));
     fireEvent.change(within(dialog).getByLabelText("Plan Name *"), { target: { value: "Synthetic pharmacy product" } });
     fireEvent.change(within(dialog).getByLabelText("Slug Identifier *"), { target: { value: "synthetic-pharmacy" } });
-    fireEvent.change(within(dialog).getByLabelText("Plan Summary & Value Proposition"), { target: { value: "Synthetic configured pharmacy trial" } });
+    fireEvent.change(within(dialog).getByLabelText("Description"), { target: { value: "Synthetic configured pharmacy trial" } });
     fireEvent.change(within(dialog).getByLabelText("Monthly standalone pharmacy (INR)"), { target: { value: "499.99" } });
     fireEvent.change(within(dialog).getByLabelText("Default Trial Days"), { target: { value: "7" } });
-    fireEvent.click(within(dialog).getByRole("switch", { name: "Publish independent pharmacy signup" }));
+    expect(within(dialog).getByRole("combobox", { name: "Pharmacy trial availability" })).toHaveTextContent("Root-assisted only");
+    expect(within(dialog).getByText(/1 pharmacy.*5 staff.*7 days/)).toHaveTextContent("499.99");
+    fireEvent.click(within(dialog).getByRole("combobox", { name: "Pharmacy trial availability" }));
+    fireEvent.click(screen.getByRole("option", { name: "Public signup and Root-assisted" }));
     fireEvent.submit(within(dialog).getByLabelText("Plan Name *").closest("form")!);
-    await waitFor(() => expect(billingService.adminUpsertPlan).toHaveBeenCalledWith(expect.objectContaining({ commercialFamily: "location_products", legacyTier: "starter", currency: "INR", trialDays: 7, selfServicePharmacy: true, commercialPricing: expect.objectContaining({ revision: 1, monthly: expect.objectContaining({ pharmacyPaise: 49999 }) }) })));
+    await waitFor(() => expect(billingService.adminUpsertPlan).toHaveBeenCalledWith(expect.objectContaining({ commercialFamily: "location_products", legacyTier: "starter", currency: "INR", trialDays: 7, selfServicePharmacy: true, rootOnlyPharmacy: false, standalonePharmacyOnly: true, limits: expect.objectContaining({ maxLocations: 1, maxDoctors: 0 }), commercialPricing: expect.objectContaining({ revision: 1, monthly: expect.objectContaining({ pharmacyPaise: 49999, additionalPharmacyPaise: null }) }) })));
     expect(within(dialog).queryByLabelText("Monthly Price (INR) *")).not.toBeInTheDocument();
   });
   it("supports keyboard navigation across all three billing sections without saving", async () => {
@@ -61,8 +64,10 @@ describe("Platform billing workspace", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Edit plan: Professional" }));
     const dialog = screen.getByRole("dialog", { name: "Edit plan" });
     fireEvent.change(within(dialog).getByLabelText(/Monthly Price/), { target: { value: "1499" } });
+    expect(within(dialog).getByLabelText(/Slug Identifier/)).toHaveAttribute("readonly");
+    fireEvent.click(within(dialog).getByText("Advanced settings"));
     fireEvent.click(within(dialog).getByRole("switch", { name: "Clinical AI Features" }));
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save Plan Configuration" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save plan" }));
     await waitFor(() => expect(billingService.adminUpsertPlan).toHaveBeenCalledExactlyOnceWith({ ...plan, monthlyPrice: 1499, features: { ...plan.features, aiFeatures: true } }));
   });
 
@@ -70,12 +75,27 @@ describe("Platform billing workspace", () => {
     mount();
     fireEvent.click(await screen.findByRole("button", { name: "Create plan" }));
     const dialog = screen.getByRole("dialog", { name: "Create plan" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save Plan Configuration" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save plan" }));
     expect(billingService.adminUpsertPlan).not.toHaveBeenCalled();
     fireEvent.change(within(dialog).getByLabelText(/Plan Name/), { target: { value: "New practice" } });
-    fireEvent.change(within(dialog).getByLabelText(/Slug Identifier/), { target: { value: "New Practice" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save Plan Configuration" }));
+    expect(within(dialog).getByLabelText(/Slug Identifier/)).toHaveValue("new-practice");
+    fireEvent.change(within(dialog).getByLabelText("Description"), { target: { value: "Single clinic" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save plan" }));
     await waitFor(() => expect(billingService.adminUpsertPlan).toHaveBeenCalledWith(expect.objectContaining({ name: "New practice", slug: "new-practice", monthlyPrice: 1999, annualPrice: 19990 })));
+  });
+
+  it("keeps the draft and shows the server field error after a duplicate slug", async () => {
+    vi.mocked(billingService.adminUpsertPlan).mockRejectedValueOnce({ response: { status: 409, data: {
+      message: "That slug is already used.", details: { fields: { slug: "Choose a unique slug." } },
+    } } });
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: "Create plan", exact: true }));
+    const dialog = screen.getByRole("dialog", { name: "Create plan" });
+    fireEvent.change(within(dialog).getByLabelText(/Plan Name/), { target: { value: "Professional" } });
+    fireEvent.change(within(dialog).getByLabelText("Description"), { target: { value: "Retained draft" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save plan" }));
+    expect(await within(dialog).findByText("Choose a unique slug.")).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Description")).toHaveValue("Retained draft");
   });
 
   it("searches subscriptions locally and extends only the selected trial after confirmation", async () => {
@@ -92,7 +112,30 @@ describe("Platform billing workspace", () => {
     dialog = screen.getByRole("dialog", { name: "Extend Free Trial Period" });
     fireEvent.change(within(dialog).getByLabelText("Additional Trial Days"), { target: { value: "21" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Confirm Extension" }));
-    await waitFor(() => expect(billingService.adminExtendTrial).toHaveBeenCalledExactlyOnceWith("sub-trial", 21));
+    await waitFor(() => expect(billingService.adminExtendTrial).toHaveBeenCalledExactlyOnceWith("sub-trial", 21, {
+      expectedStatus: "trialing", expectedEnd: trial.trialEndsAt,
+    }));
+  });
+
+  it("shows the paid access target and refreshes before retrying an uncertain extension", async () => {
+    vi.mocked(billingService.adminExtendTrial).mockRejectedValueOnce(new Error("offline"));
+    mount();
+    await subscriptions();
+    fireEvent.click(within(screen.getByRole("article", { name: "Subscription for Aurora Health" })).getByRole("button", { name: "Extend access" }));
+    const dialog = screen.getByRole("dialog", { name: "Extend access period" });
+    expect(within(dialog).getByText("Aurora Health")).toBeInTheDocument();
+    expect(within(dialog).getByText(/Proposed end date/)).toBeInTheDocument();
+    const submit = within(dialog).getByRole("button", { name: "Confirm Extension" });
+    fireEvent.change(within(dialog).getByLabelText("Additional access days"), { target: { value: "365.5" } });
+    expect(submit).toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText("Additional access days"), { target: { value: "15" } });
+    fireEvent.click(submit);
+    await within(dialog).findByText(/review the current end date/);
+    expect(submit).toBeDisabled();
+    expect(billingService.adminExtendTrial).toHaveBeenCalledExactlyOnceWith("sub-active", 15, {
+      expectedStatus: "active", expectedEnd: active.currentPeriodEnd,
+    });
+    expect(billingService.adminGetSubscriptions).toHaveBeenCalledTimes(2);
   });
 
   it("requires a reason for a manual grant and preserves its target plan and billing cycle", async () => {
@@ -170,13 +213,49 @@ describe("Platform billing workspace", () => {
     expect(billingService.adminSaveRazorpayConfig).toHaveBeenCalledTimes(1);
   });
 
-  it("reports unavailable billing data and retries without presenting empty plans", async () => {
+  it("retries an unavailable plan list without reloading the gateway or presenting empty plans", async () => {
     vi.mocked(billingService.adminGetPlans).mockRejectedValueOnce(new Error("offline"));
     mount();
-    await screen.findByText("Platform billing unavailable");
+    await screen.findByText("Plans unavailable");
     expect(screen.queryByText("No plans configured yet")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Create plan" })).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: "Retry billing" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry plans" }));
     expect(await screen.findByRole("button", { name: "Edit plan: Professional" })).toBeInTheDocument();
+    expect(billingService.adminGetRazorpayConfig).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the last plan list available for reference when a refresh fails", async () => {
+    mount();
+    await screen.findByRole("button", { name: "Edit plan: Professional" });
+    vi.mocked(billingService.adminGetPlans).mockRejectedValueOnce(new Error("offline"));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh platform billing" }));
+    await screen.findByText("Plans could not be refreshed");
+    expect(screen.getByRole("heading", { name: "Professional" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create plan" })).toBeDisabled();
+  });
+
+  it("keeps plans and subscriptions usable when gateway configuration cannot be read", async () => {
+    vi.mocked(billingService.adminGetRazorpayConfig).mockRejectedValueOnce(new Error("offline"));
+    mount();
+    expect(await screen.findByRole("button", { name: "Edit plan: Professional" })).toBeEnabled();
+    await subscriptions();
+    fireEvent.click(screen.getByRole("tab", { name: "Gateway" }));
+    await screen.findByText("Gateway configuration unavailable");
+    fireEvent.click(screen.getByRole("button", { name: "Retry gateway" }));
+    expect(await screen.findByRole("button", { name: "Save Gateway Keys" })).toBeEnabled();
+    expect(billingService.adminGetPlans).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves a gateway draft when another section is refreshed", async () => {
+    mount();
+    fireEvent.click(await screen.findByRole("tab", { name: "Gateway" }));
+    const keyId = await screen.findByLabelText("Razorpay Key ID (RAZORPAY_KEY_ID)");
+    fireEvent.change(keyId, { target: { value: "rzp_test_edited_fixture" } });
+    fireEvent.click(screen.getByRole("tab", { name: "Plans" }));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh platform billing" }));
+    await waitFor(() => expect(billingService.adminGetPlans).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole("tab", { name: "Gateway" }));
+    expect(screen.getByLabelText("Razorpay Key ID (RAZORPAY_KEY_ID)")).toHaveValue("rzp_test_edited_fixture");
+    expect(billingService.adminGetRazorpayConfig).toHaveBeenCalledTimes(1);
   });
 });

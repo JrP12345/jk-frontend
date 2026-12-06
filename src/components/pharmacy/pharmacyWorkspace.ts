@@ -1,4 +1,5 @@
 import api from "@/lib/api";
+import type { CounterSetupBlocker } from "@/lib/pharmacyCounterReadiness";
 
 export interface WholesaleSchemeDefinition {
   label: string;
@@ -9,13 +10,18 @@ export interface WholesaleSchemeDefinition {
 }
 
 export interface Medicine {
-  id: string; locationId: string; name: string; genericName: string; stockQuantity: number;
+  id: string; locationId: string; name: string; genericName: string; composition?: string; stockQuantity: number;
   price: number; costPrice?: number; expiryDate?: string | null; batchNumber?: string | null; reorderLevel?: number;
-  manufacturer?: string; strength?: string; rackLocation?: string; category?: string; scheduleType?: string; hsnCode?: string; gstRate?: number; barcodes?: string[];
+  manufacturer?: string; marketer?: string; strength?: string; rackLocation?: string; category?: string; scheduleType?: string; requiresScheduleC?: boolean;
+  hsnCode?: string; gstRate?: number; barcodes?: string[];
   unitDefinition?: { version: number; baseUnit: string; packUnit: string; unitsPerPack: number; outerPackUnit?: string; packsPerOuter?: number };
   wholesalePricing?: { defaultRatePaise?: number; ptrPaise?: number; ptsPaise?: number; schemes?: WholesaleSchemeDefinition[] };
   billingSupply?: { batchNumber: string; expiry: { precision: "day" | "month"; value: string }; mrpPaise: number };
   saleControl?: { blocked: boolean; reason: string };
+  counterSetupBlockers?: CounterSetupBlocker[];
+  referenceStatus?: "current" | "reference_updated" | "reference_withdrawn" | "reference_discontinued" | "reference_unavailable";
+  latestGlobalRevision?: number;
+  globalProductRevision?: number;
 }
 export interface PrescriptionItem {
   id: string; medicineId: string | null; name: string; dosage: string; frequency: string; duration: string; instructions?: string;
@@ -36,13 +42,14 @@ export const lowStock = (medicine: Medicine) => medicine.stockQuantity <= (medic
 
 export interface MedicinePage { items: Medicine[]; totalCount: number | null; totalPages: number; page: number }
 /** Exactly one bounded request; search, pagination and prescribed-ID lookup stay on the server. */
-export async function readMedicinePage(locationId: string, signal: AbortSignal, options: { page?: number; search?: string; stockFilter?: string; barcodeFilter?: "all" | "assigned" | "missing"; medicineIds?: string[] } = {}): Promise<MedicinePage> {
+export async function readMedicinePage(locationId: string, signal: AbortSignal, options: { page?: number; search?: string; stockFilter?: string; barcodeFilter?: "all" | "assigned" | "missing"; reviewStatus?: "all" | "pending_any" | "pending_tax" | "pending_dispensing" | "missing_units" | "reference_drift"; medicineIds?: string[] } = {}): Promise<MedicinePage> {
   const page = options.page ?? 1;
   const query = new URLSearchParams({ page: String(page), limit: "100" });
   if (locationId) query.set("locationId", locationId);
   if (options.search?.trim()) query.set("search", options.search.trim().slice(0, 100));
   if (options.stockFilter && options.stockFilter !== "all") query.set("stockFilter", options.stockFilter);
   if (options.barcodeFilter && options.barcodeFilter !== "all") query.set("barcodeFilter", options.barcodeFilter);
+  if (options.reviewStatus && options.reviewStatus !== "all") query.set("reviewStatus", options.reviewStatus);
   if (options.medicineIds?.length) query.set("medicineIds", [...new Set(options.medicineIds)].slice(0, 100).join(","));
   const response = await api.get(`/medicines?${query}`, { signal });
   if (!Array.isArray(response.data?.data) || response.data.data.length > 100) throw new Error("Incomplete medicine catalog");

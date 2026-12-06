@@ -1,5 +1,7 @@
 "use client";
 
+import { PharmacySupplierContractsPanel } from "./PharmacySupplierContractsPanel";
+
 import { useState } from "react";
 import { Info, Search } from "lucide-react";
 import { Alert, Badge, Button, DatePicker, Input, Spinner } from "@/components/ui";
@@ -179,6 +181,12 @@ function RatesSession({ locationId, onInvoice }: { locationId: string; onInvoice
               <Info size={13} className="mt-0.5 shrink-0" aria-hidden="true" />
               <span>Leave dates empty for the last year. Up to 366 calendar days can be compared.</span>
             </p>
+            <PharmacySupplierContractsPanel
+              locationId={locationId}
+              medicineId={selected.id}
+              medicineName={selected.name}
+              baseUnit={selected.unitDefinition?.baseUnit || "unit"}
+            />
           </div>
         )}
       </div>

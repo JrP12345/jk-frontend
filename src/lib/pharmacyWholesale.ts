@@ -112,8 +112,10 @@ export interface WholesaleProduct {
   id: string;
   name: string;
   genericName: string;
+  composition?: string;
   strength?: string;
   manufacturer?: string;
+  marketer?: string;
   rackLocation?: string;
   barcodes: string[];
   unitDefinition?: {
@@ -334,6 +336,7 @@ export interface WholesaleCompliancePreview {
   enforceIrnBeforeDispatch: boolean;
   eInvoiceApplicable: boolean;
   eWayBillEnabled: boolean;
+  eWayBillApiEnabled?: boolean;
   eWayBillMode: "none" | "irp_integrated" | "gsp_api" | "manual_portal";
   eWayBillApplicable: boolean;
   eWayBillThresholdPaise: number;
@@ -360,6 +363,14 @@ export interface WholesaleQuoteResult {
     pincode?: string;
     wholesaleDrugLicenceNumbers: string[];
     authorisedSignatory: string;
+    complianceConfig?: {
+      eWayBillEnabled?: boolean;
+      eWayBillMode?: string;
+      eWayInterstateThresholdPaise?: number;
+      eWayIntrastateThresholdPaise?: number;
+      enforceEwbBeforeDispatch?: boolean;
+      requireDispatchComplianceOnIssue?: boolean;
+    };
     revision: number;
   };
   buyer: {
@@ -1070,4 +1081,161 @@ export function buildWholesaleSchemeFields(line: LocalWholesaleDraftLine): {
     };
   }
   return {};
+}
+
+export interface PersistentWholesaleQuoteItem {
+  id: string;
+  quoteNumber: string;
+  customerId: string;
+  customerName: string;
+  status: "open" | "converted" | "expired" | "cancelled";
+  revision: number;
+  expiresAt: string;
+  supplyNature: string;
+  convertedInvoiceId?: string;
+  lines: Array<{
+    lineId: string;
+    medicineId: string;
+    medicineName: string;
+    requestedQuantity: number;
+    quotedQuantity: number;
+    shortageQuantity: number;
+    lineTotalPaise: number;
+  }>;
+  totals: { baseAmountPaise: number; payablePaise: number };
+  reservationsCount?: number;
+  backordersCount?: number;
+  createdAt: string;
+}
+
+export interface StockReservationItem {
+  id: string;
+  sourceKind: "wholesale_quote" | "partner_order";
+  sourceId: string;
+  sourceNumber: string;
+  medicineId: string;
+  batchId: string;
+  quantity: number;
+  expiresAt: string;
+  status: "active" | "fulfilled" | "released";
+}
+
+export interface WholesaleBackorderItem {
+  id: string;
+  sourceKind: "wholesale_quote" | "partner_order";
+  sourceId: string;
+  sourceNumber: string;
+  partyName: string;
+  medicineName: string;
+  requestedQuantity: number;
+  fulfilledQuantity: number;
+  shortageQuantity: number;
+  status: "open" | "partially_fulfilled" | "fulfilled" | "cancelled";
+  createdAt: string;
+}
+
+export interface CourierShipmentItem {
+  _id: string;
+  invoiceId?: string;
+  challanId?: string;
+  provider: "shiprocket" | "delhivery" | "dunzo" | "manual";
+  awbNumber: string;
+  waveCode?: string;
+  recipientName: string;
+  recipientPincode: string;
+  status: string;
+  stockDeducted?: boolean;
+  returnRestocked?: boolean;
+  pickLines: Array<{ medicineId: string; medicineName: string; binLocation: string; quantity: number; picked: boolean }>;
+  createdAt: string;
+}
+
+export async function savePersistentWholesaleQuote(
+  input: WholesaleQuoteInput & { validHours?: number; reserveStock?: boolean; allowBackorder?: boolean; notes?: string },
+) {
+  const res = await api.post("/pharmacy/wholesale/quotes", input);
+  return res.data?.data as PersistentWholesaleQuoteItem;
+}
+
+export async function listWholesaleQuotes(locationId: string, status?: string) {
+  const query = new URLSearchParams({ locationId, ...(status ? { status } : {}) });
+  const res = await api.get(`/pharmacy/wholesale/quotes?${query}`);
+  return (res.data?.data?.items || []) as PersistentWholesaleQuoteItem[];
+}
+
+export async function cancelWholesaleQuote(id: string, locationId: string, reason?: string) {
+  const res = await api.post(`/pharmacy/wholesale/quotes/${encodeURIComponent(id)}/cancel`, {
+    locationId,
+    ...(reason ? { reason } : {}),
+  });
+  return res.data?.data as PersistentWholesaleQuoteItem;
+}
+
+export async function convertWholesaleQuote(id: string, locationId: string, idempotencyKey: string) {
+  const res = await api.post(
+    `/pharmacy/wholesale/quotes/${encodeURIComponent(id)}/convert`,
+    { locationId },
+    { headers: { "Idempotency-Key": idempotencyKey } },
+  );
+  return res.data?.data as WholesaleIssueResult;
+}
+
+export async function listStockReservations(locationId: string) {
+  const res = await api.get(`/pharmacy/wholesale/reservations?locationId=${encodeURIComponent(locationId)}`);
+  return (res.data?.data?.items || []) as StockReservationItem[];
+}
+
+export async function releaseStockReservation(id: string, locationId: string) {
+  const res = await api.post(`/pharmacy/wholesale/reservations/${encodeURIComponent(id)}/release`, { locationId });
+  return res.data?.data as { id: string; status: string };
+}
+
+export async function listWholesaleBackorders(locationId: string, status?: string) {
+  const query = new URLSearchParams({ locationId, ...(status ? { status } : {}) });
+  const res = await api.get(`/pharmacy/wholesale/backorders?${query}`);
+  return (res.data?.data?.items || []) as WholesaleBackorderItem[];
+}
+
+export async function updateBackorderStatus(
+  id: string,
+  payload: { locationId: string; status: "open" | "partially_fulfilled" | "fulfilled" | "cancelled"; fulfilledQuantity?: number },
+) {
+  const res = await api.post(`/pharmacy/wholesale/backorders/${encodeURIComponent(id)}/status`, payload);
+  return res.data?.data as WholesaleBackorderItem;
+}
+
+export async function listCourierShipments(locationId: string) {
+  const res = await api.get(`/pharmacy/courier/shipments?locationId=${encodeURIComponent(locationId)}`);
+  return (res.data?.data?.items || []) as CourierShipmentItem[];
+}
+
+export async function createCourierShipment(payload: {
+  locationId: string;
+  invoiceId?: string;
+  challanId?: string;
+  provider: "shiprocket" | "delhivery" | "dunzo" | "manual";
+  awbNumber: string;
+  recipientName: string;
+  recipientPincode: string;
+}) {
+  const res = await api.post("/pharmacy/courier/shipments", payload);
+  return res.data?.data as CourierShipmentItem;
+}
+
+export async function verifyPackCourierShipment(id: string, locationId: string) {
+  const res = await api.post(`/pharmacy/courier/shipments/${encodeURIComponent(id)}/pack-verify`, { locationId });
+  return res.data?.data as CourierShipmentItem;
+}
+
+export async function handoverCourierShipment(id: string, payload: { locationId: string; riderHandoverRef: string; provider?: string; awbNumber?: string }) {
+  const res = await api.post(`/pharmacy/courier/shipments/${encodeURIComponent(id)}/handover`, payload);
+  return res.data?.data as CourierShipmentItem;
+}
+
+export async function resolveCourierFailure(
+  id: string,
+  payload: { locationId: string; status: "failed" | "cancelled" | "rto"; remarks?: string; returnRestocked?: boolean; paymentReconciled?: boolean },
+) {
+  const res = await api.post(`/pharmacy/courier/shipments/${encodeURIComponent(id)}/resolve-failure`, payload);
+  return res.data?.data as CourierShipmentItem;
 }

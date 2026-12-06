@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Badge, Button, Card, CardTitle, Checkbox, DatePicker, EmptyState, Input, Modal, Select } from "@/components/ui";
+import { Alert, Badge, Button, Card, CardTitle, Checkbox, DatePicker, EmptyState, Input, Modal, Select, Tabs } from "@/components/ui";
 import { Barcode, Camera, Download, Edit3, Layers, Plus, Printer, RotateCw, Share2 } from "lucide-react";
 import { authScopeKey, referenceOwnerKey } from "@/lib/authScope";
 import { useLatestRead } from "@/hooks/useLatestRead";
@@ -41,6 +41,7 @@ import {
   type WholesaleSupplyNature,
 } from "@/lib/pharmacyWholesale";
 import { fetchWholesaleInvoicePdfBlob, isWholesaleB2BInvoice, triggerBlobDownload } from "@/lib/pharmacyWholesaleInvoice";
+import { sendWholesaleInvoiceWhatsApp } from "@/lib/pharmacyWhatsapp";
 import { useAuthStore } from "@/store/authStore";
 import { PharmacyBarcodeScanDialog } from "./PharmacyBarcodeScanDialog";
 import { PharmacyCollectionForm } from "./PharmacyCollectionForm";
@@ -49,8 +50,11 @@ import { PharmacyDeliveryChallanSection } from "./PharmacyDeliveryChallanSection
 import { PharmacyDocumentButton } from "./PharmacyDocumentButton";
 import { PharmacyDrawerGate } from "./PharmacyDrawerGate";
 import { PharmacyPartnerOrdersButton } from "./PharmacyPartnerOrdersModal";
+import { PharmacyAlternatives } from "./PharmacyAlternatives";
 import { PharmacyPartyModal } from "./PharmacyPurchases";
 import { PharmacyWholesaleCompliancePanel } from "./PharmacyWholesaleCompliancePanel";
+import { PharmacyWholesaleQuotation } from "./PharmacyWholesaleQuotation";
+import { PharmacyCourierDispatchPanel } from "./PharmacyCourierDispatchPanel";
 import { PharmacyWholesaleRateContractsModal } from "./PharmacyWholesaleRateContractsModal";
 import { money } from "./pharmacyWorkspace";
 import wholesaleStyles from "./PharmacyWholesaleSale.module.css";
@@ -127,6 +131,7 @@ export function PharmacyWholesaleSale({
   const [productSearch, setProductSearch] = useState("");
   const [scanOpen, setScanOpen] = useState(false);
   const [scanStatus, setScanStatus] = useState("");
+  const [alternativeTarget, setAlternativeTarget] = useState<string | null>(null);
   const [costVisibility, setCostVisibility] = useState(false);
 
   const [lines, setLines] = useState<LocalWholesaleDraftLine[]>([]);
@@ -888,6 +893,8 @@ export function PharmacyWholesaleSale({
     }
   }
 
+  const [activeTab, setActiveTab] = useState<"invoice" | "quotes" | "courier">("invoice");
+  const [courierPrefill, setCourierPrefill] = useState<{ invoiceId?: string; recipientName?: string }>({});
   const batchModalLine = lines.find(l => l.lineId === batchModalLineId) || null;
   const taxMode = serverQuote?.taxContext.taxMode || activeTaxContext?.taxMode || "sgst";
   const splitPartsForEditor: PaymentPart[] = splitAllocation?.parts || [
@@ -896,9 +903,45 @@ export function PharmacyWholesaleSale({
 
   return (
     <section className="space-y-4" aria-label="Wholesale B2B sales workspace">
-      <div className="flex justify-end">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Tabs
+          activeTab={activeTab}
+          onChange={id => setActiveTab(id as "invoice" | "quotes" | "courier")}
+          tabs={[
+            { id: "invoice", label: "B2B Invoice" },
+            { id: "quotes", label: "Quotes & Backorders" },
+            { id: "courier", label: "Courier & Dispatch" },
+          ]}
+        />
         <PharmacyPartnerOrdersButton locationId={locationId} />
       </div>
+      {activeTab === "quotes" && (
+        <PharmacyWholesaleQuotation
+          locationId={locationId}
+          organizationId={organizationId}
+          inventoryMode={inventoryMode}
+          canViewCost={canViewCost}
+          canOverridePrice={canOverridePrice}
+          onConvertedInvoice={res => {
+            setIssuedResult(res);
+            setActiveTab("invoice");
+            void readCounterInvoice(res.invoiceId, locationId)
+              .then(doc => { if (doc) setIssuedInvoiceDoc(doc); })
+              .catch(() => { /* keep converted summary visible */ });
+            void loadRecentB2BInvoices();
+          }}
+        />
+      )}
+      {activeTab === "courier" && (
+        <PharmacyCourierDispatchPanel
+          locationId={locationId}
+          canSell={canSellWholesale}
+          defaultInvoiceId={courierPrefill.invoiceId || issuedResult?.invoiceId || ""}
+          defaultRecipientName={courierPrefill.recipientName || selectedCustomer?.name || ""}
+        />
+      )}
+      {activeTab === "invoice" && (
+      <div className="space-y-4">
       {regulatoryBlockReason && (
         <Alert variant="warning" title="Live B2B invoice issuance restricted">
           {regulatoryBlockReason}
@@ -948,6 +991,26 @@ export function PharmacyWholesaleSale({
               </Button>
               <Button size="xs" variant="outline" icon={<Share2 size={14} />} onClick={() => { void handlePdfDownload(issuedResult.invoiceId, true); }}>
                 Share
+              </Button>
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => {
+                  setShareNote("");
+                  void sendWholesaleInvoiceWhatsApp(
+                    issuedResult.invoiceId,
+                    { locationId, confirmed: true },
+                    `whl_wa_${crypto.randomUUID()}`,
+                  )
+                    .then(res => {
+                      if (alive.current) setShareNote(`WhatsApp queued for ${res.documentNumber || issuedResult.invoiceNumber} via outbox.`);
+                    })
+                    .catch(err => {
+                      if (alive.current) setShareNote(errText(err, "Could not queue WhatsApp PDF share."));
+                    });
+                }}
+              >
+                Send WhatsApp
               </Button>
               {canCollect && issuedInvoiceDoc && ["unpaid", "partially_paid"].includes(issuedInvoiceDoc.status) && (
                 <Button size="xs" onClick={() => setCollectModalOpen(true)}>
@@ -1254,12 +1317,19 @@ export function PharmacyWholesaleSale({
                         <div className="flex flex-wrap items-center gap-1.5">
                           <p className="truncate font-semibold">{product.name}</p>
                           {product.requiresScheduleC && <Badge variant="warning" size="sm">Sch C/C1</Badge>}
+                          {product.scheduleType === "schedule_g" && <Badge variant="warning" size="sm">Sch G</Badge>}
                           {["schedule_x", "narcotic"].includes(product.scheduleType) && <Badge variant="danger" size="sm">{product.scheduleType === "narcotic" ? "NDPS" : "Sch X"}</Badge>}
                           {product.specialtyProfile?.mode === "veterinary" && <Badge variant="warning" size="sm">Vet{product.specialtyProfile.withdrawalPeriodDays ? ` ${product.specialtyProfile.withdrawalPeriodDays}d` : ""}</Badge>}
                           {product.specialtyProfile?.mode === "ayush" && <Badge variant="info" size="sm">AYUSH</Badge>}
+                          {product.specialtyProfile?.mode === "ltc_blister" && <Badge variant="info" size="sm">LTC Blister</Badge>}
+                          {product.specialtyProfile?.mode === "compounding" && <Badge variant="warning" size="sm">Compounding</Badge>}
+                          {product.specialtyProfile?.mode === "radiopharmacy" && <Badge variant="danger" size="sm">Radiopharmacy</Badge>}
                         </div>
                         <p className="text-[11px] text-text-secondary">
-                          {product.manufacturer ? `${product.manufacturer} · ` : ""}HSN {product.hsnCode} · GST {product.gstRate}% · PTR{" "}
+                          {[product.genericName, product.strength, product.manufacturer, product.marketer ? `Mkt: ${product.marketer}` : "", product.rackLocation ? `Rack: ${product.rackLocation}` : ""].filter(Boolean).join(" · ")}
+                        </p>
+                        <p className="text-[11px] text-text-secondary">
+                          HSN {product.hsnCode} · GST {product.gstRate}% · PTR{" "}
                           {product.wholesalePricing.ptrPaise !== undefined
                             ? `${inr(product.wholesalePricing.ptrPaise)}/${unit?.baseUnit || "unit"}`
                             : "—"} · PTS{" "}
@@ -1275,14 +1345,24 @@ export function PharmacyWholesaleSale({
                           {product.wholesalePricing.schemes?.length ? ` · Schemes: ${product.wholesalePricing.schemes.map(s => s.label).join(", ")}` : ""}
                         </p>
                       </div>
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        disabled={!product.eligible || (inventoryMode === "tracked" && product.stockQuantity <= 0)}
-                        onClick={() => addProduct(product)}
-                      >
-                        Add
-                      </Button>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          title="Compare same-salt products"
+                          onClick={() => setAlternativeTarget(product.id)}
+                        >
+                          Compare
+                        </Button>
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          disabled={!product.eligible || (inventoryMode === "tracked" && product.stockQuantity <= 0)}
+                          onClick={() => addProduct(product)}
+                        >
+                          Add
+                        </Button>
+                      </div>
                     </div>
                   );
                 })}
@@ -1343,11 +1423,13 @@ export function PharmacyWholesaleSale({
                       const supply = resolveSchemeFreeUnits(line);
                       const resolvedRate = resolveLocalWholesaleRatePaise(line.product, line.priceBasis, line.manualUnitPricePaise);
                       const hasManualBatches = Boolean(line.batchAllocations?.length);
-                      const activeConfiguredSchemes = (line.product.wholesalePricing.schemes || []).filter(s => s.active !== false);
+                      const configuredSchemeOptions = (line.product.wholesalePricing.schemes || [])
+                        .map((s, origIdx) => ({ s, origIdx }))
+                        .filter(({ s }) => s.active !== false);
                       const schemeOptions = [
                         { value: "", label: "No scheme" },
-                        ...activeConfiguredSchemes.map((s, sIdx) => ({
-                          value: `configured:${sIdx}`,
+                        ...configuredSchemeOptions.map(({ s, origIdx }) => ({
+                          value: `configured:${origIdx}`,
                           label: `${s.label} (${s.buyQuantity}+${s.freeQuantity} ${s.unit === "pack" ? unit.packUnit : unit.baseUnit})`,
                         })),
                         ...WHOLESALE_SCHEME_PRESETS.map(p => ({
@@ -1393,6 +1475,18 @@ export function PharmacyWholesaleSale({
                                 </span>
                               )}
                               <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                {unit.outerPackUnit && unit.packsPerOuter ? (
+                                  <Button
+                                    size="xs"
+                                    variant="ghost"
+                                    onClick={() => {
+                                      invalidateQuote();
+                                      setLines(prev => prev.map(r => (r.lineId === line.lineId ? { ...r, packs: r.packs + unit.packsPerOuter!, batchAllocations: undefined } : r)));
+                                    }}
+                                  >
+                                    +1 {unit.outerPackUnit} ({unit.packsPerOuter} {unit.packUnit})
+                                  </Button>
+                                ) : null}
                                 {inventoryMode === "tracked" && (
                                   <Button
                                     size="xs"
@@ -1712,16 +1806,32 @@ export function PharmacyWholesaleSale({
                 </Alert>
               )}
 
-              {(payablePaise > 5_000_000 || serverQuote?.compliancePreview?.eWayBillApplicable || serverQuote?.compliancePreview?.eInvoiceApplicable) && (
-                <Alert variant="info" title="GST Compliance Preview">
-                  {serverQuote?.compliancePreview?.eInvoiceApplicable && (
-                    <span>E-Invoice IRN applies ({serverQuote.compliancePreview.eInvoiceMode}). </span>
-                  )}
-                  {serverQuote?.compliancePreview?.eWayBillApplicable
-                    ? serverQuote.compliancePreview.eWayBillReason || "E-Way Bill applies prior to dispatch."
-                    : "Consignment exceeds Rs 50,000. Verify GST E-Way Bill compliance before dispatch."}
-                </Alert>
-              )}
+              {(() => {
+                const isInterstatePreview = activeTaxContext?.supplyType === "inter_state";
+                const defaultIntraPaise = ["07", "10", "19", "27", "33"].includes(issuer?.stateCode || "") ? 10_000_000 : 5_000_000;
+                const localThresholdPaise =
+                  serverQuote?.compliancePreview?.eWayBillThresholdPaise ??
+                  (isInterstatePreview
+                    ? (issuer?.complianceConfig?.eWayInterstateThresholdPaise ?? 5_000_000)
+                    : (issuer?.complianceConfig?.eWayIntrastateThresholdPaise ?? defaultIntraPaise));
+                const showCompliancePreview =
+                  payablePaise > localThresholdPaise ||
+                  serverQuote?.compliancePreview?.eWayBillApplicable ||
+                  serverQuote?.compliancePreview?.eInvoiceApplicable;
+                if (!showCompliancePreview) return null;
+                return (
+                  <Alert variant="info" title="GST Compliance Preview">
+                    {serverQuote?.compliancePreview?.eInvoiceApplicable && (
+                      <span>E-Invoice IRN applies ({serverQuote.compliancePreview.eInvoiceMode}). </span>
+                    )}
+                    {serverQuote?.compliancePreview?.eWayBillApplicable
+                      ? serverQuote.compliancePreview.eWayBillReason || "E-Way Bill applies prior to dispatch."
+                      : payablePaise > localThresholdPaise
+                        ? `Consignment exceeds ${inr(localThresholdPaise)} (${isInterstatePreview ? "inter-state" : "intra-state"} threshold). Verify GST E-Way Bill compliance before dispatch.`
+                        : null}
+                  </Alert>
+                );
+              })()}
 
               <dl className="grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-3">
                 <div>
@@ -2069,6 +2179,37 @@ export function PharmacyWholesaleSale({
                     >
                       <Download size={13} aria-hidden="true" />
                     </Button>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      aria-label={`Send WhatsApp ${row.invoiceNumber}`}
+                      onClick={() => {
+                        setShareNote("");
+                        void sendWholesaleInvoiceWhatsApp(
+                          row.id,
+                          { locationId, confirmed: true },
+                          `whl_hist_wa_${crypto.randomUUID()}`,
+                        )
+                          .then(res => {
+                            if (alive.current) setShareNote(`WhatsApp queued for ${res.documentNumber || row.invoiceNumber} via outbox.`);
+                          })
+                          .catch(err => {
+                            if (alive.current) setShareNote(errText(err, "Could not queue WhatsApp PDF share."));
+                          });
+                      }}
+                    >
+                      WhatsApp
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      onClick={() => {
+                        setCourierPrefill({ invoiceId: row.id, recipientName: row.customerSnapshot?.name || "" });
+                        setActiveTab("courier");
+                      }}
+                    >
+                      Courier
+                    </Button>
                   </div>
                 </div>
               ))}
@@ -2271,6 +2412,14 @@ export function PharmacyWholesaleSale({
         />
       )}
 
+      {alternativeTarget && (
+        <PharmacyAlternatives
+          medicineId={alternativeTarget}
+          locationId={locationId}
+          onClose={() => setAlternativeTarget(null)}
+        />
+      )}
+
       {partyModal && canManageParties && (
         <PharmacyPartyModal
           customerOnly
@@ -2293,6 +2442,8 @@ export function PharmacyWholesaleSale({
               .catch(() => {});
           }}
         />
+      )}
+      </div>
       )}
     </section>
   );

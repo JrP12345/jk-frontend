@@ -52,12 +52,26 @@ function triggerBlobDownload(blob: Blob, filename: string) {
 export function PharmacyAccountingExport({ page, filters }: { page: PharmacyReportPage; filters: ReportFilters }) {
   const canTally = tallyExportKinds.has(page.kind);
   const canGstr1Json = gstr1JsonExportKinds.has(page.kind);
+  const isPurchaseSide = page.kind === "purchases" || page.kind === "purchase_returns";
   const isB2bOrCdn = page.kind === "gstr1_b2b" || page.kind === "gstr1_cdn";
   const showReceiptLedgers = page.kind === "collections" || page.kind === "cash_events";
   const showReturnLedger = page.kind === "sales_returns" || page.kind === "gstr1_cdn";
   const showExemptLedger = page.kind === "tax" || page.kind === "gstr1_b2b";
 
-  const [ledgers, setLedgers] = useState(page.kind === "purchases" ? { ...defaults, receivable: "Supplier payables", sales: "Pharmacy purchases", cgst: "Input CGST", sgst: "Input SGST", utgst: "Input UTGST", igst: "Input IGST" } : defaults);
+  const [ledgers, setLedgers] = useState(
+    isPurchaseSide
+      ? {
+          ...defaults,
+          receivable: "Supplier payables",
+          sales: page.kind === "purchase_returns" ? "Purchase returns" : "Pharmacy purchases",
+          cgst: "Input CGST",
+          sgst: "Input SGST",
+          utgst: "Input UTGST",
+          igst: "Input IGST",
+        }
+      : defaults
+  );
+  const [purchaseReturnLedger, setPurchaseReturnLedger] = useState("Purchase Returns");
   const [receiptLedgers, setReceiptLedgers] = useState(defaultReceiptLedgers);
   const [salesReturnLedger, setSalesReturnLedger] = useState("Sales Returns");
   const [salesExemptLedger, setSalesExemptLedger] = useState("Pharmacy exempt sales");
@@ -93,10 +107,23 @@ export function PharmacyAccountingExport({ page, filters }: { page: PharmacyRepo
       if (showExemptLedger && salesExemptLedger.trim()) {
         mappedReceiptLedgers.salesExempt = salesExemptLedger.trim();
       }
-      const options = {
+      const options: Record<string, unknown> = {
         partyByName,
         ...(companyName.trim() ? { companyName: companyName.trim() } : {}),
         ...(Object.keys(mappedReceiptLedgers).length ? { receiptLedgers: mappedReceiptLedgers } : {}),
+        ...(isPurchaseSide
+          ? {
+              purchaseLedgers: {
+                supplierPayable: ledgers.receivable,
+                purchase: ledgers.sales,
+                purchaseReturn: page.kind === "purchase_returns" ? (purchaseReturnLedger.trim() || ledgers.sales) : undefined,
+                inputCgst: ledgers.cgst,
+                inputSgst: ledgers.sgst,
+                inputUtgst: ledgers.utgst,
+                inputIgst: ledgers.igst,
+              },
+            }
+          : {}),
       };
       const response = await api.post(
         `/pharmacy/reports/${page.kind}/accounting-export`,
@@ -208,7 +235,7 @@ export function PharmacyAccountingExport({ page, filters }: { page: PharmacyRepo
               <fieldset className="space-y-3" disabled={busy}>
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                   <Checkbox
-                    label={page.kind === "purchases" ? "Use supplier name as Tally party ledger" : "Use buyer name as Tally party ledger for B2B"}
+                    label={isPurchaseSide ? "Use supplier name as Tally party ledger" : "Use buyer name as Tally party ledger for B2B"}
                     checked={partyByName}
                     onChange={event => setPartyByName(event.target.checked)}
                   />
@@ -253,6 +280,16 @@ export function PharmacyAccountingExport({ page, filters }: { page: PharmacyRepo
                       value={salesReturnLedger}
                       maxLength={100}
                       onChange={event => setSalesReturnLedger(event.target.value)}
+                    />
+                  )}
+
+                  {page.kind === "purchase_returns" && (
+                    <Input
+                      size="sm"
+                      label="Tally purchaseReturn ledger"
+                      value={purchaseReturnLedger}
+                      maxLength={100}
+                      onChange={event => setPurchaseReturnLedger(event.target.value)}
                     />
                   )}
 

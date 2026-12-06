@@ -26,6 +26,7 @@ import { prepareIssuedCheckoutPayment } from "@/lib/pharmacyPayment";
 import { PharmacyCollections } from "./PharmacyCollections";
 import type { CounterPaymentPreference } from "./PharmacyCollectionForm";
 import { PharmacyProductReview } from "./PharmacyProductReview";
+import { PharmacyAlternatives } from "./PharmacyAlternatives";
 import { PharmacyCatalogueDiscovery } from "./PharmacyCatalogueDiscovery";
 import { PharmacyCounterSkeleton } from "./PharmacyCounterSkeleton";
 import { PharmacyCounterSaveStatus } from "./PharmacyCounterSaveStatus";
@@ -48,6 +49,7 @@ import { useBarcodeScanner } from "@/hooks/useBarcodeScanner";
 import { looksLikeExactBarcode, normalizeBarcodeInput } from "@/lib/pharmacyBarcode";
 import { PharmacyBarcodeScanDialog } from "./PharmacyBarcodeScanDialog";
 import { PharmacyQuickProductModal } from "./PharmacyQuickProductModal";
+import { counterSetupMessages, needsCounterProductDetails } from "@/lib/pharmacyCounterReadiness";
 
 type CartLine = { lineId: string; product: CounterProduct; packs: string; loose: string; discount: string };
 type PickupRef = { id: string; revision: number; customizable?: boolean };
@@ -60,14 +62,14 @@ function savedKey(storageKey: string) {
   if (key !== null && !/^[a-zA-Z0-9_-]{8,100}$/.test(key)) throw new Error("Sale reference requires review before another issue.");
   return key;
 }
-interface Props { onViewHistory?: () => void; toolbarContext?: ReactNode; toolbarActions?: ReactNode; initialPickup?: StaffPickup | null; onPickupConsumed?: () => void; onPickupPrepared?: () => void; locationId: string; inventoryMode?: "tracked" | "billing_only"; canCollect: boolean; canOpenTill?: boolean; compact?: boolean; canManageCatalog?: boolean; canReceiveStock?: boolean; canReviewProducts?: boolean; onProductReviewed?: () => void; onCreateLocal?: (name: string) => void; catalogueEditorOpen?: boolean; catalogueRevision?: number }
+interface Props { onViewHistory?: () => void; toolbarContext?: ReactNode; toolbarActions?: ReactNode; initialPickup?: StaffPickup | null; onPickupConsumed?: () => void; onPickupPrepared?: () => void; locationId: string; inventoryMode?: "tracked" | "billing_only"; canCollect: boolean; canOpenTill?: boolean; canViewCost?: boolean; compact?: boolean; canManageCatalog?: boolean; canReceiveStock?: boolean; canReviewProducts?: boolean; onProductReviewed?: () => void; onCreateLocal?: (name: string) => void; onEditProduct?: (id: string) => void; catalogueEditorOpen?: boolean; catalogueRevision?: number }
 export function PharmacyCounter(props: Props) {
   const user = useAuthStore(state => state.user), scope = authScopeKey(user);
   return <PharmacyOfflineCounterGate key={`${scope}:${props.locationId}:${props.inventoryMode || "tracked"}`} organizationId={user?.organization_id} locationId={props.locationId} actorId={user?.id} canIssue={props.canCollect}>
     <CounterSession {...props} />
   </PharmacyOfflineCounterGate>;
 }
-function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initialPickup, onPickupConsumed, onPickupPrepared, locationId, inventoryMode = "tracked", canCollect, canOpenTill = false, compact = false, canManageCatalog = false, canReceiveStock = false, canReviewProducts = false, onProductReviewed, onCreateLocal, catalogueEditorOpen = false, catalogueRevision = 0 }: Props) {
+function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initialPickup, onPickupConsumed, onPickupPrepared, locationId, inventoryMode = "tracked", canCollect, canOpenTill = false, canViewCost, compact = false, canManageCatalog = false, canReceiveStock = false, canReviewProducts = false, onProductReviewed, onCreateLocal, onEditProduct, catalogueEditorOpen = false, catalogueRevision = 0 }: Props) {
   const availability = usePharmacyCounterAvailability(locationId);
   const user = useAuthStore(state => state.user), scope = authScopeKey(user), storageKey = `pharmacy-sale:${referenceOwnerKey(user)}:${locationId}`;
   const [initial] = useState(() => { try { return { key: savedKey(storageKey), error: "" }; } catch (failure) { return { key: null, error: message(failure) }; } });
@@ -90,6 +92,7 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
   const [paymentEditor, setPaymentEditor] = useState(false), [advancedPayment, setAdvancedPayment] = useState<CounterPaymentAllocation | null>(null);
   const [customerError, setCustomerError] = useState(""), [customerLoading, setCustomerLoading] = useState(false);
   const [reviewing, setReviewing] = useState<string | null>(null);
+  const [alternativeTarget, setAlternativeTarget] = useState<string | null>(null);
   const [catalogueOpen, setCatalogueOpen] = useState(false);
   const [cameraScanOpen, setCameraScanOpen] = useState(false);
   const [quickModalOpen, setQuickModalOpen] = useState(false);
@@ -101,7 +104,7 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
   const [printDocument, setPrintDocument] = useState<CounterInvoice>();
   const [catalogue] = useState(() => createPharmacyCatalogue(scope, locationId, inventoryMode)), [journal] = useState(() => createSaleJournal(scope, locationId));
   const [catalogueVersion, setCatalogueVersion] = useState(0), [catalogueReady, setCatalogueReady] = useState(false), [journalReady, setJournalReady] = useState(false), [network, setNetwork] = useState("unknown");
-  usePharmacyCatalogueSync(scope, locationId, catalogue, network === "online");
+  const { status: catalogueSyncStatus, busy: catalogueSyncing, progress: catalogueProgress, refresh: refreshCatalogueSync } = usePharmacyCatalogueSync(scope, locationId, catalogue, network === "online");
   const [recentInvoice, setRecentInvoice] = useState<string | null>(null), [lastSavedBill, setLastSavedBill] = useState<CounterResult | null>(null);
   const [viewRecentInvoice, setViewRecentInvoice] = useState<string | null>(null);
   const [priorPayment, setPriorPayment] = useState<string | null>(null);
@@ -216,6 +219,8 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
     if (pickupLocked) { setError("Keep this parcel bill to its requested items. Hold or clear it before a separate purchase."); return; }
     if (!editable && !(allowFromModal && counterUnlocked)) return;
     if (product.saleBlocked) { setSearchError("This product is on a sale hold. Ask your organization administrator to review the recorded restriction."); return; }
+    const missing = counterSetupMessages(product.counterSetupBlockers, inventoryMode === "billing_only");
+    if (missing.length) { setSearchError(`${product.name} needs attention before billing. ${missing.join(", ")}.`); return; }
     if (!product.eligible || !product.unitDefinition) { setSearchError("This product needs its reviewed prescription or inventory workflow."); return; }
     if (inventoryMode === "tracked" && product.stockQuantity === 0) { setSearchError("This product is out of stock in the current snapshot. Refresh products before adding it."); return; }
     if (!lines.some(line => line.product.id === product.id) && lines.length >= 100) { setSearchError("A counter invoice supports at most 100 distinct products."); return; }
@@ -604,24 +609,34 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
               {!displayProducts.length && !productLookupDone && !searching && !frequentOnly && <EmptyState icon={<Search aria-hidden="true" />} title="Find a medicine" description="Type a name, scan a barcode or browse branch products." className="py-5" />}
               {frequentOnly && !displayProducts.length && !searching && <p className={pos.hint}>Products you add often appear here. Clear filters to browse all products.</p>}
               {displayProducts.length > 0 && !visibleProducts.length && <p className={pos.hint}>{productFilter.includes("frequent") ? "Products you add often appear here. Clear filters to browse all products." : "No products match these types. Clear filters or search again."}</p>}
-              {visibleProducts.map((product, index) => { const snapshot = catalogue.price(product.id), observedRate = snapshot && snapshot.quantity > 0 ? snapshot.grossPaise / snapshot.quantity : null, cachedRate = observedRate ?? (Number.isSafeInteger(product.retailPricePaise) && product.retailPricePaise! >= 0 ? product.retailPricePaise! : null); return <article key={product.id} className={pos.product} data-picked={keyboardPicking && index === picked} data-added={addedProduct?.id === product.id || undefined}>
+              {visibleProducts.map((product, index) => { const snapshot = catalogue.price(product.id), observedRate = snapshot && snapshot.quantity > 0 ? snapshot.grossPaise / snapshot.quantity : null, cachedRate = observedRate ?? (Number.isSafeInteger(product.retailPricePaise) && product.retailPricePaise! >= 0 ? product.retailPricePaise! : null);
+                const missing = counterSetupMessages(product.counterSetupBlockers, inventoryMode === "billing_only");
+                const needsDetails = needsCounterProductDetails(product.counterSetupBlockers, inventoryMode === "billing_only");
+                const needsReview = !product.counterSetupBlockers || product.counterSetupBlockers.some(blocker => blocker === "sale_review" || blocker === "tax_review");
+                return <article key={product.id} className={pos.product} data-picked={keyboardPicking && index === picked} data-added={addedProduct?.id === product.id || undefined}>
                 {addedProduct?.id === product.id && <span key={addedProduct.sequence} className={pos.addedFeedback} aria-hidden="true" />}
-                {product.eligible && !product.saleBlocked && product.unitDefinition ? <Button variant="ghost" disabled={!editable || inventoryMode === "tracked" && product.stockQuantity === 0} className={pos.productPick} aria-label={`Add ${productLabel(product)}`} onClick={event => add(product, event.detail === 0 || Boolean(window.matchMedia?.("(hover: hover) and (pointer: fine)").matches))}><span className={pos.productBody}>
+                {product.eligible && !product.saleBlocked && product.unitDefinition && !missing.length ? <Button variant="ghost" disabled={!editable || inventoryMode === "tracked" && product.stockQuantity === 0} className={pos.productPick} aria-label={`Add ${productLabel(product)}`} onClick={event => add(product, event.detail === 0 || Boolean(window.matchMedia?.("(hover: hover) and (pointer: fine)").matches))}><span className={pos.productBody}>
                   <span className={pos.productHeading}><strong>{product.name}{product.strength && !product.name.toLowerCase().includes(product.strength.toLowerCase()) && <span className={pos.strength}> {product.strength}</span>}</strong><strong className={pos.productRate} title={observedRate === null ? "Catalogue retail price; batch price is checked at billing" : "Last checked unit price; revalidated when saving"}>{cachedRate === null ? "—" : money(cachedRate / 100)}</strong></span>
-                  <span className={pos.productMeta}><span title={[product.rackLocation ? `Rack ${product.rackLocation}` : "", product.manufacturer, snapshot?.batches[0] ? `Batch ${snapshot.batches[0].batchNumber} · Exp ${snapshot.batches[0].expiryValue}` : "Batch checked at billing", inventoryMode === "billing_only" ? "Stock not tracked" : `${product.stockQuantity} ${product.unitDefinition.baseUnit} in stock (snapshot)`].filter(Boolean).join(" · ")}>{product.rackLocation && <>Rack {product.rackLocation} · </>}{inventoryMode === "billing_only" ? "Stock not tracked" : product.stockQuantity === 0 ? "Out of stock" : `${product.stockQuantity} in stock`}{product.manufacturer && <> · {product.manufacturer}</>}{snapshot?.batches[0] && <> · {snapshot.batches[0].batchNumber} · {snapshot.batches[0].expiryValue}</>}</span><span>{cachedRate === null ? "Price at billing" : `/${product.unitDefinition.baseUnit}`} · {product.unitDefinition.packUnit} {product.unitDefinition.unitsPerPack}</span></span>
-                  {(["schedule_x", "narcotic"].includes(product.scheduleType || "") || (product.specialtyProfile?.mode && product.specialtyProfile.mode !== "standard")) && (
+                  <span className={pos.productMeta}><span title={[product.rackLocation ? `Rack ${product.rackLocation}` : "", product.manufacturer, product.marketer ? `Mkt ${product.marketer}` : "", snapshot?.batches[0] ? `Batch ${snapshot.batches[0].batchNumber} · Exp ${snapshot.batches[0].expiryValue}` : "Batch checked at billing", inventoryMode === "billing_only" ? "Stock not tracked" : `${product.stockQuantity} ${product.unitDefinition.baseUnit} in stock (snapshot)`].filter(Boolean).join(" · ")}>{product.rackLocation && <>Rack {product.rackLocation} · </>}{inventoryMode === "billing_only" ? "Stock not tracked" : product.stockQuantity === 0 ? "Out of stock" : `${product.stockQuantity} in stock`}{product.manufacturer && <> · {product.manufacturer}</>}{snapshot?.batches[0] && <> · {snapshot.batches[0].batchNumber} · {snapshot.batches[0].expiryValue}</>}</span><span>{cachedRate === null ? "Price at billing" : `/${product.unitDefinition.baseUnit}`} · {product.unitDefinition.packUnit} {product.unitDefinition.unitsPerPack}</span></span>
+                  {(product.scheduleType === "schedule_g" || ["schedule_x", "narcotic"].includes(product.scheduleType || "") || (product.specialtyProfile?.mode && product.specialtyProfile.mode !== "standard")) && (
                     <span className="mt-1 flex flex-wrap gap-1">
+                      {product.scheduleType === "schedule_g" && <Badge variant="warning" size="sm">Sch G</Badge>}
                       {["schedule_x", "narcotic"].includes(product.scheduleType || "") && <Badge variant="danger" size="sm">{product.scheduleType === "narcotic" ? "NDPS" : "Sch X"}</Badge>}
                       {product.specialtyProfile?.mode === "veterinary" && <Badge variant="warning" size="sm">Vet{product.specialtyProfile.withdrawalPeriodDays ? ` · Withdrawal ${product.specialtyProfile.withdrawalPeriodDays}d` : ""}</Badge>}
                       {product.specialtyProfile?.mode === "ayush" && <Badge variant="info" size="sm">AYUSH{product.specialtyProfile.ayushSystem ? ` · ${product.specialtyProfile.ayushSystem}` : ""}</Badge>}
                       {product.specialtyProfile?.mode === "ltc_blister" && <Badge variant="info" size="sm">LTC {product.specialtyProfile.blisterCycleDays || 28}d</Badge>}
+                      {product.specialtyProfile?.mode === "compounding" && <Badge variant="warning" size="sm">Compounding</Badge>}
                       {product.specialtyProfile?.mode === "radiopharmacy" && <Badge variant={product.specialtyProfile.professionalValidation?.validated ? "info" : "warning"} size="sm">Radiopharmacy</Badge>}
                     </span>
                   )}
                 </span></Button>
-                : <div className={pos.blocked}><strong>{product.name}</strong>{product.saleBlocked ? <><p>{product.saleBlockReason || "This product is on a sale hold."} Ask your administrator to review Product / batch sale holds in Inventory.</p><Badge variant="warning">Sale hold</Badge></> : <><p>{!product.unitDefinition ? "Product units must be configured in Inventory." : "A sale classification review or authorized supply workflow is required."}{!canReview && " Ask your organization administrator to review this product."}</p>{canReview ? <Button size="sm" variant="outline" disabled={!editable} aria-label={`Review product ${product.name}`} onClick={() => reviewProduct(product.id)}>Review product</Button> : <Badge variant="warning">Product review required</Badge>}</>}</div>}
+                : <div className={pos.blocked}><strong>{product.name}</strong>{product.saleBlocked ? <><p>{product.saleBlockReason || "This product is on a sale hold."} Ask your administrator to review Product / batch sale holds in Inventory.</p><Badge variant="warning">Sale hold</Badge></> : <>{missing.length ? <ul className="list-disc pl-4">{missing.map(item => <li key={item}>{item}</li>)}</ul> : <p>{!product.unitDefinition ? "Product units must be configured in Inventory." : "A sale classification review or authorized supply workflow is required."}{!canReview && " Ask your organization administrator to review this product."}</p>}
+                  {needsDetails && canManageCatalog && onEditProduct && <Button size="sm" variant="outline" disabled={!editable} onClick={() => onEditProduct(product.id)}>Edit product details</Button>}
+                  {needsReview && (canReview ? <Button size="sm" variant="outline" disabled={!editable} aria-label={`Review product ${product.name}`} onClick={() => reviewProduct(product.id)}>Review product</Button> : <Badge variant="warning">Product review required</Badge>)}</>}</div>}
+                {product.genericName && <div className="flex justify-end border-t border-border/40 px-2 py-0.5"><Button size="xs" variant="ghost" className="h-auto py-0.5 text-[11px]" disabled={!editable || network === "offline"} onClick={() => setAlternativeTarget(product.id)}>Compare alternatives</Button></div>}
               </article>; })}
               {!search.trim() && !searching && <Button variant="ghost" size="sm" fullWidth aria-label="Browse branch products" disabled={!editable} onClick={() => { void lookup(false, undefined, false, true); }}>Refresh products</Button>}
+              {network === "online" && <Button variant="ghost" size="xs" fullWidth disabled={catalogueSyncing} onClick={() => { void refreshCatalogueSync(); }}>{catalogueSyncing ? `Syncing offline index (${catalogueProgress})...` : catalogueSyncStatus.checkedAt ? "Sync offline catalogue cache" : "Prepare offline search index"}</Button>}
               {canManageCatalog && <Button variant="outline" size="sm" fullWidth disabled={!editable || network !== "online"} onClick={() => { invalidate(); setCatalogueOpen(true); }}>Find in shared catalogue</Button>}
               {canManageCatalog && <Button variant="outline" size="sm" fullWidth disabled={!editable || network !== "online"} onClick={() => { invalidate(); setQuickModalOpen(true); }} icon={<Plus size={14} aria-hidden="true" />}>Quick add manual product</Button>}
               {canManageCatalog && onCreateLocal && <Button variant="ghost" size="sm" fullWidth disabled={!editable || network !== "online"} onClick={() => { invalidate(); onCreateLocal(search.trim()); }}>Add custom product</Button>}
@@ -777,6 +792,7 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
     {reminderCustomer && <PharmacyCustomerReminders key={`${scope}:${locationId}:${reminderCustomer}`} partyId={reminderCustomer} locationId={locationId} onClose={() => setReminderCustomer(null)} />}
     {priorPayment && <Modal open presentation="sheet" title="Resolve earlier payment" size="lg" onClose={() => setPriorPayment(null)}><PharmacyCollections locationId={locationId} canCollect={canCollect} canOpenTill={canOpenTill} initialInvoiceId={priorPayment} checkoutOnly embeddedCheckout autoAcknowledge onCollected={receipt => { if (receipt.invoiceId === priorPayment) { setPriorPayment(null); setError(""); } }} /></Modal>}
     {viewRecentInvoice && <PharmacyCollections locationId={locationId} canCollect={false} initialInvoiceId={viewRecentInvoice} focusOnly onInvoiceClose={() => setViewRecentInvoice(null)} />}
+    {alternativeTarget && <PharmacyAlternatives medicineId={alternativeTarget} locationId={locationId} onClose={() => setAlternativeTarget(null)} />}
     {canReview && reviewing && <PharmacyProductReview medicineId={reviewing} locationId={locationId} onReviewed={invalidate} onClose={() => { setReviewing(null); onProductReviewed?.(); void lookup(exactLookup, undefined, false, true); }} />}
     {canManageCatalog && catalogueOpen && <PharmacyCatalogueDiscovery locationId={locationId} inventoryMode={inventoryMode} initialSearch={search} onClose={() => setCatalogueOpen(false)} onCreateLocal={onCreateLocal ? () => { setCatalogueOpen(false); onCreateLocal(search.trim()); } : undefined} onAdded={product => {
       setCatalogueOpen(false); setSearch(product.name); setProducts([]); setNextProduct(null); setProductLookupDone(false);
@@ -798,7 +814,7 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
         initialBarcode={looksLikeExactBarcode(search) ? search.trim() : ""}
         initialName={!looksLikeExactBarcode(search) ? search.trim() : ""}
         canReceiveStock={canReceiveStock}
-        canViewCost={hasAnyPermission(user, "PHARMACY_VIEW_COST", "MANAGE_MEDICINES")}
+        canViewCost={canViewCost ?? hasAnyPermission(user, "PHARMACY_VIEW_COST", "MANAGE_MEDICINES")}
         canReviewProducts={canReview}
         onClose={() => setQuickModalOpen(false)}
         onCreated={({ counterProduct: created, addToCart }) => {

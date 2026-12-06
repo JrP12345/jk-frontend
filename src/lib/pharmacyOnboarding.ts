@@ -13,9 +13,16 @@ export function parseStoredPharmacySetup(value: string | null): PharmacySetupPro
   let proof: PharmacySetupProof; try { proof = JSON.parse(value); } catch { throw new Error("Saved business setup reference needs review"); }
   if (!proof || !id(proof.requestId) || !/^[a-f\d]{64}$/.test(proof.setupToken) || !/^[a-zA-Z0-9_-]{8,100}$/.test(proof.completionKey)) throw new Error("Saved business setup reference needs review"); return proof;
 }
-export async function readPharmacyTrials(signal?: AbortSignal): Promise<PharmacyTrialOption[]> {
-  const data = (await api.get("/pharmacy/onboarding/options", { signal })).data?.data;
+function parsePharmacyTrials(data: { items?: PharmacyTrialOption[] } | undefined): PharmacyTrialOption[] {
   if (!data || !Array.isArray(data.items) || data.items.length > 20 || data.items.some((row: PharmacyTrialOption) => !id(row.id) || typeof row.name !== "string" || row.name.length > 200 || !Number.isSafeInteger(row.trialDays) || row.trialDays < 1 || row.trialDays > 365 || !Number.isSafeInteger(row.monthlyTotalPaise) || row.monthlyTotalPaise < 0 || row.currency !== "INR" || !Number.isSafeInteger(row.maxStaff) || row.maxStaff < 1 || !/^[a-f\d]{64}$/.test(row.fingerprint))) throw new Error("Published pharmacy trials could not be confirmed"); return data.items;
+}
+export async function readPharmacyTrials(signal?: AbortSignal): Promise<PharmacyTrialOption[]> {
+  return parsePharmacyTrials((await api.get("/pharmacy/onboarding/options", { signal })).data?.data);
+}
+export async function readAssistedPharmacyTrials(signal?: AbortSignal, preferredPlanId?: string): Promise<PharmacyTrialOption[]> {
+  return parsePharmacyTrials((await api.get("/admin/pharmacy/onboarding/options", {
+    signal, params: preferredPlanId && id(preferredPlanId) ? { planId: preferredPlanId } : undefined,
+  })).data?.data);
 }
 export async function startPharmacySetup(input: PharmacySetupInput) {
   const data = (await api.post("/pharmacy/onboarding/start", input)).data?.data;

@@ -92,7 +92,7 @@ it("requires confirmation of actual money and validates cash before sending a pa
 it("restores an uncertain supply after unmount and checks the original key without creating another bill", async () => {
   vi.mocked(issueCounter).mockRejectedValue({ response: { status: 500, data: { message: "Outcome unknown" } } });
   const first = mount(); await prepare(); fireEvent.click(screen.getByRole("button", { name: "Issue bill for collection" }));
-  await screen.findByText("Outcome unknown"); const [input, key] = vi.mocked(issueCounter).mock.calls[0];
+  await screen.findByText("The service could not complete this request. Please try again shortly."); const [input, key] = vi.mocked(issueCounter).mock.calls[0];
   first.unmount();
   vi.mocked(recoverCounter).mockResolvedValue({ invoiceId: "invoice", invoiceNumber: "INV-001", dispenseId: "dispense", requestKey: key, totalPaise: input.expectedTotalPaise, status: "unpaid" });
   mount(); fireEvent.click(await screen.findByRole("button", { name: "Check saved result" }));

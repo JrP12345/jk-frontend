@@ -76,8 +76,16 @@ export async function createIpdRequisition(payload: {
   return res.data?.data as IpdRequisitionItem;
 }
 
-export async function issueIpdRequisition(id: string, locationId: string) {
-  const res = await api.post(`/pharmacy/ipd/requisitions/${encodeURIComponent(id)}/issue`, { locationId });
+export async function issueIpdRequisition(
+  id: string,
+  locationId: string,
+  options?: { doctorId?: string; vaultCustodyVerified?: boolean },
+) {
+  const res = await api.post(`/pharmacy/ipd/requisitions/${encodeURIComponent(id)}/issue`, {
+    locationId,
+    ...(options?.doctorId ? { doctorId: options.doctorId } : {}),
+    ...(options?.vaultCustodyVerified ? { vaultCustodyVerified: true } : {}),
+  });
   return res.data?.data as IpdRequisitionItem;
 }
 
@@ -106,14 +114,37 @@ export async function reconcileIpdDischarge(payload: {
   locationId: string;
   admissionRef: string;
   patientId?: string;
+  encounterId?: string;
+  doctorId?: string;
+  payerName?: string;
+  policyNumber?: string;
+  defaultCopayPercent?: number;
 }) {
   const res = await api.post("/pharmacy/ipd/discharge-reconcile", payload);
-  return res.data?.data as { invoiceId: string; invoiceNumber: string; totalAmount: number; requisitionsCount: number };
+  return res.data?.data as {
+    invoiceId: string;
+    invoiceNumber: string;
+    totalAmount: number;
+    taxAmount?: number;
+    requisitionsCount: number;
+    claim?: { claimId: string; claimNumber: string; payerSharePaise: number; patientCopayPaise: number };
+  };
 }
 
 export async function listCrashCarts(locationId: string) {
   const res = await api.get(`/pharmacy/ipd/crash-carts?locationId=${encodeURIComponent(locationId)}`);
   return (res.data?.data?.items || []) as CrashCartItem[];
+}
+
+export async function saveCrashCart(payload: {
+  locationId: string;
+  cartCode: string;
+  wardOrOtName: string;
+  sealNumber?: string;
+  items: Array<{ medicineId: string; parLevelQty: number; currentQty: number }>;
+}) {
+  const res = await api.post("/pharmacy/ipd/crash-carts", payload);
+  return res.data?.data as CrashCartItem;
 }
 
 export async function consumeCrashCart(payload: {

@@ -74,3 +74,62 @@ it("rejects malformed method totals and changed branch or close state", async ()
   api.get.mockResolvedValueOnce(response({ active: { ...drawer, drawerTotals: { ...drawer.drawerTotals, incoming: {} } } })); await expect(activeDrawer("branch")).rejects.toThrow(/method totals/);
   api.post.mockResolvedValueOnce(response({ kind: "close", locationId: "branch", resultId: drawer.id, requestKey: "reference-1", drawer })); await expect(submitDrawer("branch", { kind: "close", key: "reference-1", drawerId: drawer.id }, {})).rejects.toThrow(/state needs review/);
 });
+it("displays tender reconciliation summary and resolves closed drawer cash variance as supervisor", async () => {
+  const closedShort = {
+    ...closed,
+    id: "f".repeat(24),
+    countedCashPaise: 9500,
+    actualCashCounted: 95,
+    cashVariancePaise: -500,
+    cashVariance: -5,
+    varianceReason: "Counter short by Rs 5",
+    varianceResolutionStatus: "pending_supervisor" as const,
+  };
+  api.get.mockImplementation(async (url: string) => {
+    if (url.endsWith("/till/reconciliation")) {
+      return response({
+        startDate: "2026-10-21",
+        endDate: "2026-10-21",
+        pendingVarianceCount: 1,
+        tenderSummary: [{ method: "upi", counterInPaise: 25000, settlementInPaise: 0, outflowPaise: 0, netPaise: 25000 }],
+        gatewaySummary: { exceptionCount: 1, exceptionPaise: 5000, items: [] },
+      });
+    }
+    if (url.endsWith("/history")) return response({ items: [closedShort], nextCursor: null });
+    if (url.includes(`/till/${closedShort.id}`)) return response(closedShort);
+    return response({ active: null });
+  });
+  api.post.mockResolvedValueOnce(
+    response({
+      ...closedShort,
+      varianceResolutionStatus: "resolved",
+      varianceResolution: {
+        resolutionType: "shortage_recovered",
+        resolvedByName: "Supervisor",
+        resolvedAt: "2026-10-21T11:00:00Z",
+        referenceNumber: "REC-SLIP-1",
+        notes: "Cash recovered from cashier",
+      },
+    }),
+  );
+
+  mount();
+  await screen.findByText(/Today's Tender & Gateway Reconciliation/);
+  expect(screen.getByText(/payment gateway intent\(s\) awaiting reconciliation/)).toBeInTheDocument();
+
+  fireEvent.click(await screen.findByRole("button", { name: new RegExp(`View drawer ${closedShort.drawerCode}`) }));
+  await screen.findByText("Supervisor cash variance resolution");
+
+  select("Resolution action", "shortage_recovered");
+  change("Reference #", "REC-SLIP-1");
+  change("Supervisor notes", "Cash recovered from cashier");
+  fireEvent.click(screen.getByRole("button", { name: "Resolve variance" }));
+
+  await waitFor(() =>
+    expect(api.post).toHaveBeenCalledWith(
+      `/pharmacy/till/${closedShort.id}/resolve-variance`,
+      { locationId: "branch", resolutionType: "shortage_recovered", referenceNumber: "REC-SLIP-1", notes: "Cash recovered from cashier" },
+    ),
+  );
+  await screen.findByText(/Resolved \(shortage recovered\) by Supervisor/);
+});

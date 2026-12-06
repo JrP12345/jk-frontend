@@ -517,9 +517,18 @@ export function PharmacyCustomerFinance({
                               </Badge>
                             </div>
                           </div>
-                          {pdc.allocations.length > 0 && (
+                          {((pdc.intendedAllocations || pdc.allocations || []) as Array<{ invoiceId: string; invoiceNumber?: string; amountPaise: number }>).length > 0 && (
                             <p className="text-[11px] text-text-secondary">
-                              Against: {pdc.allocations.map(a => `${a.invoiceNumber} (${money(a.amountPaise / 100)})`).join(", ")}
+                              Against:{" "}
+                              {(pdc.intendedAllocations || pdc.allocations || [])
+                                .map(a => {
+                                  const invNum =
+                                    a.invoiceNumber ||
+                                    statement.invoices.find(inv => inv.invoiceId === a.invoiceId)?.invoiceNumber ||
+                                    "Invoice";
+                                  return `${invNum} (${money(a.amountPaise / 100)})`;
+                                })
+                                .join(", ")}
                             </p>
                           )}
                           {pdc.clearanceReference && (
@@ -552,7 +561,7 @@ export function PharmacyCustomerFinance({
                                       setPdcAllocOpen(prev => {
                                         if (prev === pdc.eventId) return null;
                                         const seed: Record<string, string> = {};
-                                        for (const a of pdc.allocations || []) {
+                                        for (const a of pdc.intendedAllocations || pdc.allocations || []) {
                                           seed[a.invoiceId] = (a.amountPaise / 100).toFixed(2);
                                         }
                                         setPdcAllocValues(curr => ({ ...curr, [pdc.eventId]: { ...seed, ...(curr[pdc.eventId] || {}) } }));
@@ -1169,14 +1178,14 @@ function CustomerCreditNoteForm({
 }) {
   const poolNotes = [
     ...(statement.creditNotes || [])
-      .filter(n => n.remainingAllocatablePaise > 0)
+      .filter(n => (n.availableToAllocatePaise ?? n.remainingAllocatablePaise ?? 0) > 0)
       .map(n => ({
         poolKey: `cn:${n.creditNoteId}`,
         kind: "credit_note" as const,
         id: n.creditNoteId,
         label: n.creditNoteNumber,
         sourceInvoiceId: n.sourceInvoiceId,
-        availablePaise: n.remainingAllocatablePaise,
+        availablePaise: n.availableToAllocatePaise ?? n.remainingAllocatablePaise ?? 0,
       })),
     ...(statement.financialNotes || [])
       .filter(n => n.noteKind === "credit_note" && (n.availableToAllocatePaise ?? 0) > 0)
@@ -1252,11 +1261,11 @@ function CustomerCreditNoteForm({
                 <strong>{cnRow.creditNoteNumber}</strong> ({cnRow.noteKind === "commercial_credit_note" ? "Commercial" : "GST"}) · From{" "}
                 {cnRow.sourceInvoiceNumber}
                 <p className="text-[11px] text-text-secondary">
-                  Total {money(cnRow.payablePaise / 100)} · Allocated {money(cnRow.allocatedPaise / 100)} · Available to transfer{" "}
-                  <strong>{money(cnRow.remainingAllocatablePaise / 100)}</strong>
+                  Total {money(cnRow.payablePaise / 100)} · Allocated {money((cnRow.allocatedOutPaise ?? cnRow.allocatedPaise ?? 0) / 100)} · Available to transfer{" "}
+                  <strong>{money((cnRow.availableToAllocatePaise ?? cnRow.remainingAllocatablePaise ?? 0) / 100)}</strong>
                 </p>
               </div>
-              {cnRow.remainingAllocatablePaise > 0 && (
+              {(cnRow.availableToAllocatePaise ?? cnRow.remainingAllocatablePaise ?? 0) > 0 && (
                 <Button size="xs" variant={activeNote?.poolKey === `cn:${cnRow.creditNoteId}` ? "primary" : "outline"} onClick={() => setSelectedPoolKey(`cn:${cnRow.creditNoteId}`)}>
                   Select CN
                 </Button>

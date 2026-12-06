@@ -312,6 +312,8 @@ export function PharmacySupplierFinance({
 type Target = {
   id: string;
   field: "purchaseId" | "purchaseReturnId" | "financialNoteId" | "openingBalanceId";
+  targetPurchaseId?: string;
+  isUnlinked?: boolean;
   label: string;
   maximum: number;
   revision: number;
@@ -338,28 +340,37 @@ function SupplierSettlementForm({
   const [confirmed, setConfirmed] = useState(false);
   const [error, setError] = useState("");
   const [page, setPage] = useState(0);
+  const [unlinkedBillId, setUnlinkedBillId] = useState(() => statement.purchases.find(p => p.duePaise > 0)?.purchaseId || "");
 
   const credit = kind === "supplier_credit";
+  const selectedUnlinkedPurchase = statement.purchases.find(p => p.purchaseId === unlinkedBillId);
   const targets: Target[] = credit
     ? [
-        ...statement.returns
-          .filter(row => row.purchaseId)
-          .map(row => ({
+        ...statement.returns.map(row => {
+          const linkedPurchase = row.purchaseId ? statement.purchases.find(p => p.purchaseId === row.purchaseId) : selectedUnlinkedPurchase;
+          const docLabel = row.circularDocumentNumber || row.compliance?.documentNumber || "Supplier Return";
+          return {
             id: row.id,
             field: "purchaseReturnId" as const,
-            label: `Return ${row.id}`,
+            ...(!row.purchaseId && linkedPurchase ? { targetPurchaseId: linkedPurchase.purchaseId, isUnlinked: true } : {}),
+            label: linkedPurchase?.supplierInvoiceNumber ? `${docLabel} -> ${linkedPurchase.supplierInvoiceNumber}` : docLabel,
             maximum: row.expectedCreditPaise - row.confirmedCreditPaise,
-            revision: statement.purchases.find(purchase => purchase.purchaseId === row.purchaseId)?.settlementRevision ?? -1,
-          })),
+            revision: linkedPurchase?.settlementRevision ?? -1,
+          };
+        }),
         ...(statement.financialNotes || [])
-          .filter(n => n.sourcePurchaseId && (n.remainingClaimPaise ?? 0) > 0)
-          .map(n => ({
-            id: n.id || n.financialNoteId!,
-            field: "financialNoteId" as const,
-            label: `Claim ${n.noteNumber}`,
-            maximum: n.remainingClaimPaise ?? 0,
-            revision: statement.purchases.find(purchase => purchase.purchaseId === n.sourcePurchaseId)?.settlementRevision ?? -1,
-          })),
+          .filter(n => (n.remainingClaimPaise ?? 0) > 0)
+          .map(n => {
+            const linkedPurchase = n.sourcePurchaseId ? statement.purchases.find(p => p.purchaseId === n.sourcePurchaseId) : selectedUnlinkedPurchase;
+            return {
+              id: n.id || n.financialNoteId!,
+              field: "financialNoteId" as const,
+              ...(!n.sourcePurchaseId && linkedPurchase ? { targetPurchaseId: linkedPurchase.purchaseId, isUnlinked: true } : {}),
+              label: `Claim ${n.noteNumber}${!n.sourcePurchaseId && linkedPurchase?.supplierInvoiceNumber ? ` -> ${linkedPurchase.supplierInvoiceNumber}` : ""}`,
+              maximum: n.remainingClaimPaise ?? 0,
+              revision: linkedPurchase?.settlementRevision ?? -1,
+            };
+          }),
       ]
     : statement.purchases.map(row => ({
         id: row.purchaseId!,
@@ -400,7 +411,12 @@ function SupplierSettlementForm({
         return;
       }
       total += BigInt(amount);
-      allocations.push({ [target.field]: target.id, amountPaise: amount, expectedSettlementRevision: target.revision });
+      allocations.push({
+        [target.field]: target.id,
+        ...(target.targetPurchaseId ? { purchaseId: target.targetPurchaseId } : {}),
+        amountPaise: amount,
+        expectedSettlementRevision: target.revision,
+      });
     }
     if (
       !confirmed ||
@@ -494,7 +510,25 @@ function SupplierSettlementForm({
           </div>
 
           <div className="space-y-2 border-t border-border/60 pt-3">
-            <p className="text-xs font-semibold text-text">Allocate across open sources</p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-text">Allocate across open sources</p>
+              {credit && statement.purchases.some(p => p.duePaise > 0) && (
+                <div className="w-64">
+                  <Select
+                    size="sm"
+                    label="Apply unlinked credits to bill"
+                    value={unlinkedBillId}
+                    onChange={e => setUnlinkedBillId(e.target.value)}
+                    options={statement.purchases
+                      .filter(p => p.duePaise > 0)
+                      .map(p => ({
+                        value: p.purchaseId!,
+                        label: `${p.supplierInvoiceNumber} (Due ${money(p.duePaise / 100)})`,
+                      }))}
+                  />
+                </div>
+              )}
+            </div>
             {available.length > 0 ? (
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 {available.slice(page * 25, (page + 1) * 25).map(target => (

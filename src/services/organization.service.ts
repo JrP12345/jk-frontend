@@ -10,7 +10,7 @@ export interface OrganizationRecord {
   countryCode?: string; currency?: string; timezone?: string; taxId?: string; licenseNumber?: string;
   timings?: string; working_days?: string; onboardingStatus?: string;
   maxLocations?: number; maxDoctors?: number; maxStaff?: number;
-  primaryAdmin?: { name: string; email?: string; twoFactorEnabled?: boolean; isActive?: boolean } | null;
+  primaryAdmin?: { id?: string; name: string; email?: string; twoFactorEnabled?: boolean; isActive?: boolean } | null;
   subscriptionSummary?: { label?: string; commercialState?: string; trialEndsAt?: string; nextBillingDate?: string; [key: string]: unknown };
 }
 export interface OrganizationMember { id: string; name: string; email: string; phone?: string; role: string; isActive: boolean; source?: string;
@@ -19,8 +19,8 @@ export interface OrganizationMember { id: string; name: string; email: string; p
 export function organizationPath(path: string, organizationId?: string) {
   return organizationId ? `${path}${path.includes("?") ? "&" : "?"}organizationId=${encodeURIComponent(organizationId)}` : path;
 }
-export function organizationWorkspaceUrl(organizationId?: string, section = "overview") {
-  return organizationId ? `${organizationPath("/dashboard/organizations", organizationId)}&section=${encodeURIComponent(section)}` : "/dashboard/organizations";
+export function organizationWorkspaceUrl(organizationId?: string, section = "overview", branchId?: string) {
+  return organizationId ? `${organizationPath("/dashboard/organizations", organizationId)}&section=${encodeURIComponent(section)}${branchId ? `&branchId=${encodeURIComponent(branchId)}` : ""}` : "/dashboard/organizations";
 }
 export function organizationImageUrl(value?: string | null) {
   if (!value) return undefined;

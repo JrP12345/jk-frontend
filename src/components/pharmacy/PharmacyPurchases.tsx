@@ -29,8 +29,10 @@ import type { ShortbookDraftSeed } from "@/lib/pharmacyShortbook";
 import { purchaseSeedFromOrder } from "@/lib/pharmacyPurchaseOrders";
 import api from "@/lib/api";
 import { apiErrorMessage } from "@/lib/apiError";
+import { savePartyWhatsAppConsent, type PharmacyPartyConsent } from "@/lib/pharmacyWhatsapp";
 import { money } from "./pharmacyWorkspace";
 import { PharmacyPackQuantity } from "./PharmacyPackQuantity";
+import { PharmacyCatalogueDiscovery } from "./PharmacyCatalogueDiscovery";
 import { PharmacyPurchaseOperations } from "./PharmacyPurchaseOperations";
 import { PharmacyPurchaseCsv } from "./PharmacyPurchaseCsv";
 import { PharmacyShortbook } from "./PharmacyShortbook";
@@ -105,7 +107,7 @@ function PurchaseSession({
   onCreateProduct,
 }: PurchaseProps) {
   const actions = capabilities?.actions;
-  const canViewIpd = Boolean(actions?.wardSupply && actions.viewSales && actions.viewStock);
+  const canViewIpd = Boolean(actions?.wardSupply);
   const canViewSpecialty = Boolean(actions?.viewSales && actions.viewStock && actions.viewReports && capabilities?.enabled);
   const canViewConsignment = Boolean(actions?.viewStock && capabilities?.wholesaleEnabled && capabilities.inventoryMode !== "billing_only");
   const tabs = [
@@ -288,7 +290,7 @@ function PurchaseSession({
         ) : tab === "specialty" ? (
           <PharmacySpecialtyPanel locationId={locationId} canManage={Boolean(actions?.sell)} canManageCatalog={Boolean(actions?.manageCatalog)} canManageFranchise={Boolean(actions?.manageSettings)} />
         ) : tab === "ipd" ? (
-          <PharmacyIpdPanel locationId={locationId} canManage={Boolean(actions?.sell)} canReturn={Boolean(actions?.processReturn)} />
+          <PharmacyIpdPanel locationId={locationId} canManage={Boolean(actions?.wardSupply || actions?.sell)} canReturn={Boolean(actions?.processReturn || actions?.wardSupply)} />
         ) : tab === "dpco" ? (
           <PharmacyDpcoPanel locationId={locationId} canManage={Boolean(actions?.manageCatalog)} canReadRegister={Boolean(actions?.readRegister)} />
         ) : tab === "itc" ? (
@@ -637,6 +639,11 @@ export function PharmacyPartyModal({
   );
   const [blockOverdue, setBlockOverdue] = useState(current?.creditPolicy?.blockOverdue || false);
   const [creditEdited, setCreditEdited] = useState(false);
+  const existingConsent = (current as (PharmacyParty & { communicationConsent?: PharmacyPartyConsent }) | undefined)?.communicationConsent;
+  const [waOptIn, setWaOptIn] = useState(Boolean(existingConsent?.whatsappOptIn && !existingConsent?.whatsappOptOut));
+  const [waOptOut, setWaOptOut] = useState(Boolean(existingConsent?.whatsappOptOut));
+  const [waConsentRef, setWaConsentRef] = useState(existingConsent?.whatsappOptInRef || "");
+  const [waConsentEdited, setWaConsentEdited] = useState(false);
   const [form, setForm] = useState({
     name: current?.name || "",
     routeBeat: current?.routeBeat || "",
@@ -723,8 +730,12 @@ export function PharmacyPartyModal({
       state.setError("Enter a valid credit limit and actual terms from 1 to 365 days for an overdue rule.");
       return;
     }
-    void state.save(() =>
-      saveParty(
+    if (waConsentEdited && waOptIn && (!form.phone.trim() || waConsentRef.trim().length < 3)) {
+      state.setError("Record a valid phone number and WhatsApp consent reference (at least 3 characters).");
+      return;
+    }
+    void state.save(async () => {
+      const savedParty = await saveParty(
         {
           locationId,
           locationIds: current?.locationIds || [locationId],
@@ -772,9 +783,18 @@ export function PharmacyPartyModal({
         },
         key,
         current
-      ),
-      savedParty => onSaved(savedParty)
-    );
+      );
+      if (waConsentEdited && savedParty?.id) {
+        await savePartyWhatsAppConsent(savedParty.id, {
+          locationId,
+          expectedRevision: savedParty.revision,
+          whatsappOptIn: waOptOut ? false : waOptIn,
+          whatsappOptOut: waOptOut,
+          ...(waConsentRef.trim().length >= 3 ? { consentReference: waConsentRef.trim() } : {}),
+        });
+      }
+      return savedParty;
+    }, savedParty => onSaved(savedParty));
   }
 
   return (
@@ -922,6 +942,41 @@ export function PharmacyPartyModal({
               value={form.email}
               onChange={event => edit("email", event.target.value)}
             />
+          </div>
+
+          <div className="space-y-2 rounded-xl border border-border/70 bg-surface-alt/30 p-3 text-xs">
+            <div className="flex flex-wrap items-center gap-4">
+              <Checkbox
+                label="WhatsApp notifications opted in"
+                checked={waOptIn && !waOptOut}
+                onChange={event => {
+                  setWaOptIn(event.target.checked);
+                  if (event.target.checked) setWaOptOut(false);
+                  setWaConsentEdited(true);
+                }}
+              />
+              <Checkbox
+                label="Recipient opted out (STOP)"
+                checked={waOptOut}
+                onChange={event => {
+                  setWaOptOut(event.target.checked);
+                  if (event.target.checked) setWaOptIn(false);
+                  setWaConsentEdited(true);
+                }}
+              />
+            </div>
+            {(waOptIn || waConsentEdited) && !waOptOut && (
+              <Input
+                size="sm"
+                label="WhatsApp opt-in consent reference"
+                value={waConsentRef}
+                maxLength={120}
+                onChange={event => {
+                  setWaConsentRef(event.target.value);
+                  setWaConsentEdited(true);
+                }}
+              />
+            )}
           </div>
 
           <div className="space-y-3 rounded-xl border border-border/70 bg-surface-alt/40 p-3">
@@ -1159,6 +1214,9 @@ function DraftForm({
   const [productSearch, setProductSearch] = useState("");
   const [productSearchRevision, setProductSearchRevision] = useState(0);
   const [products, setProducts] = useState<Product[]>([]);
+  const [productCursor, setProductCursor] = useState<string | undefined>();
+  const [productNextCursor, setProductNextCursor] = useState<string | null>(null);
+  const [discoveryOpen, setDiscoveryOpen] = useState(false);
   const [productId, setProductId] = useState("");
   const [searchError, setSearchError] = useState("");
   const [importOpen, setImportOpen] = useState(false);
@@ -1240,16 +1298,24 @@ function DraftForm({
   useEffect(() => {
     const request = beginSearch();
     const timer = setTimeout(() => {
-      void purchasePage<Product>("purchase-products", locationId, { search: productSearch }, request.signal)
+      void purchasePage<Product>("purchase-products", locationId, { search: productSearch, cursor: productCursor }, request.signal)
         .then(page => {
-          if (request.isCurrent()) setProducts(page.items.filter(product => product.unitDefinition));
+          if (request.isCurrent()) {
+            const valid = page.items.filter(product => product.unitDefinition);
+            setProducts(prev => {
+              if (!productCursor) return valid;
+              const seen = new Set(prev.map(p => p.id));
+              return [...prev, ...valid.filter(p => !seen.has(p.id))];
+            });
+            setProductNextCursor(page.nextCursor);
+          }
         })
         .catch(() => {
           if (request.isCurrent()) setSearchError("Products could not be loaded. Retry the product search.");
         });
     }, 250);
     return () => clearTimeout(timer);
-  }, [beginSearch, locationId, productSearch, productSearchRevision]);
+  }, [beginSearch, locationId, productSearch, productCursor, productSearchRevision]);
 
   const supplierOptions = [
     ...parties,
@@ -1574,6 +1640,7 @@ function DraftForm({
                 maxLength={100}
                 value={productSearch}
                 onChange={event => {
+                  setProductCursor(undefined);
                   setProductSearch(event.target.value);
                   setSearchError("");
                 }}
@@ -1591,8 +1658,17 @@ function DraftForm({
               <Button size="sm" variant="outline" disabled={!productId || lines.length >= 100} onClick={addProduct}>
                 Add purchase line
               </Button>
+              <Button size="sm" variant="outline" onClick={() => setDiscoveryOpen(true)}>
+                Find in shared catalogue
+              </Button>
+              {productNextCursor && (
+                <Button size="xs" variant="outline" onClick={() => setProductCursor(productNextCursor)}>
+                  More purchase products
+                </Button>
+              )}
               {onCreateProduct && <Button size="sm" variant="outline" onClick={() => onCreateProduct(productSearch.trim(), savedName => {
                 setProductId("");
+                setProductCursor(undefined);
                 setProductSearch(savedName.slice(0, 100));
                 setProductSearchRevision(value => value + 1);
               })}>Create missing product</Button>}
@@ -1719,6 +1795,30 @@ function DraftForm({
           />
         </fieldset>
       </form>
+      {discoveryOpen && (
+        <PharmacyCatalogueDiscovery
+          locationId={locationId}
+          initialSearch={productSearch}
+          onClose={() => setDiscoveryOpen(false)}
+          onCreateLocal={onCreateProduct ? () => {
+            setDiscoveryOpen(false);
+            onCreateProduct(productSearch.trim(), savedName => {
+              setProductId("");
+              setProductCursor(undefined);
+              setProductSearch(savedName.slice(0, 100));
+              setProductSearchRevision(value => value + 1);
+            });
+          } : undefined}
+          onAdded={added => {
+            setDiscoveryOpen(false);
+            setProducts(prev => (prev.some(p => p.id === added.id) ? prev : [added as Product, ...prev]));
+            setProductId(added.id);
+            setProductCursor(undefined);
+            setProductSearch(added.name.slice(0, 100));
+            setProductSearchRevision(value => value + 1);
+          }}
+        />
+      )}
     </Modal>
   );
 }

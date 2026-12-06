@@ -27,6 +27,12 @@ it("keeps a failed inbox read recoverable instead of claiming it is empty", asyn
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(await screen.findByText("Care Clinic")).toBeInTheDocument();
 });
+it("opens the creation form for a pending request and the workspace for a converted request", async () => {
+  fixture.get.mockResolvedValue({ data: { data: { items: [entry, { ...entry, id: "done", organization: "Other Clinic", status: "closed", organizationId: "organization" }], nextCursor: null } } });
+  render(<SetupRequestInbox />);
+  expect(await screen.findByRole("link", { name: "Create organization" })).toHaveAttribute("href", "/dashboard/organizations?create=1&setupRequestId=request");
+  expect(screen.getByRole("link", { name: "Open organization" })).toHaveAttribute("href", "/dashboard/organizations?organizationId=organization&section=overview");
+});
 it.each(["admin", "patient"])("blocks %s from opening the inbox or reading contacts", role => {
   fixture.user.role = role;
   render(<SetupRequestInbox />);

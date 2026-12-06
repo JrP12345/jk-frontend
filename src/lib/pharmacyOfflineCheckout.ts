@@ -33,7 +33,13 @@ async function update(control: OfflineSessionControl, values: Partial<OfflineSes
 /** Persist an exact signed request before reserving anything server-side. Every
  * interrupted stage resumes its original authority/reference, never a new range.
  */
-export async function startOfflineCheckout(scope: DeviceScope, actorId: string, reviewReference: string, count: number) {
+export async function startOfflineCheckout(
+  scope: DeviceScope,
+  actorId: string,
+  reviewReference: string,
+  count: number,
+  lanOperators?: Array<{ operatorId: string; counterId: string; actorId: string; shiftId: string; expectedDrawerRevision: number; publicKey: { kty: "EC"; crv: "P-256"; x: string; y: string } }>,
+) {
   if (!navigator.storage?.persist || !await navigator.storage.persist()) throw new Error("Persistent browser storage is required for final offline billing. Install Ekavyu on this PC or allow persistent site storage, then retry. Online billing remains available.");
   await installPharmacyOfflineAssets();
   const prior = await readOfflineSession(scope);
@@ -46,7 +52,8 @@ export async function startOfflineCheckout(scope: DeviceScope, actorId: string, 
   const fresh = Boolean(prior || ownership.hasHistory || !evidence || Date.now() >= Date.parse(evidence.lease.validUntil));
   const fields = { authorityId: crypto.randomUUID(), deviceId: device.deviceId, expectedDeviceRevision: status.device.revision, drawerId: drawer.id, expectedDrawerRevision: drawer.revision,
     reviewReference: reviewReference.trim(), confirmed: true, requestedAt: new Date().toISOString(),
-    ...(fresh ? { nextAllocation: { count, expectedNumberingRevision: status.numberingRevision, expectedFinancialYear: status.financialYear } } : {}) };
+    ...(fresh ? { nextAllocation: { count, expectedNumberingRevision: status.numberingRevision, expectedFinancialYear: status.financialYear } } : {}),
+    ...(lanOperators?.length ? { lanOperators } : {}) };
   const owner = { organizationId: scope.organizationId, locationId: scope.locationId, actorId };
   const claim = { ...fields, proof: await sign(device, `ekavyu.pharmacy.stock-drawer-claim.v1\n${JSON.stringify(owner)}\n${JSON.stringify(fields)}`) };
   const control = await saveOfflineSession({ version: 1, ...scope, actorId, deviceId: device.deviceId, authorityId: fields.authorityId, phase: "claiming", claim, signingKey: status.signingKey }, prior?.revision ?? null);

@@ -11,14 +11,17 @@ import { parseReceiptPaise } from "@/lib/pharmacyStockReceipts";
 import {
   activeDrawer,
   drawerHistory,
+  fetchTillReconciliation,
   readDrawer,
   recoverDrawer,
+  resolveDrawerVarianceApi,
   submitDrawer,
   type CashierDrawer,
   type DrawerKind,
   type DrawerOutcome,
   type DrawerReference,
   type DrawerChannel,
+  type TillReconciliationResponse,
 } from "@/lib/pharmacyTill";
 import { pharmacyFinanceMessage } from "@/hooks/usePharmacyFinanceCommand";
 import { printElement } from "@/lib/printBrand";
@@ -74,6 +77,12 @@ function DrawerSession({ locationId, canOpen, canClose, canMove, channel = "phar
   const [next, setNext] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [readError, setReadError] = useState("");
+  const [recon, setRecon] = useState<TillReconciliationResponse | null>(null);
+  const [resAction, setResAction] = useState<"shortage_recovered" | "excess_deposited" | "approved_write_off" | "count_reconciled">("approved_write_off");
+  const [resRef, setResRef] = useState("");
+  const [resNotes, setResNotes] = useState("");
+  const [resBusy, setResBusy] = useState(false);
+  const [resError, setResError] = useState("");
   const frozen = useRef<{ ref: DrawerReference; input: object } | null>(null);
   const alive = useRef(true);
   const lock = useRef(false);
@@ -93,14 +102,16 @@ function DrawerSession({ locationId, canOpen, canClose, canMove, channel = "phar
     setLoading(true);
     setReadError("");
     try {
-      const [active, page] = await Promise.all([
+      const [active, page, reconData] = await Promise.all([
         pending?.drawerId ? readDrawer(locationId, pending.drawerId, channel) : activeDrawer(locationId, request.signal, channel),
         drawerHistory(locationId, undefined, request.signal, channel),
+        channel === "pharmacy" ? fetchTillReconciliation(locationId, undefined, undefined, request.signal).catch(() => null) : Promise.resolve(null),
       ]);
       if (request.isCurrent()) {
         setDrawer(active);
         setHistory(page.items);
         setNext(page.nextCursor);
+        if (reconData && Array.isArray(reconData.tenderSummary)) setRecon(reconData);
       }
     } catch (failure) {
       if (request.isCurrent()) {
@@ -188,6 +199,37 @@ function DrawerSession({ locationId, canOpen, canClose, canMove, channel = "phar
       if (current()) setDrawer(row);
     } catch (failure) {
       if (current()) setReadError(pharmacyFinanceMessage(failure));
+    }
+  }
+
+  async function resolveVariance(drawerId: string) {
+    if (resBusy || channel !== "pharmacy") return;
+    if (resRef.trim().length < 3 || resNotes.trim().length < 4) {
+      setResError("Enter a resolution reference (>=3 chars) and supervisor notes (>=4 chars).");
+      return;
+    }
+    setResBusy(true);
+    setResError("");
+    try {
+      const updated = await resolveDrawerVarianceApi(locationId, drawerId, {
+        resolutionType: resAction,
+        referenceNumber: resRef.trim(),
+        notes: resNotes.trim(),
+      });
+      if (current()) {
+        setDrawer(updated);
+        setHistory(prev => prev.map(row => (row.id === updated.id ? updated : row)));
+        if (result?.drawer.id === updated.id) setResult({ ...result, drawer: updated });
+        setResRef("");
+        setResNotes("");
+        void fetchTillReconciliation(locationId).then(r => {
+          if (current() && r) setRecon(r);
+        }).catch(() => {});
+      }
+    } catch (failure) {
+      if (current()) setResError(pharmacyFinanceMessage(failure));
+    } finally {
+      if (current()) setResBusy(false);
     }
   }
 
@@ -332,7 +374,19 @@ function DrawerSession({ locationId, canOpen, canClose, canMove, channel = "phar
 
             {shownDrawer && (
               <div ref={document} className="p-3 md:p-4">
-                <DrawerSummary drawer={shownDrawer} />
+                <DrawerSummary
+                  drawer={shownDrawer}
+                  canResolveVariance={channel === "pharmacy" && canClose}
+                  resAction={resAction}
+                  setResAction={setResAction}
+                  resRef={resRef}
+                  setResRef={setResRef}
+                  resNotes={resNotes}
+                  setResNotes={setResNotes}
+                  resBusy={resBusy}
+                  resError={resError}
+                  onResolveVariance={resolveVariance}
+                />
               </div>
             )}
 
@@ -441,6 +495,36 @@ function DrawerSession({ locationId, canOpen, canClose, canMove, channel = "phar
                 </div>
               </details>
             </div>
+
+            {channel === "pharmacy" && recon && (
+              <div className="border-t border-border/70 p-3 md:p-4 space-y-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <strong className="font-semibold text-text">Today&apos;s Tender &amp; Gateway Reconciliation ({recon.startDate})</strong>
+                  {recon.unresolvedVarianceCount > 0 && (
+                    <Badge variant="warning" size="sm">{recon.unresolvedVarianceCount} pending cash variance(s)</Badge>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+                  {(recon.tenderSummary || []).map(t => (
+                    <div key={t.method} className="rounded-lg border border-border/70 bg-surface-alt/40 p-2">
+                      <div className="text-[11px] font-semibold uppercase text-text-secondary">{t.method.replace("_", "/")}</div>
+                      <div className="mt-0.5 font-semibold text-text tabular-nums">
+                        {new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(t.netPaise / 100)}
+                      </div>
+                      <div className="text-[10px] text-text-secondary">
+                        Counter {Math.round(t.counterInPaise / 100)} · Ledger {Math.round(t.settlementInPaise / 100)} · Out {Math.round(t.outflowPaise / 100)}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                {(recon.gatewaySummary?.exceptionCount || 0) > 0 && (
+                  <Alert variant="warning" title={`${recon.gatewaySummary.exceptionCount} payment gateway intent(s) awaiting reconciliation`}>
+                    Captured or pending UPI/card intents total{" "}
+                    {new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(recon.gatewaySummary.exceptionPaise / 100)}.
+                  </Alert>
+                )}
+              </div>
+            )}
           </>
         )}
       </Card>
@@ -681,7 +765,33 @@ function DrawerActions({
   );
 }
 
-function DrawerSummary({ drawer }: { drawer: CashierDrawer }) {
+interface DrawerSummaryProps {
+  drawer: CashierDrawer;
+  canResolveVariance?: boolean;
+  resAction?: "shortage_recovered" | "excess_deposited" | "approved_write_off" | "count_reconciled";
+  setResAction?: (v: "shortage_recovered" | "excess_deposited" | "approved_write_off" | "count_reconciled") => void;
+  resRef?: string;
+  setResRef?: (v: string) => void;
+  resNotes?: string;
+  setResNotes?: (v: string) => void;
+  resBusy?: boolean;
+  resError?: string;
+  onResolveVariance?: (drawerId: string) => void;
+}
+
+function DrawerSummary({
+  drawer,
+  canResolveVariance,
+  resAction = "approved_write_off",
+  setResAction,
+  resRef = "",
+  setResRef,
+  resNotes = "",
+  setResNotes,
+  resBusy,
+  resError,
+  onResolveVariance,
+}: DrawerSummaryProps) {
   const mobile = useMobileViewport();
   const amount = (paise: number) =>
     new Intl.NumberFormat("en-IN", { style: "currency", currency: drawer.currency }).format(paise / 100);
@@ -793,15 +903,67 @@ function DrawerSummary({ drawer }: { drawer: CashierDrawer }) {
 
       {drawer.status === "closed" && (
         <div className="space-y-1.5 rounded-xl border border-border bg-surface-alt/50 p-3 text-xs">
-          <p className="text-text-secondary">
-            Closed {new Date(drawer.endedAt!).toLocaleString("en-IN", { timeZone: drawer.timezone })} ({drawer.timezone}) by{" "}
-            <strong className="font-medium text-text">{drawer.closedByName}</strong>
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-text-secondary">
+              Closed {new Date(drawer.endedAt!).toLocaleString("en-IN", { timeZone: drawer.timezone })} ({drawer.timezone}) by{" "}
+              <strong className="font-medium text-text">{drawer.closedByName}</strong>
+            </p>
+            {drawer.varianceResolutionStatus && (
+              <Badge variant={drawer.varianceResolutionStatus === "pending_supervisor" ? "warning" : "success"} size="sm">
+                {drawer.varianceResolutionStatus.replaceAll("_", " ")}
+              </Badge>
+            )}
+          </div>
           <p className="font-medium tabular-nums text-text">
-            Counted {amount(Math.round(drawer.actualCashCounted! * 100))} · Variance {amount(Math.round(drawer.cashVariance! * 100))}
+            Counted {amount(drawer.countedCashPaise ?? Math.round((drawer.actualCashCounted || 0) * 100))} · Variance{" "}
+            {amount(drawer.cashVariancePaise ?? Math.round((drawer.cashVariance || 0) * 100))}
           </p>
           {drawer.varianceReason && <p className="text-text-secondary">Variance explanation: {drawer.varianceReason}</p>}
           {drawer.handoverNotes && <p className="text-text-secondary">Handover: {drawer.handoverNotes}</p>}
+          {drawer.varianceResolution && (
+            <p className="text-success">
+              Resolved ({drawer.varianceResolution.resolutionType.replaceAll("_", " ")}) by {drawer.varianceResolution.resolvedByName} · Ref: {drawer.varianceResolution.referenceNumber}
+            </p>
+          )}
+          {canResolveVariance && drawer.varianceResolutionStatus === "pending_supervisor" && onResolveVariance && (
+            <div className="mt-2 space-y-2 border-t border-border/70 pt-2">
+              <div className="text-[11px] font-semibold text-text">Supervisor cash variance resolution</div>
+              {resError && <Alert variant="error">{resError}</Alert>}
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <Select
+                  size="sm"
+                  label="Resolution action"
+                  value={resAction}
+                  onChange={e => setResAction?.(e.target.value as "shortage_recovered" | "excess_deposited" | "approved_write_off" | "count_reconciled")}
+                  options={[
+                    { value: "shortage_recovered", label: "Shortage recovered" },
+                    { value: "excess_deposited", label: "Excess deposited" },
+                    { value: "approved_write_off", label: "Approved write-off" },
+                    { value: "count_reconciled", label: "Count reconciled" },
+                  ]}
+                />
+                <Input
+                  size="sm"
+                  label="Reference #"
+                  placeholder="Voucher / slip / ref"
+                  value={resRef}
+                  onChange={e => setResRef?.(e.target.value)}
+                />
+                <Input
+                  size="sm"
+                  label="Supervisor notes"
+                  placeholder="Explanation for audit trail"
+                  value={resNotes}
+                  onChange={e => setResNotes?.(e.target.value)}
+                />
+              </div>
+              <div className="flex justify-end">
+                <Button size="sm" disabled={resBusy} onClick={() => onResolveVariance(drawer.id)}>
+                  {resBusy ? "Resolving..." : "Resolve variance"}
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

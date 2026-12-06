@@ -7,6 +7,8 @@ import Modal from "@/components/ui/Modal";
 import PrintButton from "@/components/ui/PrintButton";
 import { printElement, PrintPreparationError } from "@/lib/printBrand";
 import { canPrintPharmacyInvoice, pharmacyDocumentTitle, type IssuedPharmacyInvoice } from "@/lib/pharmacyInvoice";
+import { sendRetailInvoiceWhatsApp, sendWholesaleInvoiceWhatsApp } from "@/lib/pharmacyWhatsapp";
+import { apiErrorMessage } from "@/lib/apiError";
 import {
   canPrintWholesaleInvoice,
   fetchWholesaleInvoicePdfBlob,
@@ -43,6 +45,7 @@ function printableReceipt(invoice: unknown, receipt: CollectionReceipt) {
 export function PharmacyDocumentButton({ invoice, receipt, directPrint = false }: { invoice: unknown; receipt?: CollectionReceipt; directPrint?: boolean }) {
   const [open, setOpen] = useState(false), [paper, setPaper] = useState<PharmacyPaper>("A4"), [paperNotice, setPaperNotice] = useState("");
   const [pdfBusy, setPdfBusy] = useState(false);
+  const [waBusy, setWaBusy] = useState(false);
   const preview = useRef<HTMLDivElement>(null);
   const opening = isOpeningBalanceInvoice(invoice) ? invoice : null;
   const wholesale = !opening && isWholesaleB2BInvoice(invoice) ? invoice : null;
@@ -98,6 +101,22 @@ export function PharmacyDocumentButton({ invoice, receipt, directPrint = false }
       setPdfBusy(false);
     }
   }
+  async function handleWhatsAppQueue() {
+    if (!invoiceId || !locationId || waBusy || receipt || opening) return;
+    setWaBusy(true);
+    setPaperNotice("");
+    try {
+      const key = `ui_wa_${crypto.randomUUID()}`;
+      const res = wholesale
+        ? await sendWholesaleInvoiceWhatsApp(invoiceId, { locationId, confirmed: true }, key)
+        : await sendRetailInvoiceWhatsApp(invoiceId, { locationId, confirmed: true }, key);
+      setPaperNotice(`WhatsApp delivery queued for ${res.documentNumber || "document"} via outbox.`);
+    } catch (err) {
+      setPaperNotice(apiErrorMessage(err, "Could not queue WhatsApp PDF share."));
+    } finally {
+      setWaBusy(false);
+    }
+  }
   const document = ready ? <div ref={preview} className={`${styles.paper} ${!wholesale && paper !== "A4" ? styles.thermal : ""}`}>
         {receipt && issuer ? <article className={styles.receiptDocument} aria-label="Saved pharmacy collection receipt"><header><p className={styles.eyebrow}>COLLECTION RECEIPT</p><h2>{issuer.legalName}</h2><p>{issuer.address}</p><p className={styles.registration}>Drug licences: {(("wholesaleDrugLicenceNumbers" in issuer && issuer.wholesaleDrugLicenceNumbers?.length ? issuer.wholesaleDrugLicenceNumbers : issuer.drugLicenceNumbers) || []).join(", ")}</p>{"gstin" in issuer && typeof issuer.gstin === "string" && issuer.gstin.length > 0 && <p>GSTIN: {issuer.gstin}</p>}<strong>{receipt.invoiceNumber}</strong></header><p className={styles.receiptCustomer}>Customer: {opening ? opening.customerSnapshot!.name : wholesale ? wholesale.taxDocument.recipient.name : bill.taxDocument.recipient.name}</p><CollectionReceiptSummary receipt={receipt} print /><p className={styles.receiptNote}>Staff-confirmed manual collection. {opening ? "Received against the referenced opening balance statement." : "The issued bill contains the supply and tax details."}</p></article> : opening ? <PharmacyOpeningStatementDocument invoice={opening} /> : wholesale ? <PharmacyWholesaleInvoiceDocument invoice={wholesale} /> : <PharmacyInvoiceDocument invoice={bill} />}
       </div> : null;
@@ -110,6 +129,9 @@ export function PharmacyDocumentButton({ invoice, receipt, directPrint = false }
           <Button size="sm" variant="outline" loading={pdfBusy} icon={<Download size={14} aria-hidden="true" />} onClick={() => { void handlePdfAction(false); }}>Download PDF</Button>
           <Button size="sm" variant="outline" loading={pdfBusy} icon={<Share2 size={14} aria-hidden="true" />} onClick={() => { void handlePdfAction(true); }}>Share</Button>
         </>
+      )}
+      {!receipt && !opening && invoiceId && locationId && (
+        <Button size="sm" variant="outline" loading={waBusy} onClick={() => { void handleWhatsAppQueue(); }}>Send WhatsApp</Button>
       )}
       <PrintButton size="sm" variant="primary" documentName={receipt ? "collection receipt" : opening ? "opening balance statement" : "pharmacy bill"} onPrint={() => print()}>Print</PrintButton>
     </div>}>

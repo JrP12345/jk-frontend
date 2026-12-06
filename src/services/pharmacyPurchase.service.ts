@@ -51,17 +51,39 @@ export interface PurchaseLine {
 }
 export interface PurchaseProduct {
   category?: string;
-  id: string; name: string; genericName?: string; strength?: string; manufacturer?: string; price: number; hsnCode?: string;
+  id: string; name: string; genericName?: string; composition?: string; strength?: string; manufacturer?: string; marketer?: string; barcodes?: string[]; price: number; hsnCode?: string;
   unitDefinition: { version: number; baseUnit: string; packUnit: string; unitsPerPack: number; outerPackUnit?: string; packsPerOuter?: number };
   identityHash?: string;
+}
+export interface PurchaseVarianceSnapshot {
+  source: "contract_branch" | "contract_org" | "po_quote" | "none";
+  contractReference?: string;
+  expectedUnitRatePaise: number;
+  effectiveUnitRatePaise: number;
+  toleranceBps: number;
+  tolerancePaise: number;
+  variancePerUnitPaise: number;
+  totalVariancePaise: number;
+  varianceBps: number;
+  exceeded: boolean;
+}
+export interface PurchaseVarianceApproval {
+  status: "none" | "pending_approval" | "approved" | "rejected";
+  exceededCount: number;
+  totalOverchargePaise: number;
+  reviewReference?: string;
+  reviewNote?: string;
+  reviewedAt?: string;
+  targetDraftRevision?: number;
 }
 export interface PurchaseDraft {
   purchaseOrderId?: string;
   linkedTransferId?: string;
   id: string; locationId: string; supplierId: string; supplierSnapshot: { name: string; revision: number; address: string; gstin?: string };
   supplierInvoiceNumber: string; invoiceDate: string; invoiceFY: string; statedTotalPaise: number; revision: number; status: "draft" | "posted"; notes: string;
-  lines: Array<PurchaseLine & { billedBaseUnits: number; freeBaseUnits: number; unitSnapshot: { version: number; baseUnit: string; packUnit: string; unitsPerPack: number; outerPackUnit?: string; packsPerOuter?: number }; medicineSnapshot: { name: string; genericName: string; strength?: string } }>;
+  lines: Array<PurchaseLine & { billedBaseUnits: number; freeBaseUnits: number; unitSnapshot: { version: number; baseUnit: string; packUnit: string; unitsPerPack: number; outerPackUnit?: string; packsPerOuter?: number }; medicineSnapshot: { name: string; genericName: string; strength?: string }; varianceSnapshot?: PurchaseVarianceSnapshot }>;
   calculation?: PurchaseCalculation;
+  varianceApproval?: PurchaseVarianceApproval;
   posting?: { payablePaise: number; postedAt: string; reviewReference: string; costTreatment: "include_tax" | "exclude_tax" };
   receiptCount?: number;
   receiptProgress?: Array<{ lineId: string; billedBaseUnits: number; freeBaseUnits: number; costPaise: number }>;
@@ -111,6 +133,16 @@ export async function savePurchaseDraft(input: PurchaseDraftInput, key: string, 
   const response = current ? await api.put(`/pharmacy/purchases/${current.id}`, { ...input, expectedRevision: current.revision }) : await api.post("/pharmacy/purchases", input, { headers: { "Idempotency-Key": key } });
   const result = response.data?.data as PurchaseDraft;
   if (!result || !result.id || result.locationId !== input.locationId || result.status !== "draft" || !Number.isSafeInteger(result.revision)) throw new Error("Draft save could not be confirmed. Reopen the draft before starting another.");
+  validateCalculation(result);
+  return result;
+}
+export async function decidePurchaseVariance(
+  purchaseId: string,
+  payload: { locationId: string; expectedRevision: number; decision: "approved" | "rejected"; reviewReference: string; reviewNote?: string },
+) {
+  const response = await api.post(`/pharmacy/purchases/${encodeURIComponent(purchaseId)}/variance-decision`, payload);
+  const result = response.data?.data as PurchaseDraft;
+  if (!result || result.id !== purchaseId) throw new Error("Variance decision could not be confirmed.");
   validateCalculation(result);
   return result;
 }

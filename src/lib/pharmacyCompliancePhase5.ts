@@ -2,13 +2,20 @@ import api from "@/lib/api";
 
 export interface DpcoCeilingItem {
   id: string;
+  organizationScoped?: boolean;
   genericName: string;
   strength?: string;
   dosageForm?: string;
   ceilingPricePaise: number;
+  maxWithGstPaise?: number;
   gstRatePercent: number;
   notificationRef: string;
   effectiveFrom: string;
+}
+
+export interface DpcoCeilingPage {
+  items: DpcoCeilingItem[];
+  nextCursor: string | null;
 }
 
 export interface ScheduleXRegisterItem {
@@ -48,9 +55,28 @@ export interface NdpsRegisterItem {
   createdAt: string;
 }
 
+export async function listDpcoCeilingsPage(
+  locationId: string,
+  options?: { search?: string; cursor?: string; limit?: number },
+): Promise<DpcoCeilingPage> {
+  const params = new URLSearchParams({ locationId });
+  if (options?.search?.trim()) params.set("search", options.search.trim());
+  if (options?.cursor) params.set("cursor", options.cursor);
+  if (options?.limit) params.set("limit", String(options.limit));
+  const res = await api.get(`/pharmacy/dpco-ceilings?${params}`);
+  return {
+    items: (res.data?.data?.items || []) as DpcoCeilingItem[],
+    nextCursor: (res.data?.data?.nextCursor ?? null) as string | null,
+  };
+}
+
 export async function listDpcoCeilings(locationId: string) {
   const res = await api.get(`/pharmacy/dpco-ceilings?locationId=${encodeURIComponent(locationId)}`);
   return (res.data?.data?.items || []) as DpcoCeilingItem[];
+}
+
+export async function deactivateDpcoCeiling(id: string, locationId: string) {
+  await api.delete(`/pharmacy/dpco-ceilings/${encodeURIComponent(id)}?locationId=${encodeURIComponent(locationId)}`);
 }
 
 export async function saveDpcoCeiling(payload: {

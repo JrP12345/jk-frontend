@@ -29,6 +29,7 @@ function ReturnSession({ initialInvoiceId, locationId, canProcess, canApprove }:
   const [source, setSource] = useState<ReturnSource | null>(null), [quote, setQuote] = useState<ReturnQuote | null>(null);
   const [quantities, setQuantities] = useState<Record<string, string>>({}), [billedQuantities, setBilledQuantities] = useState<Record<string, string>>({}), [freeQuantities, setFreeQuantities] = useState<Record<string, string>>({}), [conditions, setConditions] = useState<Record<string, string>>({}), [dispositions, setDispositions] = useState<Record<string, "quarantined" | "restock">>({});
   const [noteKind, setNoteKind] = useState<"gst_credit_note" | "commercial_credit_note">("gst_credit_note");
+  const [returnEwbNo, setReturnEwbNo] = useState("");
   const [reason, setReason] = useState(""), [review, setReview] = useState(""), [quarantine, setQuarantine] = useState(false), [inspectionConfirmed, setInspectionConfirmed] = useState(false);
   const [unlinkedOpen, setUnlinkedOpen] = useState(false);
   const alive = useRef(true), lock = useRef(false), revision = useRef(0), frozen = useRef<{ input: ReturnCommit; invoiceId: string; key: string } | null>(null);
@@ -124,6 +125,7 @@ function ReturnSession({ initialInvoiceId, locationId, canProcess, canApprove }:
         ...(anyQuarantined ? { confirmedQuarantine: true as const } : {}),
         ...(anyRestock ? { confirmedInspection: true as const } : {}),
         ...(source.documentVersion === 4 || (source.sec34GstExpired && source.isTaxableDocument) ? { noteKind } : {}),
+        ...(returnEwbNo.trim() ? { returnEwbNo: returnEwbNo.trim(), returnEwbMode: "buyer_ewb" as const } : {}),
       }, request.signal);
       if (request.isCurrent() && version === revision.current) setQuote(value);
     } catch (failure) { if (request.isCurrent() && version === revision.current) setError(message(failure)); }
@@ -141,7 +143,7 @@ function ReturnSession({ initialInvoiceId, locationId, canProcess, canApprove }:
     finally { lock.current = false; if (current()) setBusy(false); }
   }
   async function recover() { if (!current() || lock.current || !pending) return; lock.current = true; setBusy(true); setError(""); revision.current++; try { const value = await recoverReturn(locationId, pending.key); if (value.invoiceId !== pending.invoiceId) throw new Error("Recovered return invoice needs review"); if (current()) { setResult(value); setSource(null); setQuote(null); } } catch (failure) { if (current()) setError(message(failure)); } finally { lock.current = false; if (current()) setBusy(false); } }
-  function done() { if (!result || busy) return; try { if (readReference(storageKey)?.key !== result.requestKey) throw new Error("Return reference changed; recover the saved result"); sessionStorage.removeItem(storageKey); setPending(null); setResult(null); setSubmitted(false); setSource(null); setReason(""); setReview(""); frozen.current = null; setError(""); void load(); } catch (failure) { setError(message(failure)); } }
+  function done() { if (!result || busy) return; try { if (readReference(storageKey)?.key !== result.requestKey) throw new Error("Return reference changed; recover the saved result"); sessionStorage.removeItem(storageKey); setPending(null); setResult(null); setSubmitted(false); setSource(null); setReason(""); setReview(""); setReturnEwbNo(""); frozen.current = null; setError(""); void load(); } catch (failure) { setError(message(failure)); } }
   const editable = canProcess && !submitted && !result && !busy;
   const recovery = pending && <Alert variant={result ? "success" : "warning"} title={result ? "Return committed" : "Pending return"}>
     {result ? <div className="space-y-3"><p className="text-xs font-medium">{result.noteKind === "commercial_credit_note" ? "Commercial credit note" : "Credit note"} {result.creditNoteNumber}</p><dl className="grid grid-cols-3 gap-3 text-xs">{[{ label: "Credit", value: result.creditedPaise }, { label: "Remaining due", value: result.balancePaise }, { label: "Refund payable", value: result.refundPayablePaise }].map(item => <div key={item.label}><dt>{item.label}</dt><dd className="mt-1 font-semibold tabular-nums">{money(item.value / 100)}</dd></div>)}</dl><p className="text-xs">{result.disposition === "restocked" ? "Verified unopened items were restocked." : result.disposition === "mixed" ? "Verified unopened items were restocked; remaining items are quarantined." : "Returned goods are quarantined."} Refund payouts are recorded separately. {result.noteKind === "commercial_credit_note" ? "Commercial credit only without GST adjustment." : "Tax adjustment needs professional review."}</p><div className="flex flex-wrap items-center gap-2"><PharmacyReturnDocumentButton returnId={result.returnId} creditNoteNumber={result.creditNoteNumber} locationId={locationId} canApprove={canApprove} /><Button size="xs" aria-label="Done with return" disabled={busy} onClick={done}>New return</Button></div></div> : <div className="space-y-2"><p className="break-all text-xs">Reference {pending.key}</p><div className="flex flex-wrap gap-2"><Button size="xs" disabled={busy} onClick={() => { void recover(); }}>Check return result</Button>{submitted && <Button size="xs" disabled={busy || !canApprove} onClick={() => { void post(true); }}>Retry same return</Button>}{(!submitted || correctable) && <Button size="xs" disabled={busy} variant="outline" onClick={() => { frozen.current = null; setSubmitted(false); setCorrectable(false); void open(pending.invoiceId, true); }}>Review original return</Button>}</div></div>}
@@ -193,7 +195,7 @@ function ReturnSession({ initialInvoiceId, locationId, canProcess, canApprove }:
             </Alert>
           )}
           {(source.documentVersion === 4 || (source.sec34GstExpired && source.isTaxableDocument)) && (
-            <div className="max-w-sm">
+            <div className="grid gap-3 md:grid-cols-2">
               <Select
                 size="sm"
                 label="Credit note kind"
@@ -209,6 +211,16 @@ function ReturnSession({ initialInvoiceId, locationId, canProcess, canApprove }:
                       ]
                 }
               />
+              {source.documentVersion === 4 && (
+                <Input
+                  size="sm"
+                  label="Buyer / Return E-Way Bill No (optional)"
+                  placeholder="12-digit EWB for goods return movement"
+                  maxLength={12}
+                  value={returnEwbNo}
+                  onChange={event => { invalidate(); setReturnEwbNo(event.target.value.replace(/\D/g, "").slice(0, 12)); }}
+                />
+              )}
             </div>
           )}
           <div className="grid gap-3 border-t border-border/60 pt-3 md:grid-cols-2"><Input size="sm" label="Return reason" aria-label="Actual return reason" placeholder="Why are these goods being returned?" value={reason} maxLength={500} onChange={event => { invalidate(); setReason(event.target.value); }} /><Input size="sm" label="Approval / review reference" aria-label="Actual approval/review reference" value={review} maxLength={200} onChange={event => { invalidate(); setReview(event.target.value); }} /></div>

@@ -158,11 +158,14 @@
 }
 
 .planFooter {
+  display: grid;
+  gap: 0.5rem;
   margin-top: auto;
   padding-top: 1rem;
 }
 
-.planFooter button {
+.planFooter button,
+.planFooter a {
   width: 100%;
   min-height: 2.75rem;
 }

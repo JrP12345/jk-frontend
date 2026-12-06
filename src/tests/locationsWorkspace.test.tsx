@@ -102,6 +102,16 @@ it("shows a failed archive read as unavailable and retries it", async () => {
   await screen.findAllByText("Archived clinic"); expect(screen.getByRole("tab", { name: /Archived\s*1/ })).toBeInTheDocument();
 });
 
+it("creates an unpublished branch unless the operator opts into publication", async () => {
+  mount();
+  fireEvent.click(await screen.findByRole("button", { name: /add location/i }));
+  const dialog = screen.getByRole("dialog", { name: /add.*location/i });
+  fireEvent.change(within(dialog).getByLabelText(/location name/i), { target: { value: "Second clinic" } });
+  fireEvent.change(within(dialog).getByLabelText(/^city/i), { target: { value: "Valsad" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: /save location/i }));
+  await waitFor(() => expect(fixture.post).toHaveBeenCalledWith("/onboarding/locations?organizationId=org-a", expect.objectContaining({ isPublished: false })));
+});
+
 it("deactivates only after confirmation and reactivates using the original scoped routes", async () => {
   mount(); await action("Deactivate location");
   const dialog = screen.getByRole("dialog", { name: "Deactivate Location?" }); expect(fixture.delete).not.toHaveBeenCalled();

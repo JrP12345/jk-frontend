@@ -2,10 +2,12 @@
 
 import { useState, type ReactNode } from "react";
 import { Barcode, Camera, Plus, Printer, Search, Upload, MoreHorizontal } from "lucide-react";
-import { Badge, Button, Card, Dropdown, Input, Modal, Table, Tabs } from "@/components/ui";
+import { Badge, Button, Card, Dropdown, Input, Modal, Select, Table, Tabs } from "@/components/ui";
 import type { DropdownItem } from "@/components/ui/Dropdown";
 import { PharmacyBarcodeScanDialog } from "./PharmacyBarcodeScanDialog";
+import { PharmacyBulkProductReview } from "./PharmacyBulkProductReview";
 import { BarcodePreviewSvg, type BatchStickerSeed } from "./PharmacyBarcodeStickersModal";
+import { counterSetupMessages } from "@/lib/pharmacyCounterReadiness";
 import { dateLabel, expired, lowStock, money, type Medicine } from "./pharmacyWorkspace";
 import styles from "./PharmacyWorkspace.module.css";
 
@@ -15,6 +17,7 @@ type Props = {
   search: string;
   filter: string;
   barcodeFilter?: "all" | "assigned" | "missing";
+  reviewStatus?: "all" | "pending_any" | "pending_tax" | "pending_dispensing" | "missing_units" | "reference_drift";
   reading: boolean;
   loaded: boolean;
   error: string | null;
@@ -26,6 +29,7 @@ type Props = {
   onSearch: (value: string) => void;
   onFilter: (value: string) => void;
   onBarcodeFilter?: (value: "all" | "assigned" | "missing") => void;
+  onReviewStatus?: (value: "all" | "pending_any" | "pending_tax" | "pending_dispensing" | "missing_units" | "reference_drift") => void;
   onPage: (value: number) => void;
   onRetry: () => void;
   actionsFor: (medicine: Medicine) => DropdownItem[];
@@ -34,6 +38,7 @@ type Props = {
   importDisabled: boolean;
   onFind?: () => void;
   onOpenStickers?: (seeds?: BatchStickerSeed[]) => void;
+  bulkReview?: { locationId: string; onReviewed: () => void };
   children?: ReactNode;
 };
 
@@ -42,7 +47,14 @@ function ScheduleBadge({ scheduleType }: { scheduleType?: string }) {
   if (scheduleType === "schedule_x") return <Badge variant="danger" className="text-[10px]">Sch X</Badge>;
   if (scheduleType === "narcotic") return <Badge variant="danger" className="text-[10px]">NDPS</Badge>;
   if (scheduleType === "schedule_h") return <Badge variant="neutral" className="text-[10px]">Sch H</Badge>;
+  if (scheduleType === "schedule_g") return <Badge variant="warning" className="text-[10px]">Sch G</Badge>;
+  if (scheduleType === "otc") return <Badge variant="info" className="text-[10px]">OTC</Badge>;
   return null;
+}
+
+function ReferenceDriftBadge({ status }: { status?: Medicine["referenceStatus"] }) {
+  if (!status || status === "current") return null;
+  return <Badge variant="warning" className="text-[10px]">{status === "reference_updated" ? "Source updated" : status.replaceAll("_", " ")}</Badge>;
 }
 
 const pack = (medicine: Medicine) => medicine.unitDefinition
@@ -53,10 +65,11 @@ function StockBadge({ medicine }: { medicine: Medicine }) {
 
 /** Presentation only: the workspace retains server reads, permissions and stock commands. */
 export function PharmacyInventory(props: Props) {
-  const { medicines, billingOnly, search, filter, barcodeFilter = "all", reading, loaded, error, total, page, pages, busy, actionable, onSearch, onFilter, onBarcodeFilter, onPage, onRetry, actionsFor, onCreate, onImport, onFind, onOpenStickers, importDisabled, children } = props;
+  const { medicines, billingOnly, search, filter, barcodeFilter = "all", reviewStatus = "all", reading, loaded, error, total, page, pages, busy, actionable, onSearch, onFilter, onBarcodeFilter, onReviewStatus, onPage, onRetry, actionsFor, onCreate, onImport, onFind, onOpenStickers, importDisabled, bulkReview, children } = props;
   const [detailId, setDetailId] = useState<string | null>(null);
   const [scanOpen, setScanOpen] = useState(false);
-  const paginationScope = JSON.stringify([search.trim(), filter, barcodeFilter]);
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const paginationScope = JSON.stringify([search.trim(), filter, barcodeFilter, reviewStatus]);
   const [tablePosition, setTablePosition] = useState({ scope: paginationScope, page: 1 });
   const tablePage = tablePosition.scope === paginationScope ? tablePosition.page : (page - 1) * 10 + 1;
   function changeTablePage(value: number) {
@@ -66,7 +79,7 @@ export function PharmacyInventory(props: Props) {
   }
   const medicine = medicines.find(item => item.id === detailId);
   const actions = (item: Medicine) => <Dropdown align="right" trigger={<Button size="xs" variant="ghost" aria-label={`Actions for ${item.name}`} disabled={!actionable}><MoreHorizontal size={16} aria-hidden="true" /></Button>} items={actionsFor(item)} />;
-  const identity = (item: Medicine) => <div className="min-w-0"><div className="flex flex-wrap items-center gap-1.5"><button type="button" className="text-left text-xs font-semibold text-text hover:text-accent focus-visible:outline-none focus-visible:underline" onClick={() => setDetailId(item.id)}>{item.name}</button><ScheduleBadge scheduleType={item.scheduleType} />{item.saleControl?.blocked && <Badge variant="warning">Sale hold</Badge>}{item.barcodes?.length ? <Badge variant="neutral" className="font-mono text-[10px]"><Barcode size={11} className="mr-1 inline" aria-hidden="true" />{item.barcodes[0]}{item.barcodes.length > 1 ? ` +${item.barcodes.length - 1}` : ""}</Badge> : null}</div><p className="mt-0.5 text-[11px] text-text-secondary">{[item.genericName, item.strength, item.manufacturer].filter(Boolean).join(" · ")}</p></div>;
+  const identity = (item: Medicine) => <div className="min-w-0"><div className="flex flex-wrap items-center gap-1.5"><Button type="button" size="xs" variant="ghost" className="h-auto px-0 py-0 text-left text-xs font-semibold text-text hover:text-accent" onClick={() => setDetailId(item.id)}>{item.name}</Button><ScheduleBadge scheduleType={item.scheduleType} /><ReferenceDriftBadge status={item.referenceStatus} />{item.saleControl?.blocked && <Badge variant="warning">Sale hold</Badge>}{item.barcodes?.length ? <Badge variant="neutral" className="font-mono text-[10px]"><Barcode size={11} className="mr-1 inline" aria-hidden="true" />{item.barcodes[0]}{item.barcodes.length > 1 ? ` +${item.barcodes.length - 1}` : ""}</Badge> : null}</div><p className="mt-0.5 text-[11px] text-text-secondary">{[item.composition || item.genericName, item.strength, item.manufacturer, item.marketer ? `Mkt: ${item.marketer}` : ""].filter(Boolean).join(" · ")}</p></div>;
   const run = (action: DropdownItem) => { setDetailId(null); action.onClick?.(); };
 
   return <section className={styles.inventoryView} aria-label="Medicine inventory" aria-busy={reading} data-inventory-list>
@@ -76,7 +89,7 @@ export function PharmacyInventory(props: Props) {
         <p className="text-[11px] text-text-secondary">{billingOnly ? "Stock not tracked" : "Physical stock in base units"}</p>
       </header>
       {loaded && !error && <div className="hidden shrink-0 grid-cols-4 divide-x divide-border border-b border-border/70 md:grid" aria-label="Inventory overview">
-        {[{ label: search || filter !== "all" || barcodeFilter !== "all" ? "Matching medicines" : "Medicines", value: total ?? medicines.length }, ...(!billingOnly ? [
+        {[{ label: search || filter !== "all" || barcodeFilter !== "all" || reviewStatus !== "all" ? "Matching medicines" : "Medicines", value: total ?? medicines.length }, ...(!billingOnly ? [
           { label: "In stock · loaded", value: medicines.filter(item => !lowStock(item)).length },
           { label: "Low stock · loaded", value: medicines.filter(item => lowStock(item) && item.stockQuantity > 0).length },
           { label: "Out of stock · loaded", value: medicines.filter(item => item.stockQuantity === 0).length },
@@ -91,6 +104,26 @@ export function PharmacyInventory(props: Props) {
             Missing barcode
           </Button>
         )}
+        {onReviewStatus && (
+          <div className="w-44">
+            <Select
+              size="sm"
+              aria-label="Review queue filter"
+              value={reviewStatus}
+              onChange={e => onReviewStatus(e.target.value as NonNullable<Props["reviewStatus"]>)}
+              options={[
+                { value: "all", label: "All reviews" },
+                { value: "pending_any", label: "Pending review" },
+                { value: "pending_dispensing", label: "Sale review needed" },
+                { value: "pending_tax", label: "Tax review needed" },
+                { value: "missing_units", label: "Missing pack units" },
+                { value: "reference_drift", label: "Source drift" },
+              ]}
+            />
+          </div>
+        )}
+        {bulkReview && <Button type="button" size="sm" variant="outline" disabled={!actionable || !medicines.length}
+          onClick={() => setBulkOpen(true)}>Bulk product review</Button>}
       </div>
       {children && <div className="shrink-0 border-b border-border/60 px-3 md:px-4">{children}</div>}
       <Table<Medicine> caption="Medicine inventory" variant="flat" density="compact" fitContent searchable={false} showColumnVisibility={false} mobileLayout="list" loading={reading || busy} error={error} onRetry={onRetry} data={reading ? [] : medicines} pagination defaultRowsPerPage={10} rowsPerPageOptions={[10]}
@@ -102,6 +135,11 @@ export function PharmacyInventory(props: Props) {
           { key: "pack", header: "Pack", render: item => <span className="text-xs text-text-secondary">{pack(item)}</span> },
           { key: "price", header: "Default price", align: "right", render: item => <span className="text-xs tabular-nums">{money(item.price)}</span> },
           { key: "stockQuantity", header: "Stock", align: "right", render: item => <span className="text-xs font-semibold tabular-nums">{billingOnly ? "Not tracked" : item.stockQuantity}</span> },
+          { key: "counterReadiness", header: "Counter setup", render: item => {
+            if (!item.counterSetupBlockers) return <span className="text-xs text-text-secondary">Check in product details</span>;
+            const messages = counterSetupMessages(item.counterSetupBlockers, billingOnly);
+            return <span className="text-xs">{messages.length ? messages.join(" · ") : "Product checks clear"}</span>;
+          } },
           ...(!billingOnly ? [{ key: "status", header: "Status", render: (item: Medicine) => <StockBadge medicine={item} /> }] : []),
           { key: "actions", header: "", align: "right", render: actions },
         ]}
@@ -115,14 +153,22 @@ export function PharmacyInventory(props: Props) {
         {onCreate && <Button size="sm" className="flex-1 md:flex-none" disabled={!actionable} onClick={onCreate} icon={<Plus size={15} aria-hidden="true" />}>Add medicine</Button>}
       </div>}
     </Card>
+    {bulkOpen && bulkReview && <PharmacyBulkProductReview key={bulkReview.locationId} medicines={medicines}
+      locationId={bulkReview.locationId} onReviewed={bulkReview.onReviewed} onClose={() => setBulkOpen(false)} />}
     {medicine && <Modal open title={medicine.name} description={[medicine.genericName, medicine.strength].filter(Boolean).join(" · ")} size="md" presentation="sheet" onClose={() => setDetailId(null)}>
       <div className="space-y-4">
         {!billingOnly && <StockBadge medicine={medicine} />}
+        {medicine.counterSetupBlockers && <section aria-label="Counter setup">
+          <h3 className="mb-2 text-xs font-semibold text-text-secondary">Counter setup</h3>
+          <p className="text-xs">{counterSetupMessages(medicine.counterSetupBlockers, billingOnly).join(" · ") || "Product checks clear"}</p>
+        </section>}
         <section aria-label="Medicine details"><h3 className="mb-2 text-xs font-semibold text-text-secondary">Stock & pricing</h3><dl className="grid grid-cols-[minmax(100px,1fr)_minmax(0,2fr)] gap-x-4 gap-y-2 text-xs">
           <dt className="text-text-secondary">On hand</dt><dd>{billingOnly ? "Not tracked" : `${medicine.stockQuantity} ${medicine.unitDefinition?.baseUnit || "base units"}`}</dd>
           <dt className="text-text-secondary">Pack</dt><dd>{pack(medicine)}</dd>
           <dt className="text-text-secondary">Default price</dt><dd>{money(medicine.price)}</dd>
+          {medicine.composition && <><dt className="text-text-secondary">Composition</dt><dd>{medicine.composition}</dd></>}
           <dt className="text-text-secondary">Manufacturer</dt><dd>{medicine.manufacturer || "Not recorded"}</dd>
+          {medicine.marketer && <><dt className="text-text-secondary">Marketer</dt><dd>{medicine.marketer}</dd></>}
           <dt className="text-text-secondary">Rack</dt><dd>{medicine.rackLocation || "Not recorded"}</dd>
           <dt className="text-text-secondary">Catalogue batch</dt><dd>{medicine.batchNumber || "Not recorded"}</dd>
           <dt className="text-text-secondary">Catalogue expiry</dt><dd className={expired(medicine.expiryDate) ? "text-error-text" : ""}>{dateLabel(medicine.expiryDate)}</dd>

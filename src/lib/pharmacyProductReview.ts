@@ -1,12 +1,16 @@
 import api from "./api";
 import { readMedicinePage } from "@/components/pharmacy/pharmacyWorkspace";
 
-export const saleClassifications = ["general", "schedule_h", "schedule_h1", "schedule_x", "narcotic"] as const;
+export const saleClassifications = ["general", "otc", "schedule_g", "schedule_h", "schedule_h1", "schedule_x", "narcotic"] as const;
 export type SaleClassification = typeof saleClassifications[number];
 export type TaxTreatment = "taxable" | "exempt" | "nil_rated" | "zero_rated" | "non_gst";
 interface Evidence { reviewReference: string; confirmedBy: string; confirmedAt: string }
 export interface SaleReview extends Evidence { scheduleType: SaleClassification; requiresScheduleC?: boolean }
-export interface TaxReview extends Evidence { hsnCode: string; unitCode: string; gstRate: number; treatment: TaxTreatment; effectiveFrom?: string }
+export interface TaxRateHistoryItem extends Evidence { hsnCode: string; unitCode: string; gstRate: number; treatment: TaxTreatment; effectiveFrom: string }
+export interface TaxReview extends Evidence {
+  hsnCode: string; unitCode: string; gstRate: number; treatment: TaxTreatment; effectiveFrom?: string;
+  taxRateHistory?: TaxRateHistoryItem[];
+}
 export type SpecialtyMode = "standard" | "compounding" | "ltc_blister" | "veterinary" | "ayush" | "radiopharmacy";
 export interface SpecialtyProfileData {
   mode: SpecialtyMode;
@@ -19,11 +23,14 @@ export interface SpecialtyProfileData {
   initialActivityMbq?: number;
   professionalValidation?: { validated?: boolean; validatedByRef?: string };
 }
+export type ReferenceStatus = "current" | "reference_updated" | "reference_withdrawn" | "reference_discontinued" | "reference_unavailable";
 export interface ProductReview {
-  id: string; locationId: string; name: string; scheduleType: SaleClassification | ""; requiresScheduleC?: boolean;
+  id: string; locationId: string; name: string; genericName?: string; composition?: string; manufacturer?: string; marketer?: string;
+  scheduleType: SaleClassification | ""; requiresScheduleC?: boolean;
   hsnCode: string; gstRate: number | undefined; hasUnits: boolean;
   dispensingRevision: number; taxRevision: number; saleReview: SaleReview | null; taxReview: TaxReview | null;
   specialtyProfile?: SpecialtyProfileData;
+  referenceStatus?: ReferenceStatus; latestGlobalRevision?: number; globalProductRevision?: number;
 }
 export interface SaleReviewInput { scheduleType: SaleClassification; requiresScheduleC?: boolean; reviewReference: string }
 export interface TaxReviewInput { hsnCode: string; unitCode: string; gstRate: number; treatment: TaxTreatment; effectiveFrom?: string; reviewReference: string }
@@ -43,13 +50,21 @@ export function parseProductReview(value: unknown, medicineId: string, locationI
       row.scheduleType !== undefined && !saleClassifications.includes(row.scheduleType as SaleClassification)) throw new Error("Product review details could not be confirmed. Reload the product.");
   const sale = row.dispensingReview as SaleReview | undefined, tax = row.taxClassification as TaxReview | undefined;
   const units = row.unitDefinition as { version?: number; baseUnit?: string; packUnit?: string; unitsPerPack?: number } | undefined;
-  return { id: medicineId, locationId, name: row.name, scheduleType: row.scheduleType as SaleClassification || "",
+  return { id: medicineId, locationId, name: row.name,
+    ...(typeof row.genericName === "string" && row.genericName.trim() ? { genericName: row.genericName.trim() } : {}),
+    ...(typeof row.composition === "string" && row.composition.trim() ? { composition: row.composition.trim() } : {}),
+    ...(typeof row.manufacturer === "string" && row.manufacturer.trim() ? { manufacturer: row.manufacturer.trim() } : {}),
+    ...(typeof row.marketer === "string" && row.marketer.trim() ? { marketer: row.marketer.trim() } : {}),
+    scheduleType: row.scheduleType as SaleClassification || "",
     ...(typeof row.requiresScheduleC === "boolean" ? { requiresScheduleC: row.requiresScheduleC } : {}),
     hsnCode: typeof row.hsnCode === "string" ? row.hsnCode : "", gstRate: typeof row.gstRate === "number" && Number.isFinite(row.gstRate) ? row.gstRate : undefined,
     hasUnits: Boolean(units && Number.isSafeInteger(units.version) && units.version! >= 1 && units.baseUnit && units.packUnit && Number.isSafeInteger(units.unitsPerPack) && units.unitsPerPack! > 0),
     dispensingRevision, taxRevision,
     saleReview: evidence(sale) && saleClassifications.includes(sale.scheduleType) ? sale : null,
     taxReview: evidence(tax) && taxFields(tax) ? tax : null,
+    ...(typeof row.referenceStatus === "string" ? { referenceStatus: row.referenceStatus as ReferenceStatus } : {}),
+    ...(typeof row.latestGlobalRevision === "number" ? { latestGlobalRevision: row.latestGlobalRevision } : {}),
+    ...(typeof row.globalProductRevision === "number" ? { globalProductRevision: row.globalProductRevision } : {}),
     ...(row.specialtyProfile && typeof row.specialtyProfile === "object" ? { specialtyProfile: row.specialtyProfile as SpecialtyProfileData } : {}) };
 }
 export async function readProductReview(medicineId: string, locationId: string, signal?: AbortSignal): Promise<ProductReview> {
@@ -70,11 +85,22 @@ export async function saveSaleReview(product: ProductReview, input: SaleReviewIn
   if (saved?.id !== product.id || saved.dispensingRevision !== product.dispensingRevision + 1 || saved.scheduleType !== payload.scheduleType || !evidence(saved.dispensingReview) ||
       saved.dispensingReview.scheduleType !== payload.scheduleType || saved.dispensingReview.reviewReference !== payload.reviewReference) throw new Error("Sale review save could not be confirmed.");
 }
-export async function saveTaxReview(product: ProductReview, input: TaxReviewInput) {
+export async function saveTaxReview(product: ProductReview, input: TaxReviewInput): Promise<{ gstRateAdvisory?: string }> {
   const payload = { expectedRevision: product.taxRevision, hsnCode: input.hsnCode.trim(), unitCode: input.unitCode.trim().toUpperCase(), gstRate: input.gstRate, treatment: input.treatment, ...(input.effectiveFrom?.trim() ? { effectiveFrom: input.effectiveFrom.trim() } : {}), reviewReference: input.reviewReference.trim() };
   if (!revision(payload.expectedRevision) || !taxFields(payload)) throw new Error("Check the HSN, three-letter unit code, tax treatment, rate, effective date (YYYY-MM-DD) and review reference. Taxable products need a positive rate; exempt, nil-rated, zero-rated or non-GST products need zero.");
   const response = await api.put(`/pharmacy/medicines/${encodeURIComponent(product.id)}/tax-classification`, payload);
   const saved = response.data?.data;
+  const todayKey = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  const isFutureEffective = Boolean(payload.effectiveFrom && payload.effectiveFrom > todayKey);
+  const matchedHistory = isFutureEffective && Array.isArray(saved?.taxClassification?.taxRateHistory)
+    ? saved.taxClassification.taxRateHistory.some((h: Partial<TaxRateHistoryItem>) =>
+        h.hsnCode === payload.hsnCode && h.unitCode === payload.unitCode && h.gstRate === payload.gstRate &&
+        h.treatment === payload.treatment && h.effectiveFrom === payload.effectiveFrom && h.reviewReference === payload.reviewReference)
+    : false;
   if (saved?.id !== product.id || saved.taxRevision !== product.taxRevision + 1 || !evidence(saved.taxClassification) || !taxFields(saved.taxClassification) ||
-      saved.hsnCode !== payload.hsnCode || saved.gstRate !== payload.gstRate || (["hsnCode", "unitCode", "gstRate", "treatment", "reviewReference"] as const).some(key => saved.taxClassification[key] !== payload[key])) throw new Error("Tax review save could not be confirmed.");
+      (!isFutureEffective && (saved.hsnCode !== payload.hsnCode || saved.gstRate !== payload.gstRate || (["hsnCode", "unitCode", "gstRate", "treatment", "reviewReference"] as const).some(key => saved.taxClassification[key] !== payload[key]))) ||
+      (isFutureEffective && !matchedHistory)) {
+    throw new Error("Tax review save could not be confirmed.");
+  }
+  return { gstRateAdvisory: typeof saved?.gstRateAdvisory === "string" ? saved.gstRateAdvisory : undefined };
 }

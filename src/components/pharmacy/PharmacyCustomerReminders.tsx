@@ -9,15 +9,15 @@ import { authScopeKey } from "@/lib/authScope";
 import api from "@/lib/api";
 import { counterCustomerHistory, type CustomerSale } from "@/lib/pharmacyCollections";
 import styles from "./PharmacyWorkspace.module.css";
-type Reminder = { id: string; kind: "refill" | "dues"; dueAt: string; status: string; deliveryStatus: string | null; suppressionReason?: string };
-type Page = { locationId: string; partyId: string; customerName: string; email: string; archived: boolean; emailConfigured: boolean; items: Reminder[]; nextCursor: string | null };
-type ReminderInput = { locationId: string; partyId: string; kind: string; invoiceId?: string; dueAt: string; expectedEmail: string; consentConfirmed: true; consentReference: string };
+type Reminder = { id: string; kind: "refill" | "dues"; channel?: "email" | "whatsapp"; dueAt: string; status: string; deliveryStatus: string | null; suppressionReason?: string };
+type Page = { locationId: string; partyId: string; customerName: string; email: string; phone?: string; whatsappOptIn?: boolean; whatsappOptOut?: boolean; whatsappConfigured?: boolean; archived: boolean; emailConfigured: boolean; items: Reminder[]; nextCursor: string | null };
+type ReminderInput = { locationId: string; partyId: string; kind: string; channel?: "email" | "whatsapp"; invoiceId?: string; dueAt: string; expectedEmail?: string; expectedRecipient?: string; consentConfirmed: true; consentReference: string };
 const problem = (failure: unknown) => (failure as { response?: { data?: { message?: string } }; message?: string })?.response?.data?.message || (failure as Error).message || "Reminder could not be confirmed";
 export function PharmacyCustomerReminders({ locationId, partyId, onClose }: { locationId: string; partyId: string; onClose: () => void }) {
   const scope = authScopeKey(useAuthStore(state => state.user)), storageKey = `pharmacy-reminder:${scope}:${locationId}:${partyId}`;
   const begin = useLatestRead(), alive = useRef(true), lock = useRef(false), frozen = useRef<{ key: string; input: ReminderInput } | null>(null);
   const [page, setPage] = useState<Page | null>(null), [cursor, setCursor] = useState<string | undefined>(), [busy, setBusy] = useState(false), [error, setError] = useState(""), [retry, setRetry] = useState(0);
-  const [kind, setKind] = useState("refill"), [date, setDate] = useState(""), [consent, setConsent] = useState(false), [reference, setReference] = useState(""), [invoiceId, setInvoiceId] = useState(""), [invoices, setInvoices] = useState<CustomerSale[]>([]), [invoiceCursor, setInvoiceCursor] = useState<string | undefined>();
+  const [kind, setKind] = useState("refill"), [channel, setChannel] = useState<"email" | "whatsapp">("email"), [date, setDate] = useState(""), [consent, setConsent] = useState(false), [reference, setReference] = useState(""), [invoiceId, setInvoiceId] = useState(""), [invoices, setInvoices] = useState<CustomerSale[]>([]), [invoiceCursor, setInvoiceCursor] = useState<string | undefined>();
   const [nextInvoice, setNextInvoice] = useState<string | null>(null), [pending, setPending] = useState<string | null>(null), [notRecorded, setNotRecorded] = useState(false);
   const [canRetry, setCanRetry] = useState(false);
   const [reenter, setReenter] = useState(false);
@@ -41,9 +41,10 @@ export function PharmacyCustomerReminders({ locationId, partyId, onClose }: { lo
     lock.current = true; setBusy(true); setError("");
     try {
       if (!frozen.current) {
-        if (!page?.email || !consent || reference.trim().length < 3 || !date || kind === "dues" && !invoiceId) throw Error("Choose a date, invoice where applicable, and record the customer's consent");
+        const targetRecipient = channel === "whatsapp" ? (page?.phone || "") : (page?.email || "");
+        if (!targetRecipient || !consent || reference.trim().length < 3 || !date || kind === "dues" && !invoiceId) throw Error("Choose a date, customer contact, invoice where applicable, and record consent");
         const due = new Date(`${date}T09:00:00+05:30`); if (!Number.isFinite(due.getTime())) throw Error("Choose a valid follow-up date");
-        const command = { key: pending || crypto.randomUUID(), input: { locationId, partyId, kind, ...(kind === "dues" ? { invoiceId } : {}), dueAt: due.toISOString(), expectedEmail: page.email, consentConfirmed: true as const, consentReference: reference.trim() } };
+        const command = { key: pending || crypto.randomUUID(), input: { locationId, partyId, kind, ...(channel === "whatsapp" ? { channel: "whatsapp" as const, expectedRecipient: targetRecipient } : { expectedEmail: targetRecipient }), ...(kind === "dues" ? { invoiceId } : {}), dueAt: due.toISOString(), consentConfirmed: true as const, consentReference: reference.trim() } };
         sessionStorage.setItem(storageKey, command.key); frozen.current = command; setPending(command.key); setCanRetry(true); setReenter(false);
       }
       const command = frozen.current, result = (await api.post("/pharmacy/customer-reminders", command.input, { headers: { "Idempotency-Key": command.key } })).data?.data;
@@ -91,6 +92,7 @@ export function PharmacyCustomerReminders({ locationId, partyId, onClose }: { lo
         <div className="min-w-0 space-y-0.5">
           <div className="flex flex-wrap items-center gap-1.5">
             <strong className="text-xs font-semibold text-text">{row.kind === "dues" ? "Invoice follow-up" : "Refill follow-up"}</strong>
+            <Badge variant={row.channel === "whatsapp" ? "success" : "neutral"} size="sm">{row.channel === "whatsapp" ? "WhatsApp" : "Email"}</Badge>
             <Badge variant={row.status === "cancelled" ? "neutral" : row.status === "sent" ? "success" : "primary"} size="sm">{row.status}</Badge>
           </div>
           <p className="text-xs text-text-secondary">{new Date(row.dueAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}{row.deliveryStatus ? ` · delivery ${row.deliveryStatus}` : ""}</p>
@@ -98,7 +100,26 @@ export function PharmacyCustomerReminders({ locationId, partyId, onClose }: { lo
         </div>
         {["scheduled", "queued"].includes(row.status) && <Button size="xs" variant="outline" disabled={busy} onClick={() => { void cancel(row.id); }}>Cancel follow-up</Button>}
       </article>)}</div>
-      <p className="text-xs text-text-secondary">Cancellation stops pending work. A message already handed to the email provider cannot be recalled.</p>
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:items-end">
+        <Select
+          size="sm"
+          label="Reminder channel"
+          value={channel}
+          onChange={e => setChannel(e.target.value as "email" | "whatsapp")}
+          options={[
+            { value: "email", label: "Email" },
+            { value: "whatsapp", label: "WhatsApp" },
+          ]}
+        />
+        <p className="text-xs text-text-secondary">
+          {channel === "whatsapp"
+            ? page.whatsappOptOut
+              ? "Customer opted out of WhatsApp."
+              : `WhatsApp recipient: ${page.phone || "No phone recorded"}${page.whatsappConfigured === false ? " · WhatsApp gateway disabled" : ""}`
+            : `Email recipient: ${page.email || "No email recorded"}`}
+        </p>
+      </div>
+      <p className="text-xs text-text-secondary">Cancellation stops pending work. A message already handed to the provider cannot be recalled.</p>
       <div className={styles.actions}><Button size="sm" variant="outline" disabled={busy} onClick={() => setRetry(value => value + 1)}>Refresh reminders</Button>{cursor && <Button size="sm" variant="outline" disabled={busy} onClick={() => setCursor(undefined)}>First reminder page</Button>}{page.nextCursor && <Button size="sm" disabled={busy} onClick={() => setCursor(page.nextCursor!)}>Next reminder page</Button>}</div>
     </>}
   </section></Modal>;

@@ -2,22 +2,35 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Badge, Button, Card, CardTitle, EmptyState, Input, Select } from "@/components/ui";
+import { apiErrorMessage } from "@/lib/apiError";
 import { readPharmacyIssuer } from "@/lib/pharmacyIssuer";
 import {
   applyWholesaleSchemeOption,
   buildWholesaleSchemeFields,
+  cancelWholesaleQuote,
   computeLocalWholesalePreview,
+  convertWholesaleQuote,
+  listStockReservations,
+  listWholesaleBackorders,
+  listWholesaleQuotes,
+  releaseStockReservation,
   requestWholesaleQuote,
   resolveClientPlaceOfSupply,
   resolveLocalWholesaleRatePaise,
   resolveSchemeFreeUnits,
+  savePersistentWholesaleQuote,
   searchWholesaleCustomers,
   searchWholesaleProducts,
   serializeWholesaleSchemeOption,
+  updateBackorderStatus,
   WHOLESALE_SCHEME_PRESETS,
   type LocalWholesaleDraftLine,
+  type PersistentWholesaleQuoteItem,
+  type StockReservationItem,
   type ThirdPartyShipToInput,
+  type WholesaleBackorderItem,
   type WholesaleCustomer,
+  type WholesaleIssueResult,
   type WholesalePriceBasis,
   type WholesaleProduct,
   type WholesaleQuoteResult,
@@ -33,6 +46,7 @@ interface Props {
   inventoryMode: "tracked" | "billing_only";
   canViewCost: boolean;
   canOverridePrice: boolean;
+  onConvertedInvoice?: (res: WholesaleIssueResult) => void;
 }
 
 const inr = (paise: number) => money(paise / 100);
@@ -43,6 +57,7 @@ export function PharmacyWholesaleQuotation({
   inventoryMode,
   canViewCost,
   canOverridePrice,
+  onConvertedInvoice,
 }: Props) {
   const user = useAuthStore(state => state.user);
   const orgId = organizationId || user?.organization_id || "";
@@ -76,7 +91,13 @@ export function PharmacyWholesaleQuotation({
 
   const [quoting, setQuoting] = useState(false);
   const [quoteError, setQuoteError] = useState("");
+  const [quoteNotice, setQuoteNotice] = useState("");
   const [serverQuote, setServerQuote] = useState<WholesaleQuoteResult | null>(null);
+  const [savedQuotes, setSavedQuotes] = useState<PersistentWholesaleQuoteItem[]>([]);
+  const [reservations, setReservations] = useState<StockReservationItem[]>([]);
+  const [backorders, setBackorders] = useState<WholesaleBackorderItem[]>([]);
+  const [queueLoaded, setQueueLoaded] = useState(false);
+  const [queueBusy, setQueueBusy] = useState(false);
   const alive = useRef(true);
   const previousLocationId = useRef(locationId);
 
@@ -134,19 +155,28 @@ export function PharmacyWholesaleQuotation({
     setQuoteError("");
   };
 
+  const customerSearchAbortRef = useRef<AbortController | null>(null);
+  const productSearchAbortRef = useRef<AbortController | null>(null);
+
   async function refreshCustomers(searchText: string) {
+    customerSearchAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    customerSearchAbortRef.current = ctrl;
     try {
-      const res = await searchWholesaleCustomers(locationId, searchText);
-      if (alive.current) setCustomers(res.items);
+      const res = await searchWholesaleCustomers(locationId, searchText, ctrl.signal);
+      if (alive.current && !ctrl.signal.aborted) setCustomers(res.items);
     } catch {
       /* ignore transient search cancellation */
     }
   }
 
   async function refreshProducts(searchText: string) {
+    productSearchAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    productSearchAbortRef.current = ctrl;
     try {
-      const res = await searchWholesaleProducts(locationId, searchText);
-      if (alive.current) {
+      const res = await searchWholesaleProducts(locationId, searchText, ctrl.signal);
+      if (alive.current && !ctrl.signal.aborted) {
         setProducts(res.items);
         setCostVisibility(canViewCost && res.costVisibility);
       }
@@ -228,7 +258,28 @@ export function PharmacyWholesaleQuotation({
     ]);
   }
 
-  async function submitQuote() {
+  async function loadQueues() {
+    setQueueBusy(true);
+    try {
+      const [q, r, b] = await Promise.all([
+        listWholesaleQuotes(locationId),
+        listStockReservations(locationId),
+        listWholesaleBackorders(locationId),
+      ]);
+      if (alive.current) {
+        setSavedQuotes(q);
+        setReservations(r);
+        setBackorders(b);
+        setQueueLoaded(true);
+      }
+    } catch (err) {
+      if (alive.current) setQuoteError(err instanceof Error ? err.message : "Could not load saved quotes and backorders.");
+    } finally {
+      if (alive.current) setQueueBusy(false);
+    }
+  }
+
+  async function submitQuote(persistWithReserve = false) {
     if (!selectedCustomer || !lines.length || quoting) return;
     if (!selectedCustomer.wholesaleEligible) {
       setQuoteError(selectedCustomer.eligibilityReasons[0] || "Selected buyer is not eligible for wholesale quotation.");
@@ -236,8 +287,9 @@ export function PharmacyWholesaleQuotation({
     }
     setQuoting(true);
     setQuoteError("");
+    setQuoteNotice("");
     try {
-      const result = await requestWholesaleQuote({
+      const payload = {
         locationId,
         customerId: selectedCustomer.id,
         expectedInventoryMode: inventoryMode,
@@ -265,10 +317,21 @@ export function PharmacyWholesaleQuotation({
           tradeDiscountBps: line.tradeDiscountBps,
           discountPaise: line.flatDiscountPaise,
         })),
-      });
-      if (alive.current) {
-        setServerQuote(result);
-        setCostVisibility(canViewCost && result.costVisibility);
+      };
+      if (persistWithReserve) {
+        const persisted = await savePersistentWholesaleQuote({ ...payload, reserveStock: true, allowBackorder: true });
+        if (alive.current) {
+          setQuoteNotice(
+            `Saved ${persisted.quoteNumber}: ${persisted.reservationsCount ?? 0} stock reservation(s), ${persisted.backordersCount ?? 0} backorder(s).`,
+          );
+          void loadQueues();
+        }
+      } else {
+        const result = await requestWholesaleQuote(payload);
+        if (alive.current) {
+          setServerQuote(result);
+          setCostVisibility(canViewCost && result.costVisibility);
+        }
       }
     } catch (failure) {
       if (alive.current) {
@@ -463,16 +526,27 @@ export function PharmacyWholesaleQuotation({
               <CardTitle>Tax-Exclusive Wholesale Quotation</CardTitle>
               <p className="text-xs text-text-secondary">Trade discounts reduce taxable value before GST split calculation.</p>
             </div>
-            <Button
-              size="sm"
-              loading={quoting}
-              disabled={!selectedCustomer || !selectedCustomer.wholesaleEligible || !lines.length}
-              onClick={() => { void submitQuote(); }}
-            >
-              Get authoritative quote
-            </Button>
+            <div className="flex flex-wrap gap-1.5">
+              <Button
+                size="sm"
+                loading={quoting}
+                disabled={!selectedCustomer || !selectedCustomer.wholesaleEligible || !lines.length}
+                onClick={() => { void submitQuote(false); }}
+              >
+                Get authoritative quote
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={quoting || !selectedCustomer || !selectedCustomer.wholesaleEligible || !lines.length}
+                onClick={() => { void submitQuote(true); }}
+              >
+                Save &amp; reserve
+              </Button>
+            </div>
           </div>
 
+          {quoteNotice && <Alert variant="success">{quoteNotice}</Alert>}
           {quoteError && <Alert variant="error" title="Wholesale quotation needs attention">{quoteError}</Alert>}
 
           {!lines.length ? (
@@ -815,6 +889,145 @@ export function PharmacyWholesaleQuotation({
           )}
         </Card>
       </div>
+
+      <Card padding="md" className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <CardTitle>Saved Quotes, Soft Stock Reservations &amp; Backorders</CardTitle>
+            <p className="text-xs text-text-secondary">
+              Convert open reserved quotes directly to B2B invoices or manage unreserved backorder shortages.
+            </p>
+          </div>
+          <Button size="xs" variant="outline" loading={queueBusy} onClick={() => { void loadQueues(); }}>
+            {queueLoaded ? "Refresh quotes & queues" : "Load saved quotes & queues"}
+          </Button>
+        </div>
+
+        {queueLoaded && (
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+            <div className="space-y-2">
+              <h4 className="text-xs font-semibold">Saved quotes ({savedQuotes.length})</h4>
+              {savedQuotes.length === 0 ? (
+                <p className="text-xs text-text-secondary">No saved quotes yet.</p>
+              ) : (
+                savedQuotes.map(q => (
+                  <div key={q.id} className="space-y-1 rounded border border-border/70 p-2 text-xs">
+                    <div className="flex items-center justify-between gap-1">
+                      <strong>{q.quoteNumber}</strong>
+                      <Badge variant={q.status === "converted" ? "success" : q.status === "open" ? "info" : "neutral"}>{q.status}</Badge>
+                    </div>
+                    <p className="text-[11px] text-text-secondary">{q.customerName} · {inr(q.totals.payablePaise)}</p>
+                    {q.status === "open" && (
+                      <div className="flex gap-1.5 pt-1">
+                        <Button
+                          size="xs"
+                          disabled={queueBusy}
+                          onClick={() => {
+                            setQueueBusy(true);
+                            setQuoteError("");
+                            void convertWholesaleQuote(q.id, locationId, `conv_q_${crypto.randomUUID()}`)
+                              .then(res => {
+                                if (alive.current) {
+                                  setQuoteNotice(`Converted ${q.quoteNumber} to invoice ${res.invoiceNumber}.`);
+                                  onConvertedInvoice?.(res);
+                                  void loadQueues();
+                                }
+                              })
+                              .catch(err => {
+                                if (alive.current) setQuoteError(err instanceof Error ? err.message : "Could not convert quote.");
+                              })
+                              .finally(() => { if (alive.current) setQueueBusy(false); });
+                          }}
+                        >
+                          Convert to bill
+                        </Button>
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          disabled={queueBusy}
+                          onClick={() => {
+                            setQueueBusy(true);
+                            void cancelWholesaleQuote(q.id, locationId, "Cancelled from quote queue")
+                              .then(() => { if (alive.current) void loadQueues(); })
+                              .catch(err => { if (alive.current) setQuoteError(apiErrorMessage(err, "Could not cancel wholesale quote.")); })
+                              .finally(() => { if (alive.current) setQueueBusy(false); });
+                          }}
+                        >
+                          Cancel
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <h4 className="text-xs font-semibold">Active reservations ({reservations.length})</h4>
+              {reservations.length === 0 ? (
+                <p className="text-xs text-text-secondary">No active soft stock reservations.</p>
+              ) : (
+                reservations.map(r => (
+                  <div key={r.id} className="flex items-center justify-between gap-2 rounded border border-border/70 p-2 text-xs">
+                    <div>
+                      <strong>{r.sourceNumber}</strong>
+                      <p className="text-[11px] text-text-secondary">{r.quantity} units reserved</p>
+                    </div>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={queueBusy}
+                      onClick={() => {
+                        setQueueBusy(true);
+                        void releaseStockReservation(r.id, locationId)
+                          .then(() => { if (alive.current) void loadQueues(); })
+                          .catch(err => { if (alive.current) setQuoteError(apiErrorMessage(err, "Could not release stock reservation.")); })
+                          .finally(() => { if (alive.current) setQueueBusy(false); });
+                      }}
+                    >
+                      Release
+                    </Button>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <h4 className="text-xs font-semibold">Backorders ({backorders.length})</h4>
+              {backorders.length === 0 ? (
+                <p className="text-xs text-text-secondary">No wholesale shortages backordered.</p>
+              ) : (
+                backorders.map(b => (
+                  <div key={b.id} className="flex items-center justify-between gap-2 rounded border border-border/70 p-2 text-xs">
+                    <div>
+                      <strong>{b.medicineName}</strong>
+                      <p className="text-[11px] text-text-secondary">{b.partyName} · Short {b.shortageQuantity}</p>
+                    </div>
+                    {b.status !== "fulfilled" && b.status !== "cancelled" ? (
+                      <Button
+                        size="xs"
+                        variant="secondary"
+                        disabled={queueBusy}
+                        onClick={() => {
+                          setQueueBusy(true);
+                          void updateBackorderStatus(b.id, { locationId, status: "fulfilled", fulfilledQuantity: b.requestedQuantity })
+                            .then(() => { if (alive.current) void loadQueues(); })
+                            .catch(err => { if (alive.current) setQuoteError(apiErrorMessage(err, "Could not update backorder status.")); })
+                            .finally(() => { if (alive.current) setQueueBusy(false); });
+                        }}
+                      >
+                        Fulfill
+                      </Button>
+                    ) : (
+                      <Badge variant="neutral">{b.status}</Badge>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+      </Card>
     </section>
   );
 }

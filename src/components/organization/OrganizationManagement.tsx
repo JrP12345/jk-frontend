@@ -14,7 +14,7 @@ import { CreateOrganization } from "./CreateOrganization";
 import { OrganizationDetails } from "./OrganizationDetails";
 import { OrganizationMembers } from "./OrganizationMembers";
 import { OrganizationBookingSetup } from "./OrganizationBookingSetup";
-import { OrganizationPharmacySetup } from "./OrganizationPharmacySetup";
+import { OrganizationPharmacySetup, setupWorkspacePath } from "./OrganizationPharmacySetup";
 import { OrganizationNotifications, OrganizationAISettings } from "./OrganizationConfiguration";
 import { OrganizationModules } from "./OrganizationModules";
 import { OrganizationWorkflowPreferences } from "./OrganizationWorkflowPreferences";
@@ -46,7 +46,7 @@ function subscriptionLabel(org: OrganizationRecord) {
   const summary = org.subscriptionSummary;
   return String(summary?.label || summary?.commercialState || summary?.status || org.plan || "Unavailable").replaceAll("_", " ");
 }
-type PlatformAction = { kind: "login" | "status" | "delete"; organization: OrganizationRecord };
+type PlatformAction = { kind: "login" | "status" | "delete"; organization: OrganizationRecord; destination?: string; branchId?: string };
 
 export default function OrganizationManagement() {
   const { user, impersonate } = useAuthStore();
@@ -57,6 +57,9 @@ export default function OrganizationManagement() {
   const queryId = params.get("organizationId") || "";
   const querySection = params.get("section") || "overview";
   const queryCreate = params.get("create") === "1";
+  const preferredPharmacyPlanId = queryCreate ? params.get("pharmacyPlanId") || undefined : undefined;
+  const setupRequestId = queryCreate ? params.get("setupRequestId") || undefined : undefined;
+  const initialBranchId = params.get("branchId") || undefined;
   const [selectedId, setSelectedId] = useState(queryId);
   const [section, setSection] = useState(querySection);
   const [clinicalSetup, setClinicalSetup] = useState(false);
@@ -119,10 +122,10 @@ export default function OrganizationManagement() {
     window.addEventListener("resize", revealActiveTab);
     return () => { observer?.disconnect(); window.removeEventListener("resize", revealActiveTab); };
   }, [active, organization?.id]);
-  function navigate(id: string, nextSection = "overview", openClinicalSetup = false) {
+  function navigate(id: string, nextSection = "overview", openClinicalSetup = false, branchId?: string) {
     setClinicalSetup(openClinicalSetup);
     setSelectedId(id); setSection(nextSection);
-    router.push(organizationWorkspaceUrl(id, nextSection), { scroll: false });
+    router.push(organizationWorkspaceUrl(id, nextSection, branchId), { scroll: false });
   }
   function openAction(kind: PlatformAction["kind"], target = organization) {
     if (root && target && !busy && !(kind === "login" && suspended(target))) {
@@ -133,9 +136,13 @@ export default function OrganizationManagement() {
     if (!root || !action || busy || (action.kind === "login" && suspended(action.organization)) || (action.kind === "delete" && confirmation !== action.organization.name)) return;
     const target = action.organization; setBusy(true);
     try {
-      if (action.kind === "login") { await impersonate({ organizationId: target.id, role: "admin" }); router.push("/dashboard"); }
+      if (action.kind === "login") {
+        await impersonate({ organizationId: target.id, role: "admin", ...(target.primaryAdmin?.id ? { userId: target.primaryAdmin.id } : {}) });
+        try { sessionStorage.setItem("ekavyu-platform-return-org", JSON.stringify({ id: target.id, branchId: action.branchId })); } catch { /* Return can still open the platform dashboard. */ }
+        router.push(action.destination || "/dashboard");
+      }
       if (action.kind === "status") { await api.put(`/organizations/${target.id}`, { status: suspended(target) ? "active" : "inactive" }); await load(); toast({ title: "Organization status updated", variant: "success" }); }
-      if (action.kind === "delete") { await api.delete(`/organizations/${target.id}`); navigate(""); await load(); toast({ title: "Organization deleted", variant: "success" }); }
+      if (action.kind === "delete") { await api.delete(`/organizations/${target.id}`); await load(); toast({ title: "Organization archived", variant: "success" }); }
       setAction(null); setConfirmation("");
     } catch (err: unknown) { toast({ title: "Action failed", description: (err as { response?: { data?: { message?: string } } }).response?.data?.message || "Please retry.", variant: "error" }); }
     finally { setBusy(false); }
@@ -210,10 +217,17 @@ export default function OrganizationManagement() {
       <nav ref={sectionNavRef} aria-label="Organization sections"><Tabs className={styles.workspaceTabs} variant="pills" tabs={sections} activeTab={active} onChange={id => navigate(organization.id, id)} scrollActiveIntoView={false} /></nav>
       <section key={organization.id} aria-label={sections.find(item => item.id === active)?.label} className="min-w-0">
         {active === "overview" && <div className="space-y-5">
-          {organization.workspaceProfile === "pharmacy" ? <OrganizationPharmacySetup organization={organization} onNavigate={nextSection => navigate(organization.id, nextSection, nextSection === "members")} onOpenWorkspace={root ? () => openAction("login") : undefined} /> : <OrganizationBookingSetup key={`${organization.id}:${scope}`} organizationId={organization.id} onNavigate={nextSection => navigate(organization.id, nextSection, nextSection === "members")} />}
+          <OrganizationPharmacySetup organization={organization} initialBranchId={initialBranchId}
+            onNavigate={nextSection => navigate(organization.id, nextSection, nextSection === "members")}
+            onOpenWorkspace={root && !suspended(organization) ? (destination, branchId) => setAction({
+              kind: "login", organization, branchId, destination: setupWorkspacePath(destination, branchId),
+            }) : undefined} />
+          {organization.workspaceProfile !== "pharmacy" && <details className="rounded-lg border border-border bg-surface">
+            <summary className="min-h-11 cursor-pointer px-4 py-3 text-sm font-medium">Public booking settings</summary>
+            <OrganizationBookingSetup key={`${organization.id}:${scope}`} organizationId={organization.id} onNavigate={nextSection => navigate(organization.id, nextSection, nextSection === "members")} />
+          </details>}
           <Card padding="none"><dl className={styles.workspaceSummary} aria-label="Workspace summary"><div><dt>Primary administrator</dt><dd>{organization.primaryAdmin?.name || "No administrator linked"}<span className="block mt-1 text-xs font-normal text-text-secondary">{organization.primaryAdmin?.email || "Contact not provided"}</span></dd></div><div><dt>Subscription</dt><dd className="capitalize">{subscriptionLabel(organization)}</dd></div><div><dt>Country &amp; currency</dt><dd>{organization.countryCode || "Not configured"} / {organization.currency || "Not configured"}</dd></div><div><dt>Operating timezone</dt><dd>{organization.timezone || "Not configured"}</dd></div></dl></Card>
-          {organization.onboardingStatus && organization.onboardingStatus !== "COMPLETED" && <Alert title="Administrator setup pending">The administrator completes MFA setup from their own security settings.</Alert>}
-          {root && <Card><details><summary className="text-sm font-semibold cursor-pointer py-2">Platform status and deletion</summary><p className="text-sm text-text-muted my-3">Suspension blocks organization access. Deletion permanently removes linked clinical and operational records.</p><div className="flex flex-wrap gap-3"><Button variant="outline" onClick={() => openAction("status")}>{suspended(organization) ? "Reactivate organization" : "Suspend organization"}</Button><Button variant="danger" onClick={() => openAction("delete")}>Delete organization</Button></div></details></Card>}
+          {root && <Card><details><summary className="text-sm font-semibold cursor-pointer py-2">Organization status</summary><p className="text-sm text-text-muted my-3">Suspension and archiving block organization access and preserve its records.</p><div className="flex flex-wrap gap-3"><Button variant="outline" onClick={() => openAction("status")}>{suspended(organization) ? "Reactivate organization" : "Suspend organization"}</Button>{!suspended(organization) && <Button variant="danger" onClick={() => openAction("delete")}>Archive organization</Button>}</div></details></Card>}
         </div>}
         {active === "details" && <OrganizationDetails organization={organization} onSaved={updated => setOrganizations(list => list.map(org => org.id === updated.id ? updated : org))} />}
         {active === "members" && <Card><OrganizationMembers organizationId={organization.id} workspaceProfile={organization.workspaceProfile} initialClinicalSetup={clinicalSetup} onManageRoles={sections.some(item => item.id === "access") ? () => navigate(organization.id, "access") : undefined} /></Card>}
@@ -231,9 +245,9 @@ export default function OrganizationManagement() {
         </div>}
       </section>
     </>}
-    {root && create && <CreateOrganization open onClose={() => { setCreate(false); router.replace(organizationWorkspaceUrl(), { scroll: false }); }} onCreated={id => { setCreate(false); navigate(id); void load(); toast({ title: "Organization created", description: "Continue setup from this organization. Share the administrator password separately.", variant: "success" }); }} />}
-    <Modal open={!!action} onClose={() => { if (!busy) { setAction(null); setConfirmation(""); } }} title={action?.kind === "login" ? "Login as organization administrator" : action?.kind === "delete" ? "Delete organization permanently?" : "Change organization status?"} size="md" busy={busy} footer={<div className="flex w-full flex-col-reverse gap-2 sm:flex-row sm:justify-end"><Button variant="outline" onClick={() => setAction(null)} disabled={busy}>Cancel</Button><Button variant={action?.kind === "delete" ? "danger" : "primary"} onClick={confirmAction} loading={busy} disabled={action?.kind === "delete" && confirmation !== action.organization.name}>{action?.kind === "login" ? "Start session" : action?.kind === "delete" ? "Delete permanently" : "Confirm status change"}</Button></div>}>
-      <div className="space-y-4"><p className="font-semibold break-words">{action?.organization.name}</p><p className="text-sm">{action?.kind === "login" ? "You will use this organization's administrator identity and permissions. Return to the platform account from the session banner." : action?.kind === "delete" ? "This cannot be undone. Linked locations, memberships, clinical records and subscriptions are deleted. Suspension is available to temporarily block access." : "Suspension blocks organization access. Reactivation restores access; subscription terms still apply."}</p>{action?.kind === "delete" && <Input label={`Type ${action.organization.name} to confirm`} value={confirmation} onChange={event => setConfirmation(event.target.value)} />}</div>
+    {root && create && <CreateOrganization open key={preferredPharmacyPlanId || setupRequestId} preferredPharmacyPlanId={preferredPharmacyPlanId} setupRequestId={setupRequestId} onClose={() => { setCreate(false); router.replace(organizationWorkspaceUrl(), { scroll: false }); }} onCreated={(id, branchId) => { setCreate(false); navigate(id, "overview", false, branchId); void load(); toast({ title: "Workspace created", description: "Your organization, primary branch and administrator are set up. Continue with the branch's next step.", variant: "success" }); }} />}
+    <Modal open={!!action} onClose={() => { if (!busy) { setAction(null); setConfirmation(""); } }} title={action?.kind === "login" ? "Continue as organization administrator" : action?.kind === "delete" ? "Archive organization?" : "Change organization status?"} size="md" busy={busy} footer={<div className="flex w-full flex-col-reverse gap-2 sm:flex-row sm:justify-end"><Button variant="outline" onClick={() => setAction(null)} disabled={busy}>Cancel</Button><Button variant={action?.kind === "delete" ? "danger" : "primary"} onClick={confirmAction} loading={busy} disabled={action?.kind === "delete" && confirmation !== action.organization.name}>{action?.kind === "login" ? "Start session" : action?.kind === "delete" ? "Archive" : "Confirm status change"}</Button></div>}>
+      <div className="space-y-4"><p className="font-semibold break-words">{action?.organization.name}</p><p className="text-sm">{action?.kind === "login" ? "You will use this organization's administrator permissions. Use the session banner to return to the platform account." : action?.kind === "delete" ? "Organization access will be blocked. Linked clinical and operational records will be retained." : "Suspension blocks organization access. Reactivation restores access subject to subscription terms."}</p>{action?.kind === "delete" && <Input label={`Type ${action.organization.name} to confirm`} value={confirmation} onChange={event => setConfirmation(event.target.value)} />}</div>
     </Modal>
   </div>;
 }

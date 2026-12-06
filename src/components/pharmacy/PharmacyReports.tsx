@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Download, Info, Search, X } from "lucide-react";
-import { Alert, Badge, Button, Card, DatePicker, Input, Select, Spinner, cn } from "@/components/ui";
+import { Alert, Badge, Button, Card, DatePicker, Input, Select, Spinner, Tabs, cn } from "@/components/ui";
 import { useAuthStore } from "@/store/authStore";
 import { authScopeKey } from "@/lib/authScope";
 import { useLatestRead } from "@/hooks/useLatestRead";
@@ -26,6 +26,7 @@ import {
   type ReportColumn,
 } from "@/lib/pharmacyReports";
 import { PharmacyAccountingExport } from "./PharmacyAccountingExport";
+import { PharmacyGstFilingWorkspace } from "./PharmacyGstFilingWorkspace";
 import { PharmacyMerchantSettlements } from "./PharmacyMerchantSettlements";
 import { PharmacyReportExport } from "./PharmacyReportExport";
 
@@ -198,6 +199,7 @@ function ReportSession({ locationId, initial }: { locationId: string; initial?: 
   const showGstRate = kind !== "" && gstRateFilterReportKinds.has(kind);
   const showCustomer = kind !== "" && customerFilterReportKinds.has(kind);
   const crossMonthGstr1 = Boolean(kind && kind.startsWith("gstr1_") && start && end && start.slice(0, 7) !== end.slice(0, 7));
+  const [workspaceSection, setWorkspaceSection] = useState("operational");
   const canSettlements = hasAnyPermission(
     user,
     "PHARMACY_VIEW_FINANCE",
@@ -206,7 +208,7 @@ function ReportSession({ locationId, initial }: { locationId: string; initial?: 
     "MANAGE_ORGANIZATION"
   );
 
-  return (
+  const operationalView = (
     <section className="min-w-0 space-y-3" aria-label="Pharmacy operational reports">
       <Card padding="none" className="rounded-xl shadow-none" contentClassName="gap-0">
         <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 px-3 py-3 md:px-4">
@@ -711,6 +713,20 @@ function ReportSession({ locationId, initial }: { locationId: string; initial?: 
 
       {canSettlements && <PharmacyMerchantSettlements locationId={locationId} />}
     </section>
+  );
+
+  return (
+    <div className="space-y-3">
+      <Tabs
+        activeTab={workspaceSection}
+        onChange={setWorkspaceSection}
+        scrollActiveIntoView={false}
+        tabs={[
+          { id: "operational", label: "Operational Reports & Exports", content: operationalView },
+          { id: "filing", label: "GST Filing Prep, GSTR-3B & Period Close", content: <PharmacyGstFilingWorkspace locationId={locationId} /> },
+        ]}
+      />
+    </div>
   );
 }
 
