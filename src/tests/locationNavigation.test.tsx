@@ -105,7 +105,10 @@ describe("Dashboard location navigation", () => {
   it("shows pharmacy navigation for a pharmacy cashier without general clinical access", () => {
     useAuthStore.setState({ user: { id: "cashier", name: "Cashier", email: "cashier@example.test", role: "pharmacy_cashier", organization_id: "organization", permissions: ["PHARMACY_VIEW_STOCK", "VIEW_LOCATIONS"] } });
     render(<QueryClientProvider client={new QueryClient()}><ThemeProvider><ToastProvider><DashboardLayout><p>Stock workspace</p></DashboardLayout></ToastProvider></ThemeProvider></QueryClientProvider>);
-    expect(screen.getAllByRole("link", { name: "Pharmacy Inventory" })[0]).toHaveAttribute("href", "/dashboard/pharmacy");
+    const pharmacyGroup = screen.getAllByText("Pharmacy").map(label => label.closest("details")).find(Boolean);
+    expect(pharmacyGroup).toBeInTheDocument();
+    expect(pharmacyGroup).not.toHaveAttribute("open");
+    expect(pharmacyGroup?.querySelector("a")).toHaveAttribute("href", "/dashboard/pharmacy");
     expect(screen.queryByRole("link", { name: "Patients" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Billing" })).not.toBeInTheDocument();
   });

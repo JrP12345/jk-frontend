@@ -24,12 +24,17 @@ import { prepareCheckoutPayment, prepareIssuedCheckoutPayment, type CounterCheck
 export { CollectionReceiptSummary } from "./PharmacyCollectionReceipt";
 
 const errorMessage = (failure: unknown) => (failure as { response?: { data?: { message?: string } } })?.response?.data?.message || (failure instanceof Error ? failure.message : "Collection could not be confirmed. Keep the same reference.");
-type CollectionsProps = { locationId: string; canCollect: boolean; canOpenTill?: boolean; initialInvoiceId?: string; autoAcknowledge?: boolean; focusOnly?: boolean; checkoutOnly?: boolean; embeddedCheckout?: boolean; issuedTotalPaise?: number; checkoutPayment?: CounterCheckoutPayment; preference?: CounterPaymentPreference; onInvoiceClose?: () => void; onCollected?: (receipt: CollectionReceipt) => void; onPendingChange?: (pending: boolean) => void };
+function validSaleDay(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value < "2000-01-01" || value > "2199-12-31") return false;
+  const date = new Date(`${value}T12:00:00Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+type CollectionsProps = { locationId: string; canCollect: boolean; canOpenTill?: boolean; initialInvoiceId?: string; initialDate?: string; autoAcknowledge?: boolean; focusOnly?: boolean; checkoutOnly?: boolean; embeddedCheckout?: boolean; issuedTotalPaise?: number; checkoutPayment?: CounterCheckoutPayment; preference?: CounterPaymentPreference; onInvoiceClose?: () => void; onCollected?: (receipt: CollectionReceipt) => void; onPendingChange?: (pending: boolean) => void };
 export function PharmacyCollections(props: CollectionsProps & { onNewSale?: () => void }) {
   const scope = authScopeKey(useAuthStore(state => state.user));
   return <CollectionSession key={`${scope}:${props.locationId}`} {...props} />;
 }
-function CollectionSession({ locationId, canCollect, canOpenTill = false, initialInvoiceId, autoAcknowledge = false, focusOnly = false, checkoutOnly = false, embeddedCheckout = false, issuedTotalPaise, checkoutPayment, preference, onInvoiceClose, onCollected, onPendingChange, onNewSale }: CollectionsProps & { onNewSale?: () => void }) {
+function CollectionSession({ locationId, canCollect, canOpenTill = false, initialInvoiceId, initialDate, autoAcknowledge = false, focusOnly = false, checkoutOnly = false, embeddedCheckout = false, issuedTotalPaise, checkoutPayment, preference, onInvoiceClose, onCollected, onPendingChange, onNewSale }: CollectionsProps & { onNewSale?: () => void }) {
   const user = useAuthStore(state => state.user), scope = authScopeKey(user), storageKey = `pharmacy-collection:${referenceOwnerKey(user)}:${locationId}`;
   const [initial] = useState(() => { try { return { pending: pendingReference(storageKey), error: "" }; } catch (failure) { return { pending: null, error: errorMessage(failure) }; } });
   const [pending, setPending] = useState(initial.pending), [receipt, setReceipt] = useState<CollectionReceipt | null>(null), [error, setError] = useState(initial.error);
@@ -57,8 +62,9 @@ function CollectionSession({ locationId, canCollect, canOpenTill = false, initia
   const branch = useLocationStore(state => state.locations.find(location => location.id === locationId));
   const branchTimezone = branch?.effectiveTimezone || branch?.timezone;
   const today = () => branchTimezone ? locationDateKey(new Date(), branchTimezone) : localDateKey();
-  const [startDate, setStartDate] = useState(today), [endDate, setEndDate] = useState(today), [dateError, setDateError] = useState("");
-  const [period, setPeriod] = useState<{ startDate: string; endDate: string } | null>(null), [timezone, setTimezone] = useState("");
+  const startingDay = initialDate && validSaleDay(initialDate) ? initialDate : undefined;
+  const [startDate, setStartDate] = useState(() => startingDay || today()), [endDate, setEndDate] = useState(() => startingDay || today()), [dateError, setDateError] = useState("");
+  const [period, setPeriod] = useState<{ startDate: string; endDate: string } | null>(() => startingDay ? { startDate: startingDay, endDate: startingDay } : null), [timezone, setTimezone] = useState("");
   useEffect(() => { const timer = setTimeout(() => { setQuery(search.trim()); setCursor(undefined); }, 250); return () => clearTimeout(timer); }, [search]);
   const listKey = JSON.stringify([query, status, cursor, period]);
   const [loadedListKey, setLoadedListKey] = useState("");
@@ -84,8 +90,7 @@ function CollectionSession({ locationId, canCollect, canOpenTill = false, initia
   }
   function applyDates() {
     if (!startDate || !endDate) { setDateError("Choose both sale dates, or clear the date filter."); return; }
-    const valid = (value: string) => { const date = new Date(`${value}T12:00:00Z`); return /^\d{4}-\d{2}-\d{2}$/.test(value) && value >= "2000-01-01" && value <= "2199-12-31" && Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value; };
-    if (!valid(startDate) || !valid(endDate) || startDate > endDate) { setDateError("Choose valid dates with the start on or before the end."); return; }
+    if (!validSaleDay(startDate) || !validSaleDay(endDate) || startDate > endDate) { setDateError("Choose valid dates with the start on or before the end."); return; }
     beginRead(); setCursor(undefined); setDateError(""); setPeriod({ startDate, endDate });
   }
   useEffect(() => { if (!focusOnly && !checkoutOnly) void Promise.resolve().then(load); }, [load, refresh, focusOnly, checkoutOnly]);

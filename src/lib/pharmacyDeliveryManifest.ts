@@ -12,12 +12,12 @@ export function deliveryManifestTemplate(purchase: PurchaseDraft) {
   const rows = purchaseReceivingPlan(purchase).filter(row => row.billed + row.free > 0).map(row => ({ ...identity(purchase, row.source), billed_base_units: String(row.billed), free_base_units: String(row.free), batch_number: "", expiry_precision: "month", expiry: "" }));
   return "\uFEFF" + [columns.map(quote).join(","), ...rows.map(row => columns.map(key => quote(row[key])).join(","))].join("\r\n");
 }
-function csv(input: string) {
-  if (new TextEncoder().encode(input).byteLength > 256 * 1024) throw Error("Use a delivery CSV up to 256 KB and 100 lots.");
+export function readDeliveryRows(input: string, columnCount: number = columns.length, rowLimit = 100) {
+  if (new TextEncoder().encode(input).byteLength > 256 * 1024) throw Error(`Use a delivery file up to 256 KB and ${rowLimit} rows.`);
   const source = input.replace(/^\uFEFF/, ""); if (!source || /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\uFFFD\p{Cf}]/u.test(source)) throw Error("Use a UTF-8 delivery file with plain text values.");
   const rows: string[][] = []; let row: string[] = [], cell = "", quoted = false, closed = false;
-  const finishCell = () => { row.push(cell); cell = ""; closed = false; if (row.length > columns.length) throw Error("Unexpected delivery columns."); };
-  const finishRow = () => { finishCell(); rows.push(row); row = []; if (rows.length > 101) throw Error("Split deliveries with more than 100 lots into separately reviewed receipts."); };
+  const finishCell = () => { row.push(cell); cell = ""; closed = false; if (row.length > columnCount) throw Error("Unexpected delivery columns."); };
+  const finishRow = () => { finishCell(); rows.push(row); row = []; if (rows.length > rowLimit + 1) throw Error(`Split files with more than ${rowLimit} rows for separate reviews.`); };
   for (let index = 0; index < source.length; index++) {
     const char = source[index];
     if (quoted) { if (char === '"') { if (source[index + 1] === '"') { cell += '"'; index++; } else { quoted = false; closed = true; } } else cell += char; }
@@ -30,7 +30,7 @@ function csv(input: string) {
   if (quoted) throw Error("Unclosed delivery CSV quote."); if (cell || closed || row.length) finishRow(); return rows;
 }
 export function parseDeliveryManifest(purchase: PurchaseDraft, input: string): PurchaseDeliveryLine[] {
-  const rows = csv(input), headers = rows.shift();
+  const rows = readDeliveryRows(input), headers = rows.shift();
   if (!headers || headers.length !== columns.length || new Set(headers).size !== headers.length || columns.some(key => !headers.includes(key)) || !rows.length) throw Error("Use the current delivery template with its complete headers and at least one received lot.");
   const lines = rows.map((row, index) => {
     if (row.length !== headers.length) throw Error(`Delivery row ${index + 2} has missing columns.`);

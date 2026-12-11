@@ -3,8 +3,10 @@ import { PharmacyPackQuantity } from "./PharmacyPackQuantity";
 import { packDescription } from "@/lib/pharmacyUnits";
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { popoverPosition } from "@/lib/popoverPosition";
 import { Alert, Badge, Button, Card, CardTitle, ConfirmDialog, EmptyState, Input, Modal, QuantityInput, Tabs } from "@/components/ui";
-import { Barcode, Camera, Search, ShoppingBasket, Plus, X, SlidersHorizontal, FileText, RotateCw, History } from "lucide-react";
+import { Barcode, Camera, Search, ShoppingBasket, Plus, X, SlidersHorizontal, FileText, RotateCw, History, TriangleAlert } from "lucide-react";
 import { useAuthStore } from "@/store/authStore";
 import { authScopeKey, referenceOwnerKey } from "@/lib/authScope";
 import { useLatestRead } from "@/hooks/useLatestRead";
@@ -26,10 +28,8 @@ import { prepareIssuedCheckoutPayment } from "@/lib/pharmacyPayment";
 import { PharmacyCollections } from "./PharmacyCollections";
 import type { CounterPaymentPreference } from "./PharmacyCollectionForm";
 import { PharmacyProductReview } from "./PharmacyProductReview";
-import { PharmacyAlternatives } from "./PharmacyAlternatives";
 import { PharmacyCatalogueDiscovery } from "./PharmacyCatalogueDiscovery";
 import { PharmacyCounterSkeleton } from "./PharmacyCounterSkeleton";
-import { PharmacyCounterSaveStatus } from "./PharmacyCounterSaveStatus";
 import { hasAnyPermission } from "@/lib/permissions";
 import { money } from "./pharmacyWorkspace";
 import pos from "./PharmacyCounter.module.css";
@@ -49,7 +49,7 @@ import { useBarcodeScanner } from "@/hooks/useBarcodeScanner";
 import { looksLikeExactBarcode, normalizeBarcodeInput } from "@/lib/pharmacyBarcode";
 import { PharmacyBarcodeScanDialog } from "./PharmacyBarcodeScanDialog";
 import { PharmacyQuickProductModal } from "./PharmacyQuickProductModal";
-import { counterSetupMessages, needsCounterProductDetails } from "@/lib/pharmacyCounterReadiness";
+import { counterSetupHint, counterSetupMessages, needsCounterProductDetails } from "@/lib/pharmacyCounterReadiness";
 
 type CartLine = { lineId: string; product: CounterProduct; packs: string; loose: string; discount: string };
 type PickupRef = { id: string; revision: number; customizable?: boolean };
@@ -62,7 +62,7 @@ function savedKey(storageKey: string) {
   if (key !== null && !/^[a-zA-Z0-9_-]{8,100}$/.test(key)) throw new Error("Sale reference requires review before another issue.");
   return key;
 }
-interface Props { onViewHistory?: () => void; toolbarContext?: ReactNode; toolbarActions?: ReactNode; initialPickup?: StaffPickup | null; onPickupConsumed?: () => void; onPickupPrepared?: () => void; locationId: string; inventoryMode?: "tracked" | "billing_only"; canCollect: boolean; canOpenTill?: boolean; canViewCost?: boolean; compact?: boolean; canManageCatalog?: boolean; canReceiveStock?: boolean; canReviewProducts?: boolean; onProductReviewed?: () => void; onCreateLocal?: (name: string) => void; onEditProduct?: (id: string) => void; catalogueEditorOpen?: boolean; catalogueRevision?: number }
+interface Props { onViewHistory?: () => void; toolbarContext?: ReactNode; toolbarActions?: ReactNode; initialPickup?: StaffPickup | null; onPickupConsumed?: () => void; onPickupPrepared?: () => void; locationId: string; inventoryMode?: "tracked" | "billing_only"; canCollect: boolean; canOpenTill?: boolean; canViewCost?: boolean; compact?: boolean; canManageCatalog?: boolean; canReceiveStock?: boolean; canReviewProducts?: boolean; onProductReviewed?: () => void; onCreateLocal?: (name: string) => void; onEditProduct?: (id: string) => Promise<boolean> | boolean | void; catalogueEditorOpen?: boolean; catalogueRevision?: number }
 export function PharmacyCounter(props: Props) {
   const user = useAuthStore(state => state.user), scope = authScopeKey(user);
   return <PharmacyOfflineCounterGate key={`${scope}:${props.locationId}:${props.inventoryMode || "tracked"}`} organizationId={user?.organization_id} locationId={props.locationId} actorId={user?.id} canIssue={props.canCollect}>
@@ -92,7 +92,6 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
   const [paymentEditor, setPaymentEditor] = useState(false), [advancedPayment, setAdvancedPayment] = useState<CounterPaymentAllocation | null>(null);
   const [customerError, setCustomerError] = useState(""), [customerLoading, setCustomerLoading] = useState(false);
   const [reviewing, setReviewing] = useState<string | null>(null);
-  const [alternativeTarget, setAlternativeTarget] = useState<string | null>(null);
   const [catalogueOpen, setCatalogueOpen] = useState(false);
   const [cameraScanOpen, setCameraScanOpen] = useState(false);
   const [quickModalOpen, setQuickModalOpen] = useState(false);
@@ -113,6 +112,36 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
   const [preparingBill, setPreparingBill] = useState(false), [collectionVersion, setCollectionVersion] = useState(0);
   const [keyboardPicking, setKeyboardPicking] = useState(false);
   const [mobilePanel, setMobilePanel] = useState("products"), [productFilter, setProductFilter] = useState<string[]>([]), [picked, setPicked] = useState(0);
+  const [openProductId, setOpenProductId] = useState<string | null>(null);
+  const productOptionsAnchor = useRef<HTMLButtonElement>(null);
+  const productOptionsPanel = useRef<HTMLDivElement>(null);
+  const [productOptionsPosition, setProductOptionsPosition] = useState<ReturnType<typeof popoverPosition>>();
+  useEffect(() => {
+    if (!openProductId) return;
+    productOptionsPanel.current?.focus();
+    const dismiss = () => setOpenProductId(null);
+    const outside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !productOptionsPanel.current?.contains(event.target) && !productOptionsAnchor.current?.contains(event.target)) dismiss();
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      dismiss();
+      productOptionsAnchor.current?.focus();
+    };
+    const scroll = (event: Event) => {
+      if (!(event.target instanceof Node) || !productOptionsPanel.current?.contains(event.target)) dismiss();
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", escape);
+    window.addEventListener("scroll", scroll, true);
+    window.addEventListener("resize", dismiss);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", escape);
+      window.removeEventListener("scroll", scroll, true);
+      window.removeEventListener("resize", dismiss);
+    };
+  }, [openProductId]);
   const [productResultsSnapshot, setProductResultsSnapshot] = useState<CounterProduct[] | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<CounterPaymentPreference["method"]>("cash"), [cashPreview, setCashPreview] = useState<string | null>(null);
   const [issuedPreference, setIssuedPreference] = useState<CounterPaymentPreference>();
@@ -207,7 +236,36 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
     const displayProducts = productResultsSnapshot || (frequentOnly ? catalogue.frequent() : search.trim() || productLookupDone ? products : catalogue.find("").items);
     const visibleProducts = productResultsSnapshot ? [...displayProducts] : displayProducts.filter(product => (!productFilter.includes("frequent") || catalogue.frequency(product.id) > 0) && matchesCounterType(product.unitDefinition?.baseUnit || "", productFilter));
     if (!productResultsSnapshot && productFilter.includes("frequent")) visibleProducts.sort((a, b) => catalogue.frequency(b.id) - catalogue.frequency(a.id));
-    return { frequentOnly, displayProducts, visibleProducts };
+    return { frequentOnly, displayProducts, visibleProducts: inventoryMode === "tracked" && productFilter.includes("in_stock")
+      ? visibleProducts.filter(product => product.stockQuantity > 0) : visibleProducts };
+  }
+  function productNeedsAttention(product: CounterProduct) {
+    return !product.eligible || product.saleBlocked || !product.unitDefinition ||
+      counterSetupMessages(product.counterSetupBlockers, inventoryMode === "billing_only").length > 0;
+  }
+  const canAutoOpenSupply = (product: CounterProduct) =>
+    inventoryMode === "billing_only" &&
+    canManageCatalog &&
+    Boolean(onEditProduct) &&
+    !product.saleBlocked &&
+    Boolean(product.unitDefinition) &&
+    Boolean(product.counterSetupBlockers?.length) &&
+    product.counterSetupBlockers!.every(blocker => blocker === "billing_supply" || blocker === "price_mrp");
+  const pendingAutoAdd = useRef<{ id: string; revision: number } | null>(null);
+  const prevEditorOpen = useRef(catalogueEditorOpen);
+  useEffect(() => {
+    const wasOpen = prevEditorOpen.current;
+    prevEditorOpen.current = catalogueEditorOpen;
+    if (wasOpen && !catalogueEditorOpen && pendingAutoAdd.current?.revision === catalogueRevision) {
+      pendingAutoAdd.current = null;
+    }
+  }, [catalogueEditorOpen, catalogueRevision]);
+  function beginSupplyAutoAdd(id: string) {
+    pendingAutoAdd.current = { id, revision: catalogueRevision };
+    setOpenProductId(null);
+    void Promise.resolve(onEditProduct?.(id)).then(opened => {
+      if (opened === false && pendingAutoAdd.current?.id === id) pendingAutoAdd.current = null;
+    });
   }
   const [addedProduct, setAddedProduct] = useState<{ id: string; sequence: number } | null>(null);
   useEffect(() => {
@@ -224,6 +282,7 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
     if (!product.eligible || !product.unitDefinition) { setSearchError("This product needs its reviewed prescription or inventory workflow."); return; }
     if (inventoryMode === "tracked" && product.stockQuantity === 0) { setSearchError("This product is out of stock in the current snapshot. Refresh products before adding it."); return; }
     if (!lines.some(line => line.product.id === product.id) && lines.length >= 100) { setSearchError("A counter invoice supports at most 100 distinct products."); return; }
+    if (!allowFromModal) pendingAutoAdd.current = null;
     invalidate();
     catalogue.recordUse(product.id);
     setAddedProduct(previous => ({ id: product.id, sequence: (previous?.sequence || 0) + 1 }));
@@ -243,13 +302,27 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
     const trimmedSearch = rawSearch.trim();
     const flightKey = JSON.stringify([trimmedSearch, exact, cursor || null]);
     if (lookupFlight.current?.key === flightKey) { if (exact && addExact) lookupFlight.current.repeats++; return; }
-    const cached = !cursor && !force ? catalogue.find(rawSearch, exact) : null;
+    const cached = !cursor ? catalogue.find(rawSearch, exact) : null;
     if (cached?.items.length) {
-      if (exact && addExact && cached.fresh && cached.items.length === 1 && cached.items[0].eligible && cached.items[0].unitDefinition) { add(cached.items[0]); return; }
+      if (!force && exact && addExact && cached.fresh && cached.items.length === 1) {
+        if (canAutoOpenSupply(cached.items[0]) && network !== "offline") {
+          setProducts(cached.items); setNextProduct(null); setProductLookupDone(true);
+          beginSupplyAutoAdd(cached.items[0].id);
+          return;
+        }
+        if (!productNeedsAttention(cached.items[0]) && cached.items[0].unitDefinition) { add(cached.items[0]); return; }
+      }
       setProducts(cached.items); setNextProduct(cached.nextCursor); setProductLookupDone(true);
-      if (cached.fresh || network === "offline") return;
+      if (!force && (cached.fresh || network === "offline")) {
+        if (exact && addExact && cached.items.length === 1 && productNeedsAttention(cached.items[0])) {
+          if (canAutoOpenSupply(cached.items[0]) && network !== "offline") beginSupplyAutoAdd(cached.items[0].id);
+          else add(cached.items[0]);
+        }
+        return;
+      }
     }
     const flight = { key: flightKey, repeats: 0 }; lookupFlight.current = flight;
+    if (!cursor) lastLookupExact.current = exact;
     const request = beginLookup(), version = revision.current; setSearching(true); setSearchError(""); setProductLookupDone(false); setAddedMessage("");
     try {
       const page = await counterProducts(locationId, exact ? { barcode: trimmedSearch } : { search: trimmedSearch, cursor }, request.signal);
@@ -258,11 +331,24 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
       if (exact && addExact) {
         if (page.items.length !== 1 || page.nextCursor) throw new Error("No unique product matches this exact barcode. Search the catalogue to review it.");
         const product = page.items[0];
-        if (!product.eligible || !product.unitDefinition) { setProducts([product]); setNextProduct(null); setSearchError("This product needs a classification review or unit setup before counter sale."); }
-        else for (let n = 0; n <= Math.min(flight.repeats, 99); n++) add(product);
+        if (canAutoOpenSupply(product)) {
+          setProducts([product]); setNextProduct(null); setProductLookupDone(true);
+          beginSupplyAutoAdd(product.id);
+        } else if (productNeedsAttention(product)) {
+          setProducts([product]); setNextProduct(null); setProductLookupDone(true);
+          add(product);
+        } else {
+          for (let n = 0; n <= Math.min(flight.repeats, 99); n++) add(product);
+        }
+      } else {
+        setProducts(page.items); setNextProduct(page.nextCursor); setProductLookupDone(true);
+        if (pendingAutoAdd.current && pendingAutoAdd.current.revision !== catalogueRevision) {
+          const target = page.items.find(item => item.id === pendingAutoAdd.current?.id);
+          pendingAutoAdd.current = null;
+          if (target && !productNeedsAttention(target)) add(target, true, true);
+        }
       }
-      else { setProducts(page.items); setNextProduct(page.nextCursor); setProductLookupDone(true); }
-    } catch (failure) { if (request.isCurrent()) { if (pharmacyConnectionFailure(failure)) setNetwork("offline"); if (!cached?.items.length) setSearchError(message(failure)); } }
+    } catch (failure) { if (request.isCurrent()) { if (!addExact) pendingAutoAdd.current = null; if (pharmacyConnectionFailure(failure)) setNetwork("offline"); if (!cached?.items.length) setSearchError(message(failure)); } }
     finally { if (lookupFlight.current === flight) lookupFlight.current = null; if (request.isCurrent()) setSearching(false); }
   }
   const scanHandler = useRef<(code: string, allowFromCamera?: boolean) => void>(() => {});
@@ -282,19 +368,51 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
     onScan: code => scanHandler.current(code),
   });
   const searchRead = useRef(lookup);
-  useEffect(() => { searchRead.current = lookup; });
+  const lastLookupExact = useRef(false);
+  const addFromModalRef = useRef(add);
+  const needsAttentionRef = useRef(productNeedsAttention);
+  useEffect(() => {
+    searchRead.current = lookup;
+    addFromModalRef.current = add;
+    needsAttentionRef.current = productNeedsAttention;
+  });
   const lastCatalogueRevision = useRef(catalogueRevision);
   useEffect(() => {
     if (!editable || lastCatalogueRevision.current === catalogueRevision) return;
     lastCatalogueRevision.current = catalogueRevision;
-    // Revalidate products after the shared editor saves, without clearing the cart
-    // or interpreting a numeric product name as an instruction to add a barcode.
-    void searchRead.current(false, undefined, false, true);
-  }, [catalogueRevision, editable]);
+    const pendingTarget = pendingAutoAdd.current && pendingAutoAdd.current.revision !== catalogueRevision
+      ? pendingAutoAdd.current.id : null;
+    if (pendingTarget) {
+      pendingAutoAdd.current = null;
+      const request = beginLookup(), version = revision.current;
+      void counterProducts(locationId, { medicineIds: pendingTarget }, request.signal).then(page => {
+        if (!request.isCurrent() || version !== revision.current || lock.current) return;
+        const fresh = page.items.find(item => item.id === pendingTarget);
+        if (!fresh) {
+          void searchRead.current(lastLookupExact.current, undefined, false, true);
+          return;
+        }
+        catalogue.remember([fresh], fresh.name, false, null);
+        setCatalogueVersion(v => v + 1);
+        setProducts(previous => previous.some(item => item.id === fresh.id)
+          ? previous.map(item => item.id === fresh.id ? fresh : item)
+          : [fresh, ...previous]);
+        setProductResultsSnapshot(previous => previous
+          ? previous.map(item => item.id === fresh.id ? fresh : item)
+          : null);
+        if (!needsAttentionRef.current(fresh)) addFromModalRef.current(fresh, true, true);
+      }).catch(failure => {
+        if (request.isCurrent() && pharmacyConnectionFailure(failure)) setNetwork("offline");
+      });
+      return;
+    }
+    // Revalidate products after the shared editor saves without auto-adding an exact scan.
+    void searchRead.current(lastLookupExact.current, undefined, false, true);
+  }, [catalogueRevision, editable, locationId, catalogue, beginLookup]);
   useEffect(() => {
     if (!editable || initialBrowse.current) return;
     initialBrowse.current = true;
-    if (network !== "offline" && !search.trim()) void searchRead.current(false, undefined, false);
+    if (network !== "offline" && !search.trim()) void searchRead.current(false, undefined, false, true);
   }, [editable, network, search]);
   useEffect(() => {
     if (!editable || exactLookup || search.trim().length < 2) return;
@@ -594,28 +712,48 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
         <section className={pos.products} aria-label="Counter products">
           <Card padding="sm" className={pos.panel} contentClassName={pos.panelContent}>
             <div className={pos.productTools}>
-              <form onSubmit={event => { event.preventDefault(); if (!editable) return; if (!exactLookup && selectedProduct?.eligible && selectedProduct.unitDefinition) add(selectedProduct); else void lookup(exactLookup || /^(?=.*\d)[A-Z0-9-]{6,}$/.test(search.trim())); }}>
+              <form onSubmit={event => {
+                event.preventDefault();
+                if (!editable) return;
+                const barcodeTerm = exactLookup || /^(?=.*\d)[A-Z0-9-]{6,}$/.test(search.trim());
+                if (!barcodeTerm && selectedProduct) {
+                  if (canAutoOpenSupply(selectedProduct) && network !== "offline") { beginSupplyAutoAdd(selectedProduct.id); return; }
+                  if (selectedProduct.eligible && selectedProduct.unitDefinition) { add(selectedProduct); return; }
+                }
+                void lookup(barcodeTerm);
+              }}>
                 <div className={pos.search}>
-                  <Input ref={scanner} disabled={!editable} aria-label="Scan barcode or search products" icon={<Barcode size={16} aria-hidden="true" />} iconRight={<Button type="button" variant="ghost" size="xs" aria-label="Search products" disabled={!editable} loading={searching} onClick={() => { setProductResultsSnapshot(null); void lookup(exactLookup, undefined, true, true); }}><Search size={15} aria-hidden="true" /></Button>} placeholder="Scan barcode or medicine" title="F1 to search · Scan and press Enter to add" size="lg" containerClassName="min-w-0 flex-1" value={search} maxLength={100} onChange={event => { beginLookup(); lookupFlight.current = null; setSearching(false); setPicked(0); setKeyboardPicking(false); setAddedMessage(""); setProductResultsSnapshot(null); setSearch(event.target.value); const local = catalogue.find(event.target.value, /^\d+$/.test(event.target.value.trim())); setProducts(local.items); setNextProduct(local.nextCursor); setSearchError(""); setProductLookupDone(Boolean(local.items.length)); }} onKeyDown={event => { if (["ArrowDown", "ArrowUp"].includes(event.key) && visibleProducts.length) { event.preventDefault(); setKeyboardPicking(true); setPicked(value => (value + (event.key === "ArrowDown" ? 1 : -1) + visibleProducts.length) % visibleProducts.length); } }} />
+                  <Input ref={scanner} disabled={!editable} aria-label="Scan barcode or search products" icon={<Barcode size={16} aria-hidden="true" />} iconRight={<Button type="button" variant="ghost" size="xs" aria-label="Search products" disabled={!editable} loading={searching} onClick={() => { setProductResultsSnapshot(null); void lookup(exactLookup, undefined, true, true); }}><Search size={15} aria-hidden="true" /></Button>} placeholder="Scan barcode or medicine" title="F1 to search · Scan and press Enter to add" size="lg" containerClassName="min-w-0 flex-1" value={search} maxLength={100} onChange={event => { pendingAutoAdd.current = null; beginLookup(); lookupFlight.current = null; setSearching(false); setPicked(0); setKeyboardPicking(false); setAddedMessage(""); setProductResultsSnapshot(null); setSearch(event.target.value); const local = catalogue.find(event.target.value, /^\d+$/.test(event.target.value.trim())); setProducts(local.items); setNextProduct(local.nextCursor); setSearchError(""); setProductLookupDone(Boolean(local.items.length)); }} onKeyDown={event => { if (["ArrowDown", "ArrowUp"].includes(event.key) && visibleProducts.length) { event.preventDefault(); setKeyboardPicking(true); setPicked(value => (value + (event.key === "ArrowDown" ? 1 : -1) + visibleProducts.length) % visibleProducts.length); } }} />
                   <Button type="button" variant="outline" size="lg" aria-label="Scan barcode with camera" title="Scan barcode with mobile or webcam camera" disabled={!editable} onClick={() => setCameraScanOpen(true)}><Camera size={16} aria-hidden="true" /></Button>
-                  <PharmacyCounterFilters value={productFilter} disabled={!editable} onChange={value => { setProductResultsSnapshot(null); setProductFilter(value); setPicked(0); setKeyboardPicking(false); }} />
+                  <PharmacyCounterFilters value={productFilter} disabled={!editable} tracked={inventoryMode === "tracked"} onChange={value => { setProductResultsSnapshot(null); setOpenProductId(null); setProductFilter(value); setPicked(0); setKeyboardPicking(false); }}
+                    actions={[
+                      { label: "Refresh products", icon: <RotateCw size={15} aria-hidden="true" />, disabled: searching || network === "offline", onClick: () => { setProductResultsSnapshot(null); setOpenProductId(null); void lookup(exactLookup, undefined, false, true); } },
+                      ...(canManageCatalog ? [
+                        { label: "Add product", icon: <Plus size={15} aria-hidden="true" />, disabled: network !== "online", onClick: () => { invalidate(); setQuickModalOpen(true); } },
+                        { label: "Find in shared catalogue", icon: <Search size={15} aria-hidden="true" />, disabled: network !== "online", onClick: () => { invalidate(); setCatalogueOpen(true); } },
+                      ] : []),
+                    ]} />
                 </div>
               </form>
               <p role="status" className="sr-only">{searching ? "Finding products..." : addedMessage}</p>
             </div>
             <div className={pos.productResults} aria-busy={searching} role="region" aria-label="Available products" tabIndex={0} onPointerDown={() => setKeyboardPicking(false)}>
-              {searchError && <Alert variant="error" title="Lookup needs attention">{searchError}{canManageCatalog && network === "online" && search.trim() && <div className="mt-2"><Button size="xs" variant="outline" disabled={!editable} onClick={() => { invalidate(); setQuickModalOpen(true); }}>{looksLikeExactBarcode(search) ? `Quick add product for "${search.trim()}"` : "Quick add manual product"}</Button></div>}</Alert>}
-              {productLookupDone && !displayProducts.length && !searching && !searchError && !frequentOnly && <EmptyState title={search.trim() ? "No products found" : "No products at this branch"} description="Try another name or check this branch's inventory." action={canManageCatalog && network === "online" && search.trim() ? <Button size="xs" variant="outline" disabled={!editable} onClick={() => { invalidate(); setQuickModalOpen(true); }}>{looksLikeExactBarcode(search) ? `Quick add product for "${search.trim()}"` : "Quick add manual product"}</Button> : undefined} className="py-5" />}
+              {searchError && <Alert variant="error" title="Lookup needs attention">{searchError}</Alert>}
+              {productLookupDone && !displayProducts.length && !searching && !searchError && !frequentOnly && <EmptyState title={search.trim() ? "No products found" : "No products at this branch"} description="Try another name or check this branch's inventory." className="py-5" />}
               {!displayProducts.length && !productLookupDone && !searching && !frequentOnly && <EmptyState icon={<Search aria-hidden="true" />} title="Find a medicine" description="Type a name, scan a barcode or browse branch products." className="py-5" />}
               {frequentOnly && !displayProducts.length && !searching && <p className={pos.hint}>Products you add often appear here. Clear filters to browse all products.</p>}
-              {displayProducts.length > 0 && !visibleProducts.length && <p className={pos.hint}>{productFilter.includes("frequent") ? "Products you add often appear here. Clear filters to browse all products." : "No products match these types. Clear filters or search again."}</p>}
+              {displayProducts.length > 0 && !visibleProducts.length && <p className={pos.hint}>{productFilter.includes("frequent") ? "Products you add often appear here. Clear filters to browse all products." : "No loaded products match these filters."}</p>}
               {visibleProducts.map((product, index) => { const snapshot = catalogue.price(product.id), observedRate = snapshot && snapshot.quantity > 0 ? snapshot.grossPaise / snapshot.quantity : null, cachedRate = observedRate ?? (Number.isSafeInteger(product.retailPricePaise) && product.retailPricePaise! >= 0 ? product.retailPricePaise! : null);
                 const missing = counterSetupMessages(product.counterSetupBlockers, inventoryMode === "billing_only");
+                const hint = counterSetupHint(product.counterSetupBlockers, inventoryMode === "billing_only");
                 const needsDetails = needsCounterProductDetails(product.counterSetupBlockers, inventoryMode === "billing_only");
                 const needsReview = !product.counterSetupBlockers || product.counterSetupBlockers.some(blocker => blocker === "sale_review" || blocker === "tax_review");
-                return <article key={product.id} className={pos.product} data-picked={keyboardPicking && index === picked} data-added={addedProduct?.id === product.id || undefined}>
+                const expanded = openProductId === product.id;
+                const ready = !productNeedsAttention(product);
+                return <article key={product.id} className={pos.product} data-expanded={expanded || undefined} data-picked={keyboardPicking && index === picked} data-added={addedProduct?.id === product.id || undefined}>
                 {addedProduct?.id === product.id && <span key={addedProduct.sequence} className={pos.addedFeedback} aria-hidden="true" />}
-                {product.eligible && !product.saleBlocked && product.unitDefinition && !missing.length ? <Button variant="ghost" disabled={!editable || inventoryMode === "tracked" && product.stockQuantity === 0} className={pos.productPick} aria-label={`Add ${productLabel(product)}`} onClick={event => add(product, event.detail === 0 || Boolean(window.matchMedia?.("(hover: hover) and (pointer: fine)").matches))}><span className={pos.productBody}>
+                <div className={pos.productRow}>
+                {ready && product.unitDefinition ? <Button variant="ghost" disabled={!editable || inventoryMode === "tracked" && product.stockQuantity === 0} className={pos.productPick} aria-label={`Add ${productLabel(product)}`} onClick={event => add(product, event.detail === 0 || Boolean(window.matchMedia?.("(hover: hover) and (pointer: fine)").matches))}><span className={pos.productBody}>
                   <span className={pos.productHeading}><strong>{product.name}{product.strength && !product.name.toLowerCase().includes(product.strength.toLowerCase()) && <span className={pos.strength}> {product.strength}</span>}</strong><strong className={pos.productRate} title={observedRate === null ? "Catalogue retail price; batch price is checked at billing" : "Last checked unit price; revalidated when saving"}>{cachedRate === null ? "—" : money(cachedRate / 100)}</strong></span>
                   <span className={pos.productMeta}><span title={[product.rackLocation ? `Rack ${product.rackLocation}` : "", product.manufacturer, product.marketer ? `Mkt ${product.marketer}` : "", snapshot?.batches[0] ? `Batch ${snapshot.batches[0].batchNumber} · Exp ${snapshot.batches[0].expiryValue}` : "Batch checked at billing", inventoryMode === "billing_only" ? "Stock not tracked" : `${product.stockQuantity} ${product.unitDefinition.baseUnit} in stock (snapshot)`].filter(Boolean).join(" · ")}>{product.rackLocation && <>Rack {product.rackLocation} · </>}{inventoryMode === "billing_only" ? "Stock not tracked" : product.stockQuantity === 0 ? "Out of stock" : `${product.stockQuantity} in stock`}{product.manufacturer && <> · {product.manufacturer}</>}{snapshot?.batches[0] && <> · {snapshot.batches[0].batchNumber} · {snapshot.batches[0].expiryValue}</>}</span><span>{cachedRate === null ? "Price at billing" : `/${product.unitDefinition.baseUnit}`} · {product.unitDefinition.packUnit} {product.unitDefinition.unitsPerPack}</span></span>
                   {(product.scheduleType === "schedule_g" || ["schedule_x", "narcotic"].includes(product.scheduleType || "") || (product.specialtyProfile?.mode && product.specialtyProfile.mode !== "standard")) && (
@@ -630,16 +768,44 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
                     </span>
                   )}
                 </span></Button>
-                : <div className={pos.blocked}><strong>{product.name}</strong>{product.saleBlocked ? <><p>{product.saleBlockReason || "This product is on a sale hold."} Ask your administrator to review Product / batch sale holds in Inventory.</p><Badge variant="warning">Sale hold</Badge></> : <>{missing.length ? <ul className="list-disc pl-4">{missing.map(item => <li key={item}>{item}</li>)}</ul> : <p>{!product.unitDefinition ? "Product units must be configured in Inventory." : "A sale classification review or authorized supply workflow is required."}{!canReview && " Ask your organization administrator to review this product."}</p>}
-                  {needsDetails && canManageCatalog && onEditProduct && <Button size="sm" variant="outline" disabled={!editable} onClick={() => onEditProduct(product.id)}>Edit product details</Button>}
-                  {needsReview && (canReview ? <Button size="sm" variant="outline" disabled={!editable} aria-label={`Review product ${product.name}`} onClick={() => reviewProduct(product.id)}>Review product</Button> : <Badge variant="warning">Product review required</Badge>)}</>}</div>}
-                {product.genericName && <div className="flex justify-end border-t border-border/40 px-2 py-0.5"><Button size="xs" variant="ghost" className="h-auto py-0.5 text-[11px]" disabled={!editable || network === "offline"} onClick={() => setAlternativeTarget(product.id)}>Compare alternatives</Button></div>}
+                : <Button type="button" variant="ghost" disabled={!editable} className={pos.productPick}
+                  aria-label={`Inspect setup for ${product.name}`} aria-haspopup="dialog" aria-expanded={expanded} onClick={event => {
+                    if (network !== "offline" && canAutoOpenSupply(product)) {
+                      beginSupplyAutoAdd(product.id);
+                      return;
+                    }
+                    productOptionsAnchor.current = event.currentTarget;
+                    setProductOptionsPosition(popoverPosition(event.currentTarget.getBoundingClientRect(), 254, 180, "right"));
+                    setOpenProductId(expanded ? null : product.id);
+                  }}>
+                  <span className={pos.productBody}>
+                    <strong>{product.name}</strong>
+                    <span className="flex flex-wrap items-center gap-1 text-xs text-text-secondary">
+                      <span>{product.saleBlocked ? "Sale hold" : hint || (cachedRate === null ? "Price not set" : "Needs review")}</span>
+                    </span>
+                  </span>
+                </Button>}
+                {!ready && <Button type="button" size="sm" variant="ghost" className={pos.productDisclosure} disabled={!editable}
+                  aria-label={`Product options for ${product.name}`} aria-haspopup="dialog" aria-expanded={expanded} onClick={event => {
+                    productOptionsAnchor.current = event.currentTarget;
+                    setProductOptionsPosition(popoverPosition(event.currentTarget.getBoundingClientRect(), 254, 180, "right"));
+                    setOpenProductId(expanded ? null : product.id);
+                  }}>
+                  <TriangleAlert className="text-warning" size={16} aria-hidden="true" />
+                </Button>}
+                </div>
+                {!ready && expanded && productOptionsPosition && createPortal(<div className={pos.productPopover} role="dialog" aria-label={`Product options for ${product.name}`} tabIndex={-1} ref={productOptionsPanel}
+                  style={{ left: productOptionsPosition.left, top: productOptionsPosition.top, bottom: productOptionsPosition.bottom, width: productOptionsPosition.width, maxHeight: productOptionsPosition.maxHeight }}>
+                  <strong>{product.saleBlocked ? "Sale hold details" : missing.length ? `${missing.length} ${missing.length === 1 ? "check" : "checks"} needed` : "Needs review"}</strong>
+                  {product.saleBlocked && <p>{product.saleBlockReason || "This product is on a sale hold."} Ask your administrator to review it in Inventory.</p>}
+                  {!product.saleBlocked && !ready && <>{missing.length ? <ul className="list-disc pl-4">{missing.map(item => <li key={item}>{item}</li>)}</ul> : <p>{!product.unitDefinition ? "Product units must be configured in Inventory." : "A sale classification review or authorized supply workflow is required."}</p>}{!canReview && needsReview && <p>Ask your organization administrator to review this product.</p>}</>}
+                  <div className="flex flex-wrap items-center gap-1">
+                  {!product.saleBlocked && !ready && needsReview && canReview && <Button size="xs" disabled={!editable} aria-label={`Review product ${product.name}`} onClick={() => { setOpenProductId(null); reviewProduct(product.id); }}>Review product</Button>}
+                  {!product.saleBlocked && needsDetails && canManageCatalog && onEditProduct && <Button size="xs" variant="outline" disabled={!editable || network === "offline"} aria-label="Edit product details" onClick={() => { setOpenProductId(null); onEditProduct(product.id); }}>Edit details</Button>}
+                  </div>
+                </div>, document.body)}
               </article>; })}
-              {!search.trim() && !searching && <Button variant="ghost" size="sm" fullWidth aria-label="Browse branch products" disabled={!editable} onClick={() => { void lookup(false, undefined, false, true); }}>Refresh products</Button>}
               {network === "online" && <Button variant="ghost" size="xs" fullWidth disabled={catalogueSyncing} onClick={() => { void refreshCatalogueSync(); }}>{catalogueSyncing ? `Syncing offline index (${catalogueProgress})...` : catalogueSyncStatus.checkedAt ? "Sync offline catalogue cache" : "Prepare offline search index"}</Button>}
-              {canManageCatalog && <Button variant="outline" size="sm" fullWidth disabled={!editable || network !== "online"} onClick={() => { invalidate(); setCatalogueOpen(true); }}>Find in shared catalogue</Button>}
-              {canManageCatalog && <Button variant="outline" size="sm" fullWidth disabled={!editable || network !== "online"} onClick={() => { invalidate(); setQuickModalOpen(true); }} icon={<Plus size={14} aria-hidden="true" />}>Quick add manual product</Button>}
-              {canManageCatalog && onCreateLocal && <Button variant="ghost" size="sm" fullWidth disabled={!editable || network !== "online"} onClick={() => { invalidate(); onCreateLocal(search.trim()); }}>Add custom product</Button>}
               {nextProduct && (!productFilter.includes("frequent") || search.trim()) && <Button size="sm" variant="outline" fullWidth disabled={!editable || searching} onClick={() => { void lookup(false, nextProduct); }}>Next product page</Button>}
             </div>
 
@@ -653,12 +819,12 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
               {!lines.length && <EmptyState icon={<ShoppingBasket aria-hidden="true" />} title="Your cart is empty" description="Scan or select a medicine to begin." className={pos.emptyCart} />}
               {lines.map((line, index) => { const priced = quote?.lines.find(row => row.lineId === line.lineId), calculated = quote?.calculation.lines.find(row => row.lineId === line.lineId), estimated = estimate?.lines.find(row => row.lineId === line.lineId), gstRate = calculated?.gstRateBps ?? catalogue.price(line.product.id)?.gstRateBps, total = /^\d+$/.test(line.packs) && /^\d+$/.test(line.loose) ? String(BigInt(line.packs) * BigInt(line.product.unitDefinition!.unitsPerPack) + BigInt(line.loose)) : line.loose; return <fieldset className={pos.cartLine} data-added={addedProduct?.id === line.product.id || undefined} key={line.lineId} aria-label={`Cart ${productLabel(line.product)}`}>
                 <span className={pos.lineNumber} aria-label="Item number">{index + 1}</span>
-                <div className={pos.lineIdentity}><strong>{line.product.name}{line.product.strength && !line.product.name.toLowerCase().includes(line.product.strength.toLowerCase()) && <span className={pos.strength}> {line.product.strength}</span>}</strong><small className={pos.lineBatch} title={[line.product.rackLocation ? `Rack ${line.product.rackLocation}` : "", line.product.manufacturer, priced?.batches.map(lot => `Batch ${lot.batchNumber} · Exp ${lot.expiryValue}`).join("; ")].filter(Boolean).join(" · ")}>{line.product.rackLocation && <>Rack {line.product.rackLocation} · </>}{line.product.manufacturer && <>{line.product.manufacturer} · </>}{priced ? <>Batch {priced.batches[0]?.batchNumber} · Exp {priced.batches[0]?.expiryValue}{priced.batches.length > 1 ? ` · +${priced.batches.length - 1} more` : ""}</> : packDescription(line.product.unitDefinition!)}</small>{line.product.specialtyProfile?.mode === "veterinary" && <small className="block text-[11px] font-medium text-warning">Vet withdrawal advisory{line.product.specialtyProfile.withdrawalPeriodDays ? `: ${line.product.specialtyProfile.withdrawalPeriodDays} days` : ""}{line.product.specialtyProfile.species ? ` (${line.product.specialtyProfile.species})` : ""}</small>}{line.product.specialtyProfile?.mode === "ayush" && <small className="block text-[11px] text-text-secondary">AYUSH ({line.product.specialtyProfile.ayushSystem || "herbal"})</small>}{line.product.specialtyProfile?.mode === "radiopharmacy" && <small className="block text-[11px] font-medium text-warning">Nuclear / half-life {line.product.specialtyProfile.isotopeHalfLifeHours || "—"}h</small>}</div>
+                <div className={pos.lineIdentity}><strong>{line.product.name}{line.product.strength && !line.product.name.toLowerCase().includes(line.product.strength.toLowerCase()) && <span className={pos.strength}> {line.product.strength}</span>}</strong><small className={pos.lineBatch} title={[line.product.rackLocation ? `Rack ${line.product.rackLocation}` : "", line.product.manufacturer, priced?.batches.map(lot => `Batch ${lot.batchNumber} · Exp ${lot.expiryValue}`).join("; ")].filter(Boolean).join(" · ")}>{line.product.rackLocation && <>Rack {line.product.rackLocation} · </>}{line.product.manufacturer && <>{line.product.manufacturer} · </>}{priced?.batches.length ? <>Batch {priced.batches[0]?.batchNumber} · Exp {priced.batches[0]?.expiryValue}{priced.batches.length > 1 ? ` · +${priced.batches.length - 1} more` : ""}</> : packDescription(line.product.unitDefinition!)}</small>{line.product.specialtyProfile?.mode === "veterinary" && <small className="block text-[11px] font-medium text-warning">Vet withdrawal advisory{line.product.specialtyProfile.withdrawalPeriodDays ? `: ${line.product.specialtyProfile.withdrawalPeriodDays} days` : ""}{line.product.specialtyProfile.species ? ` (${line.product.specialtyProfile.species})` : ""}</small>}{line.product.specialtyProfile?.mode === "ayush" && <small className="block text-[11px] text-text-secondary">AYUSH ({line.product.specialtyProfile.ayushSystem || "herbal"})</small>}{line.product.specialtyProfile?.mode === "radiopharmacy" && <small className="block text-[11px] font-medium text-warning">Nuclear / half-life {line.product.specialtyProfile.isotopeHalfLifeHours || "—"}h</small>}</div>
                 <div className={pos.quantity}>
                   <QuantityInput variant="compact" ref={element => { if (element) quantityInputs.current.set(line.lineId, element); else quantityInputs.current.delete(line.lineId); }} label={`Quantity ${productLabel(line.product)}`} decreaseLabel={`Decrease quantity ${productLabel(line.product)}`} increaseLabel={`Increase quantity ${productLabel(line.product)}`} min={1} value={total} disabled={!editable || pickupLocked} onValueChange={value => changeQuantity(line.lineId, value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); showPanel("products", true); } }} />
                 <div className={pos.units}><span>{line.product.unitDefinition?.baseUnit}</span><Button size="sm" variant="ghost" onClick={() => addPacks(line.lineId, 1)}>+1 {line.product.unitDefinition?.packUnit} ({line.product.unitDefinition?.unitsPerPack})</Button>{line.product.unitDefinition?.outerPackUnit && <Button size="sm" variant="ghost" onClick={() => addPacks(line.lineId, line.product.unitDefinition!.packsPerOuter!)}>+1 {line.product.unitDefinition.outerPackUnit} ({line.product.unitDefinition.packsPerOuter! * line.product.unitDefinition.unitsPerPack})</Button>}</div></div>
                 <div className={pos.linePrice} aria-label={`Pricing ${productLabel(line.product)}`}>
-                  <div className={pos.unitRate}><span className="sr-only">Rate </span>{priced ? [...new Set(priced.batches.map(lot => lot.sellingPricePaise))].map(price => <small key={price}>{money(price / 100)}<span className={pos.priceUnit}> per {priced.unitSnapshot.baseUnit}</span></small>) : <small>{estimated ? <>{money(estimated.unitPaise / 100)}<span className={pos.priceUnit}> per {line.product.unitDefinition?.baseUnit}</span></> : network === "offline" ? "Price not cached" : "Calculating..."}</small>}</div>
+                  <div className={pos.unitRate}><span className="sr-only">Rate </span>{priced ? (priced.nonLotUnitPricePaise !== undefined ? [priced.nonLotUnitPricePaise] : [...new Set(priced.batches.map(lot => lot.sellingPricePaise))]).map(price => <small key={price}>{money(price / 100)}<span className={pos.priceUnit}> per {priced.unitSnapshot.baseUnit}</span></small>) : <small>{estimated ? <>{money(estimated.unitPaise / 100)}<span className={pos.priceUnit}> per {line.product.unitDefinition?.baseUnit}</span></> : network === "offline" ? "Price not cached" : "Calculating..."}</small>}</div>
                   <span className={pos.lineGst} title={quote ? "GST rate from the current quote" : "Last captured rate; checked at billing"}><span className="sr-only">GST </span>{gstRate === undefined ? "—" : `${gstRate / 100}%`}</span>
                   <strong className={pos.lineAmount}><span className="sr-only">Line total </span><span>{calculated ? money(calculated.grossAmountPaise / 100) : estimated ? money(estimated.grossPaise / 100) : "—"}</span></strong>
                 </div>
@@ -761,7 +927,7 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
               <div className="flex justify-between gap-3"><dt className="text-text-secondary">Discount</dt><dd className="tabular-nums">{discountTotal === null ? "—" : `−${money(discountTotal / 100)}`}</dd></div>
               <div className="flex justify-between gap-3 border-t border-dashed border-border pt-3 text-xl font-semibold"><dt>Total</dt><dd className="tabular-nums" aria-label="Bill total">{quote ? money(quote.calculation.totals.payablePaise / 100) : estimate ? money(estimate.totalPaise / 100) : lines.length ? "—" : money(0)}</dd></div>
             </dl>
-            <div className="grid gap-2"><div className={pos.saveActions}><Button fullWidth aria-label="Save counter bill" title={inventoryMode === "billing_only" ? "Check current catalogue prices and supply details, save the bill and record the confirmed payment" : "Check current prices and stock, save the bill and record the confirmed payment"} loading={busy || preparingBill} disabled={!canCheckout} onClick={() => { void checkout(); }}>{busy ? "Saving..." : preparingBill ? "Checking..." : pickup ? "Save parcel bill" : canCollect && !onAccount && payable !== 0 ? "Confirm" : "Save bill"} <kbd>F10</kbd></Button><Button fullWidth variant="outline" aria-label="Save and print counter bill" disabled={!canCheckout} onClick={() => { void checkout(true); }} title="Save this bill and print it; confirms payment when collected">Print</Button></div>{busy || preparingBill ? <PharmacyCounterSaveStatus key={busy ? "saving" : "checking"} phase={busy ? "saving" : "checking"} inventoryMode={inventoryMode} paid={!pickup && canCollect && !onAccount && payable !== 0} /> : !pickup && canCollect && !onAccount ? null : <p className={pos.saveStatus}>{pickup ? "Save prepares the parcel; payment is collected at handover." : inventoryMode === "billing_only" ? "Prices and supply details are checked at Save." : "Prices and stock are checked at Save."}</p>}</div>
+            <div className="grid gap-2"><div className={pos.saveActions}><Button fullWidth aria-label="Save counter bill" title={inventoryMode === "billing_only" ? "Check current catalogue prices and supply details, save the bill and record the confirmed payment" : "Check current prices and stock, save the bill and record the confirmed payment"} loading={busy || preparingBill} disabled={!canCheckout} onClick={() => { void checkout(); }}>{busy ? "Saving..." : preparingBill ? "Checking..." : pickup ? "Save parcel bill" : canCollect && !onAccount && payable !== 0 ? "Confirm" : "Save bill"} <kbd>F10</kbd></Button><Button fullWidth variant="outline" aria-label="Save and print counter bill" disabled={!canCheckout} onClick={() => { void checkout(true); }} title="Save this bill and print it; confirms payment when collected">Print</Button></div></div>
 
               </div>
             </fieldset>
@@ -781,10 +947,10 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
                   <PharmacyPackQuantity ariaLabel={`Packs ${editingLine.product.name}`} label="Full packs" unit={editingLine.product.unitDefinition!} value={editingLine.packs} onChange={value => { invalidate(); setLines(previous => previous.map(row => row.lineId === editingLine.lineId ? { ...row, packs: value } : row)); }} onError={setError} />
                   <Input aria-label={`Loose units ${editingLine.product.name}`} label="Loose units" type="number" min="0" step="1" value={editingLine.loose} onChange={event => { invalidate(); setLines(previous => previous.map(row => row.lineId === editingLine.lineId ? { ...row, loose: event.target.value } : row)); }} />
                   <Input containerClassName="col-span-2 sm:col-span-1" aria-label={`Discount ${editingLine.product.name} (INR)`} label="Discount (INR)" type="number" min="0" step="0.01" value={editingLine.discount} onChange={event => { invalidate(); setLines(previous => previous.map(row => row.lineId === editingLine.lineId ? { ...row, discount: event.target.value } : row)); }} />
-                </div>{editingPrice && <div className="rounded-lg border border-border/70 bg-surface-alt/40 px-3 py-2 text-xs text-text-secondary">{editingPrice.batches.map(lot => `Batch ${lot.batchNumber} · Exp ${lot.expiryValue} · ${lot.quantity} ${editingPrice.unitSnapshot.baseUnit}`).join("; ")}</div>}</fieldset></form></Modal>}
+                </div>{Boolean(editingPrice?.batches.length) && editingPrice && <div className="rounded-lg border border-border/70 bg-surface-alt/40 px-3 py-2 text-xs text-text-secondary">{editingPrice.batches.map(lot => `Batch ${lot.batchNumber} · Exp ${lot.expiryValue} · ${lot.quantity} ${editingPrice.unitSnapshot.baseUnit}`).join("; ")}</div>}</fieldset></form></Modal>}
     {quoteDetailsOpen && quote && <Modal open presentation="sheet" title="Batch and tax details" size="lg" onClose={() => setQuoteDetailsOpen(false)}><div className="space-y-4">
           <p className="rounded-xl border border-border/70 bg-surface-alt/40 px-3 py-2 text-xs text-text-secondary">{quote.customer?.name || "Walk-in customer"}. {inventoryMode === "billing_only" ? "Prices and supply details are checked again when issuing the bill. Stock is not tracked." : "Prices are current; stock is checked again when issuing the bill."}</p>
-          <div className="divide-y divide-border/70 rounded-xl border border-border/70">{quote.lines.map(line => <article key={line.lineId} className="space-y-1 break-words p-3"><div className="flex flex-wrap items-baseline justify-between gap-2"><strong className="text-xs font-semibold text-text">{line.description}</strong><span className="text-xs font-medium tabular-nums text-text-secondary">{line.quantity} {line.unitSnapshot.baseUnit}</span></div>{line.batches.map((lot, index) => <p key={index} className="text-xs leading-relaxed text-text-secondary tabular-nums">Batch {lot.batchNumber} · {lot.quantity} · Exp {lot.expiryValue} · Rate {money(lot.sellingPricePaise / 100)} · MRP {money(lot.mrpPaise / 100)}</p>)}</article>)}</div>
+          <div className="divide-y divide-border/70 rounded-xl border border-border/70">{quote.lines.map(line => <article key={line.lineId} className="space-y-1 break-words p-3"><div className="flex flex-wrap items-baseline justify-between gap-2"><strong className="text-xs font-semibold text-text">{line.description}</strong><span className="text-xs font-medium tabular-nums text-text-secondary">{line.quantity} {line.unitSnapshot.baseUnit}</span></div>{line.batches.length ? line.batches.map((lot, index) => <p key={index} className="text-xs leading-relaxed text-text-secondary tabular-nums">Batch {lot.batchNumber} · {lot.quantity} · Exp {lot.expiryValue} · Rate {money(lot.sellingPricePaise / 100)} · MRP {money(lot.mrpPaise / 100)}</p>) : <p className="text-xs leading-relaxed text-text-secondary tabular-nums">No batch or expiry tracking · Rate {money((line.nonLotUnitPricePaise ?? 0) / 100)} per {line.unitSnapshot.baseUnit}</p>}</article>)}</div>
           <dl className="space-y-2 rounded-xl border border-border/70 bg-surface-alt/40 p-3 text-xs tabular-nums"><div className="flex justify-between gap-3"><dt className="text-text-secondary">Taxable value</dt><dd>{money(quote.calculation.totals.baseAmountPaise / 100)}</dd></div><div className="flex justify-between gap-3"><dt className="text-text-secondary">CGST</dt><dd>{money(quote.calculation.totals.cgstPaise / 100)}</dd></div><div className="flex justify-between gap-3"><dt className="text-text-secondary">{(quote.calculation.totals.utgstPaise ?? 0) > 0 || quote.calculation.totals.sgstPaise === 0 && (quote.calculation.totals.igstPaise ?? 0) > 0 ? ((quote.calculation.totals.igstPaise ?? 0) > 0 ? "IGST" : "UTGST") : (quote.calculation.totals.utgstPaise ?? 0) > 0 ? "UTGST" : "SGST"}</dt><dd>{money(((quote.calculation.totals.igstPaise ?? 0) > 0 ? (quote.calculation.totals.igstPaise ?? 0) : (quote.calculation.totals.utgstPaise ?? 0) > 0 ? (quote.calculation.totals.utgstPaise ?? 0) : quote.calculation.totals.sgstPaise) / 100)}</dd></div><div className="flex justify-between gap-3 border-t border-border pt-2 text-sm font-semibold"><dt>Total</dt><dd>{money(quote.calculation.totals.payablePaise / 100)}</dd></div></dl>
         </div></Modal>}
     <ConfirmDialog open={closingHeld !== null} title="Close held bill?" description="Remove this held draft? The current bill will stay saved." confirmLabel="Close held bill" onClose={() => setClosingHeld(null)} onConfirm={() => { if (editable && !pending && closingHeld !== null) { setHeld(previous => previous.filter((_, index) => index !== closingHeld)); setClosingHeld(null); } }} />
@@ -792,7 +958,6 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
     {reminderCustomer && <PharmacyCustomerReminders key={`${scope}:${locationId}:${reminderCustomer}`} partyId={reminderCustomer} locationId={locationId} onClose={() => setReminderCustomer(null)} />}
     {priorPayment && <Modal open presentation="sheet" title="Resolve earlier payment" size="lg" onClose={() => setPriorPayment(null)}><PharmacyCollections locationId={locationId} canCollect={canCollect} canOpenTill={canOpenTill} initialInvoiceId={priorPayment} checkoutOnly embeddedCheckout autoAcknowledge onCollected={receipt => { if (receipt.invoiceId === priorPayment) { setPriorPayment(null); setError(""); } }} /></Modal>}
     {viewRecentInvoice && <PharmacyCollections locationId={locationId} canCollect={false} initialInvoiceId={viewRecentInvoice} focusOnly onInvoiceClose={() => setViewRecentInvoice(null)} />}
-    {alternativeTarget && <PharmacyAlternatives medicineId={alternativeTarget} locationId={locationId} onClose={() => setAlternativeTarget(null)} />}
     {canReview && reviewing && <PharmacyProductReview medicineId={reviewing} locationId={locationId} onReviewed={invalidate} onClose={() => { setReviewing(null); onProductReviewed?.(); void lookup(exactLookup, undefined, false, true); }} />}
     {canManageCatalog && catalogueOpen && <PharmacyCatalogueDiscovery locationId={locationId} inventoryMode={inventoryMode} initialSearch={search} onClose={() => setCatalogueOpen(false)} onCreateLocal={onCreateLocal ? () => { setCatalogueOpen(false); onCreateLocal(search.trim()); } : undefined} onAdded={product => {
       setCatalogueOpen(false); setSearch(product.name); setProducts([]); setNextProduct(null); setProductLookupDone(false);

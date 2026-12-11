@@ -6,6 +6,8 @@ import { Badge, Button, Card, Dropdown, Input, Modal, Select, Table, Tabs } from
 import type { DropdownItem } from "@/components/ui/Dropdown";
 import { PharmacyBarcodeScanDialog } from "./PharmacyBarcodeScanDialog";
 import { PharmacyBulkProductReview } from "./PharmacyBulkProductReview";
+import { PharmacyBulkBillingSupplyModal } from "./PharmacyBulkBillingSupplyModal";
+import { PharmacyCatalogueUpdateFile } from "./PharmacyCatalogueUpdateFile";
 import { BarcodePreviewSvg, type BatchStickerSeed } from "./PharmacyBarcodeStickersModal";
 import { counterSetupMessages } from "@/lib/pharmacyCounterReadiness";
 import { dateLabel, expired, lowStock, money, type Medicine } from "./pharmacyWorkspace";
@@ -39,6 +41,8 @@ type Props = {
   onFind?: () => void;
   onOpenStickers?: (seeds?: BatchStickerSeed[]) => void;
   bulkReview?: { locationId: string; onReviewed: () => void };
+  bulkSupply?: { locationId: string; onSaved: () => void };
+  bulkPrice?: { locationId: string; onSaved: () => void };
   children?: ReactNode;
 };
 
@@ -65,10 +69,13 @@ function StockBadge({ medicine }: { medicine: Medicine }) {
 
 /** Presentation only: the workspace retains server reads, permissions and stock commands. */
 export function PharmacyInventory(props: Props) {
-  const { medicines, billingOnly, search, filter, barcodeFilter = "all", reviewStatus = "all", reading, loaded, error, total, page, pages, busy, actionable, onSearch, onFilter, onBarcodeFilter, onReviewStatus, onPage, onRetry, actionsFor, onCreate, onImport, onFind, onOpenStickers, importDisabled, bulkReview, children } = props;
+  const { medicines, billingOnly, search, filter, barcodeFilter = "all", reviewStatus = "all", reading, loaded, error, total, page, pages, busy, actionable, onSearch, onFilter, onBarcodeFilter, onReviewStatus, onPage, onRetry, actionsFor, onCreate, onImport, onFind, onOpenStickers, importDisabled, bulkReview, bulkSupply, bulkPrice, children } = props;
   const [detailId, setDetailId] = useState<string | null>(null);
   const [scanOpen, setScanOpen] = useState(false);
   const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkSupplyOpen, setBulkSupplyOpen] = useState(false);
+  const [bulkPriceOpen, setBulkPriceOpen] = useState(false);
+  const [bulkPriceBusy, setBulkPriceBusy] = useState(false);
   const paginationScope = JSON.stringify([search.trim(), filter, barcodeFilter, reviewStatus]);
   const [tablePosition, setTablePosition] = useState({ scope: paginationScope, page: 1 });
   const tablePage = tablePosition.scope === paginationScope ? tablePosition.page : (page - 1) * 10 + 1;
@@ -122,6 +129,10 @@ export function PharmacyInventory(props: Props) {
             />
           </div>
         )}
+        {bulkSupply && billingOnly && <Button type="button" size="sm" variant="outline" disabled={!actionable || (!search.trim() && filter === "all" && barcodeFilter === "all" && reviewStatus === "all" && !medicines.length)}
+          onClick={() => setBulkSupplyOpen(true)}>Bulk batch & MRP</Button>}
+        {bulkPrice && !billingOnly && <Button type="button" size="sm" variant="outline" disabled={!actionable || (!search.trim() && filter === "all" && barcodeFilter === "all" && reviewStatus === "all" && !medicines.length)}
+          onClick={() => setBulkPriceOpen(true)}>Bulk price updates</Button>}
         {bulkReview && <Button type="button" size="sm" variant="outline" disabled={!actionable || !medicines.length}
           onClick={() => setBulkOpen(true)}>Bulk product review</Button>}
       </div>
@@ -148,13 +159,18 @@ export function PharmacyInventory(props: Props) {
       {loaded && total === null && pages > 1 && <div className="shrink-0 flex items-center justify-between gap-2 border-t border-border/60 px-3 py-2 text-xs text-text-secondary"><Button size="xs" variant="outline" aria-label="Previous medicine page" disabled={page <= 1 || reading || busy} onClick={() => onPage(page - 1)}>Previous batch</Button><span>Batch {page} of {pages}</span><Button size="xs" variant="outline" aria-label="Next medicine page" disabled={page >= pages || reading || busy} onClick={() => onPage(page + 1)}>Next batch</Button></div>}
       {(onCreate || onImport || onFind || onOpenStickers) && <div className="order-last flex flex-wrap shrink-0 items-center gap-2 border-t border-border/70 bg-surface p-3 xl:absolute xl:right-4 xl:top-2 xl:order-none xl:border-0 xl:p-0">
         {onOpenStickers && <Button size="xs" variant="outline" aria-label="Barcodes & stickers" title="Barcodes & stickers" disabled={!actionable} onClick={() => onOpenStickers()} icon={<Barcode size={15} aria-hidden="true" />}><span className="hidden md:inline">Barcodes & stickers</span></Button>}
-        {onImport && <Button size="xs" variant="outline" aria-label="Import source CSV" title="Import source CSV" disabled={importDisabled} onClick={onImport} icon={<Upload size={15} aria-hidden="true" />}><span className="hidden md:inline">Import source CSV</span></Button>}
+        {onImport && <Button size="xs" variant="outline" aria-label="Import products" title="Import products" disabled={importDisabled} onClick={onImport} icon={<Upload size={15} aria-hidden="true" />}><span className="hidden md:inline">Import products</span></Button>}
         {onFind && <Button size="xs" variant="outline" aria-label="Find in catalogue" title="Find in catalogue" disabled={!actionable} onClick={onFind} icon={<Search size={15} aria-hidden="true" />}><span className="hidden md:inline">Find in catalogue</span></Button>}
         {onCreate && <Button size="sm" className="flex-1 md:flex-none" disabled={!actionable} onClick={onCreate} icon={<Plus size={15} aria-hidden="true" />}>Add medicine</Button>}
       </div>}
     </Card>
     {bulkOpen && bulkReview && <PharmacyBulkProductReview key={bulkReview.locationId} medicines={medicines}
       locationId={bulkReview.locationId} onReviewed={bulkReview.onReviewed} onClose={() => setBulkOpen(false)} />}
+    {bulkSupplyOpen && bulkSupply && billingOnly && <PharmacyBulkBillingSupplyModal key={bulkSupply.locationId} medicines={medicines}
+      locationId={bulkSupply.locationId} onSaved={bulkSupply.onSaved} onClose={() => setBulkSupplyOpen(false)} />}
+    {bulkPriceOpen && bulkPrice && !billingOnly && <Modal open title="Bulk price updates" description="Update selling prices per base unit from Excel or CSV without modifying lot quantities." size="xl" presentation="sheet" busy={bulkPriceBusy} onClose={() => setBulkPriceOpen(false)}>
+      <PharmacyCatalogueUpdateFile key={bulkPrice.locationId} locationId={bulkPrice.locationId} billingOnly={false} disabled={false} onBusy={setBulkPriceBusy} onSaved={bulkPrice.onSaved} />
+    </Modal>}
     {medicine && <Modal open title={medicine.name} description={[medicine.genericName, medicine.strength].filter(Boolean).join(" · ")} size="md" presentation="sheet" onClose={() => setDetailId(null)}>
       <div className="space-y-4">
         {!billingOnly && <StockBadge medicine={medicine} />}

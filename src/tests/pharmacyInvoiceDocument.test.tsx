@@ -79,6 +79,19 @@ it("refuses malformed retail totals, actor/customer snapshots and captured lot e
   expect(canPrintPharmacyInvoice({ ...retail, items: [{ ...retail.items[0], batches: [] }] })).toBe(false);
   expect(canPrintPharmacyInvoice({ ...retail, items: [{ ...retail.items[0], batches: [{ ...retail.items[0].batches![0], quantity: 1 }] }] })).toBe(false);
 });
+it("keeps lot and tax details with their item and places the summary after the final line", () => {
+  const first = retail.items[0];
+  const second = { ...first, description: "Second medicine", batches: [{ ...first.batches![0], batchNumber: "SECOND-LOT" }] };
+  render(<PharmacyInvoiceDocument invoice={{ ...retail, items: [first, second] }} />);
+  const table = screen.getByRole<HTMLTableElement>("table", { name: "Billed medicines and tax" });
+  expect(table.tBodies).toHaveLength(2);
+  expect(table.tBodies[0]).toHaveTextContent("CAPTURED-LOT");
+  expect(table.tBodies[0]).toHaveTextContent("Taxable value");
+  expect(table.tBodies[0]).not.toHaveTextContent("Grand total");
+  expect(table.tBodies[1]).toHaveTextContent("SECOND-LOT");
+  expect(table.tBodies[1]).toHaveTextContent("Grand total");
+  expect(within(table).getByRole("columnheader", { name: "MRP / unit" })).toBeInTheDocument();
+});
 it("prints the captured owner-defined number and refuses a number without matching captured sequence evidence", () => {
   const custom: IssuedPharmacyInvoice = { ...retail, invoiceNumber: "PJP/26-27/000137", numberingVersion: 3, invoiceSeries: "PJP/26-27/",
     numberingSnapshot: { version: 1, prefixTemplate: "PJP/{FY}/", prefix: "PJP/26-27/", digits: 6, sequence: 137, configurationRevision: 4, resetPolicy: "financial_year" } };

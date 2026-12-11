@@ -3,6 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import api from "@/lib/api";
 import { PharmacyImports } from "@/components/pharmacy/PharmacyImports";
 import { parseImportView, type ImportView } from "@/lib/pharmacyImports";
+import { readPharmacyImportFile, splitCatalogueFile } from "@/lib/pharmacyImportFile";
 import { useAuthStore } from "@/store/authStore";
 import { strToU8, zipSync } from "fflate";
 import { webcrypto } from "node:crypto";
@@ -66,7 +67,7 @@ it("reuses the file mapping and resumes an interrupted multi-batch import from i
       mapping: expect.objectContaining({ name: "shopName" }),
       sourceReference: "Actual source file",
     }), expect.anything());
-    expect(screen.getByRole("button", { name: "Post next 1 source units" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Add reviewed products" })).toBeDisabled();
   } finally {
     if (originalDigest) Object.defineProperty(crypto, "subtle", originalDigest);
     else Reflect.deleteProperty(crypto, "subtle");
@@ -78,7 +79,7 @@ async function reviewed() {
   fireEvent.change(screen.getByLabelText("Catalogue file reference *"), { target: { value: "Actual source file" } });
   fireEvent.change(screen.getByLabelText("Review note *"), { target: { value: "Reviewed source count" } });
   fireEvent.click(screen.getByRole("button", { name: "Preview source import" }));
-  await screen.findByRole("button", { name: /Post next/ });
+  await screen.findByRole("button", { name: /Add reviewed products/ });
 }
 const renderImport = () => render(<PharmacyImports locationId={locationId} allowedKinds={["catalogue"]} onCommitted={vi.fn()} />);
 
@@ -87,49 +88,74 @@ it("offers a blank own-product template without fetching or creating medicine re
   const template = screen.getByRole("link", { name: "Download blank product CSV template" });
   expect(template).toHaveAttribute("href", "/templates/pharmacy-products.csv");
   expect(template).toHaveAttribute("download");
+  expect(screen.getByRole("link", { name: "Download Excel template" })).toHaveAttribute("href", "/templates/pharmacy-products.xlsx");
   expect(screen.getByText(/No external catalogue subscription is needed/)).toBeInTheDocument();
   expect(api.post).not.toHaveBeenCalled();
 });
 
 it("asks for product confirmation rather than physical stock for catalogue imports", async () => {
   renderImport(); await reviewed();
-  expect(screen.getByRole("checkbox", { name: /product identities, pack conversions and selling prices/ })).not.toBeChecked();
+  expect(screen.getByRole("checkbox", { name: /product identities, pack conversions, selling prices/ })).not.toBeChecked();
   expect(screen.queryByRole("checkbox", { name: /physical stock/ })).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Post next 1 source units" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Add reviewed products" })).toBeDisabled();
 });
 
-it("converts a values-only Excel list into the same server-reviewed catalogue import without posting products", async () => {
-  renderImport();
-  const rows = [fields, ["0001", "Synthetic product", "Synthetic salt", "tablet", "general", "tablet", "strip", "10", "0.29"]];
+function excelFile(rows: string[][]) {
   const sheet = rows.map((cells, index) => `<row r="${index + 1}">${cells.map((value, column) => `<c r="${String.fromCharCode(65 + column)}${index + 1}" t="inlineStr"><is><t>${value}</t></is></c>`).join("")}</row>`).join("");
   const bytes = zipSync({ "xl/workbook.xml": strToU8('<workbook xmlns:r="rel"><sheets><sheet name="Products" r:id="rId1"/></sheets></workbook>'),
     "xl/_rels/workbook.xml.rels": strToU8('<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>'),
     "xl/worksheets/sheet1.xml": strToU8(`<worksheet><sheetData>${sheet}</sheetData></worksheet>`) });
   const file = new File([bytes], "products.xlsx"); Object.defineProperty(file, "arrayBuffer", { value: async () => bytes.buffer });
+  return file;
+}
+
+it("converts a values-only Excel list into the same server-reviewed catalogue import without posting products", async () => {
+  renderImport();
+  const file = excelFile([fields, ["0001", "Synthetic product", "Synthetic salt", "tablet", "general", "tablet", "strip", "10", "0.29"]]);
   fireEvent.change(screen.getByLabelText("Source CSV or values-only Excel"), { target: { files: [file] } });
   await screen.findByText("products.xlsx: 1 source rows.");
   expect(api.post).toHaveBeenCalledTimes(1); expect(api.post).toHaveBeenCalledWith("/pharmacy/imports/inspect", expect.objectContaining({ kind: "catalogue", csv: expect.stringContaining('"0001","Synthetic product"') }), expect.anything());
-  expect(screen.queryByRole("button", { name: /Post next/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Add reviewed products/ })).not.toBeInTheDocument();
+});
+
+it("splits a 500-product Excel upload into three review batches without losing source IDs", async () => {
+  const rows = Array.from({ length: 500 }, (_, index) => {
+    const id = String(index + 1).padStart(5, "0");
+    return [id, `Product ${id}`, "Formulation", "other", "general", "piece", "piece", "1", "12.50"];
+  });
+  const csv = await readPharmacyImportFile(excelFile([fields, ...rows]), true);
+  const { rowCount, batches } = splitCatalogueFile(csv);
+  expect(rowCount).toBe(500);
+  expect(batches.map(batch => batch.split("\r\n").length - 1)).toEqual([200, 200, 100]);
+  expect(batches.flatMap(batch => batch.split("\r\n").slice(1).map(line => line.split(",")[0]))).toEqual(rows.map(([id]) => `"${id}"`));
 });
 
 it("requires review and explicit confirmation before posting only the server-selected source keys", async () => {
-  renderImport(); await reviewed();
+  const openCatalogue = vi.fn();
+  render(<PharmacyImports locationId={locationId} allowedKinds={["catalogue"]} onCommitted={vi.fn()} onOpenCatalogue={openCatalogue} billingOnly />);
+  await reviewed();
   expect(api.post).toHaveBeenCalledTimes(2);
-  const post = screen.getByRole("button", { name: "Post next 1 source units" }); expect(post).toBeDisabled();
+  const post = screen.getByRole("button", { name: "Add reviewed products" }); expect(post).toBeDisabled();
   fireEvent.click(screen.getByRole("checkbox"));
   vi.mocked(api.post).mockResolvedValueOnce(response(fixture(1, 1))); fireEvent.click(post);
   await screen.findByText(/1 posted, 0 invalid/);
   expect(api.post).toHaveBeenLastCalledWith(`/pharmacy/imports/${importId}/commit`, { locationId, expectedDigest: "d".repeat(64), sourceKeys: [fixture().units[0].sourceKey], confirmedSource: true }, expect.anything());
   expect(screen.getByText("Import complete. All rows have been posted.")).toBeVisible();
-  expect(screen.queryByRole("button", { name: /Post next/ })).not.toBeInTheDocument();
+  expect(screen.getByText("Next, check counter readiness")).toBeVisible();
+  vi.mocked(api.get).mockResolvedValueOnce(response([{ id: "f".repeat(24), locationId, stockQuantity: 0, counterSetupBlockers: ["tax_review"] }]));
+  fireEvent.click(screen.getByRole("button", { name: "Check batch readiness" }));
+  expect(await screen.findByText(/0 product checks clear · 1 need setup or review/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Open catalogue" }));
+  expect(openCatalogue).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("button", { name: /Add reviewed products/ })).not.toBeInTheDocument();
 });
 it("keeps the reviewed source after an uncertain post and retries identical source identities", async () => {
   renderImport(); await reviewed(); fireEvent.click(screen.getByRole("checkbox"));
   vi.mocked(api.get).mockResolvedValueOnce(response(fixture()));
   vi.mocked(api.post).mockRejectedValueOnce({ response: { data: { message: "Source result uncertain; check the saved import" } } });
-  fireEvent.click(screen.getByRole("button", { name: "Post next 1 source units" })); await screen.findByText("Source result uncertain; check the saved import");
+  fireEvent.click(screen.getByRole("button", { name: "Add reviewed products" })); await screen.findByText("Source result uncertain; check the saved import");
   const original = vi.mocked(api.post).mock.calls[2][1];
-  vi.mocked(api.post).mockResolvedValueOnce(response(fixture(1, 1))); fireEvent.click(screen.getByRole("button", { name: "Post next 1 source units" }));
+  vi.mocked(api.post).mockResolvedValueOnce(response(fixture(1, 1))); fireEvent.click(screen.getByRole("button", { name: "Add reviewed products" }));
   await screen.findByText(/1 posted, 0 invalid/); expect(vi.mocked(api.post).mock.calls[3][1]).toEqual(original);
 });
 it("recovers committed products when the posting response is lost", async () => {
@@ -137,18 +163,18 @@ it("recovers committed products when the posting response is lost", async () => 
   vi.mocked(api.post).mockRejectedValueOnce(new Error("Connection lost"));
   vi.mocked(api.get).mockResolvedValueOnce(response(fixture(1, 1)));
   fireEvent.click(screen.getByRole("checkbox"));
-  fireEvent.click(screen.getByRole("button", { name: "Post next 1 source units" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add reviewed products" }));
   expect(await screen.findByText("Import complete. All rows have been posted.")).toBeVisible();
   expect(api.post).toHaveBeenCalledTimes(3);
 });
-it("posts at most ten units and leaves remaining sources explicit for the next chunk", async () => {
+it("posts the reviewed batch in bounded chunks from one confirmation", async () => {
   vi.mocked(api.post).mockImplementation(async url => response(String(url).endsWith("/inspect") ? { headers: fields, fields, optionalFields: [], rowCount: 1 } : fixture(11)));
   renderImport(); await reviewed(); fireEvent.click(screen.getByRole("checkbox"));
-  vi.mocked(api.post).mockResolvedValueOnce(response(fixture(11, 10))); fireEvent.click(screen.getByRole("button", { name: "Post next 10 source units" }));
-  await screen.findByText(/10 posted, 0 invalid, 0 failed or needing review, 1 unprocessed/);
+  vi.mocked(api.post).mockResolvedValueOnce(response(fixture(11, 10))).mockResolvedValueOnce(response(fixture(11, 11)));
+  fireEvent.click(screen.getByRole("button", { name: "Add reviewed products" }));
+  await screen.findByText(/11 posted/);
   expect((vi.mocked(api.post).mock.calls[2][1] as { sourceKeys: string[] }).sourceKeys).toHaveLength(10);
-  vi.mocked(api.post).mockResolvedValueOnce(response(fixture(11, 11))); fireEvent.click(screen.getByRole("button", { name: "Post next 1 source units" }));
-  await screen.findByText(/11 posted/); expect((vi.mocked(api.post).mock.calls[3][1] as { sourceKeys: string[] }).sourceKeys).toEqual([fixture(11).units[10].sourceKey]);
+  expect((vi.mocked(api.post).mock.calls[3][1] as { sourceKeys: string[] }).sourceKeys).toEqual([fixture(11).units[10].sourceKey]);
 });
 it("recovers an existing actor-bound manifest after reload through saved history", async () => {
   vi.mocked(api.get).mockImplementation(async url => response(String(url).includes(`/imports/${importId}`) ? fixture(1, 1) : { items: [{ id: importId, kind: "catalogue", createdAt: "2026-10-21T12:00:00Z" }], nextCursor: null }));
@@ -166,7 +192,7 @@ it("discards a late private preview on branch changes", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Preview source import" })); await waitFor(() => expect(api.post).toHaveBeenCalledTimes(2));
   view.rerender(<PharmacyImports locationId={"c".repeat(24)} allowedKinds={["catalogue"]} onCommitted={vi.fn()} />);
   await act(async () => finish(response(fixture())));
-  expect(screen.queryByRole("button", { name: /Post next/ })).not.toBeInTheDocument(); expect(screen.getByLabelText("Catalogue file reference *")).toHaveValue("");
+  expect(screen.queryByRole("button", { name: /Add reviewed products/ })).not.toBeInTheDocument(); expect(screen.getByLabelText("Catalogue file reference *")).toHaveValue("");
 });
 it("clears the previous valid file before rejecting invalid UTF-8 or an oversized replacement", async () => {
   renderImport(); fireEvent.change(screen.getByLabelText("Source CSV or values-only Excel"), { target: { files: [sourceFile()] } }); await screen.findByText("actual-source.csv: 1 source rows.");
@@ -183,4 +209,41 @@ it("rejects branch mismatches, missing units and inconsistent reconciliation cou
   expect(() => parseImportView({ ...fixture(), locationId: "c".repeat(24) }, locationId)).toThrow();
   expect(() => parseImportView({ ...fixture(), units: [] }, locationId)).toThrow();
   expect(() => parseImportView({ ...fixture(), counts: { posted: 1, invalid: 0, failed: 0, unprocessed: 1 } }, locationId)).toThrow();
+});
+
+it("includes optional batch, expiry and MRP headers in the product template and accepts them in Excel catalogue import", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { resolve } = await import("node:path");
+  const header = readFileSync(resolve(process.cwd(), "public/templates/pharmacy-products.csv"), "utf8").trim();
+  const cols = header.split(",");
+  for (const col of ["batchNumber", "expiryPrecision", "expiry", "mrp"]) expect(cols).toContain(col);
+
+  const importFields = [...fields, "batchNumber", "expiryPrecision", "expiry", "mrp"];
+  vi.mocked(api.post).mockImplementation(async url => response(String(url).endsWith("/inspect")
+    ? { headers: importFields, fields: importFields, optionalFields: ["batchNumber", "expiryPrecision", "expiry", "mrp"], rowCount: 1 }
+    : fixture()));
+  renderImport();
+  const excelCell = (idx: number) => idx < 26 ? String.fromCharCode(65 + idx) : `A${String.fromCharCode(65 + idx - 26)}`;
+  const rows = [
+    importFields,
+    ["0001", "Dolo 650", "Paracetamol", "tablet", "otc", "tablet", "strip", "15", "2.20", "BATCH-XLS", "month", "2099-12", "12.50"],
+  ];
+  const sheet = rows.map((cells, r) => `<row r="${r + 1}">${cells.map((v, c) => `<c r="${excelCell(c)}${r + 1}" t="inlineStr"><is><t>${v}</t></is></c>`).join("")}</row>`).join("");
+  const bytes = zipSync({
+    "xl/workbook.xml": strToU8('<workbook xmlns:r="rel"><sheets><sheet name="Products" r:id="rId1"/></sheets></workbook>'),
+    "xl/_rels/workbook.xml.rels": strToU8('<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>'),
+    "xl/worksheets/sheet1.xml": strToU8(`<worksheet><sheetData>${sheet}</sheetData></worksheet>`),
+  });
+  const file = new File([bytes], "products-with-batch.xlsx");
+  Object.defineProperty(file, "arrayBuffer", { value: async () => bytes.buffer });
+  fireEvent.change(screen.getByLabelText("Source CSV or values-only Excel"), { target: { files: [file] } });
+  await screen.findByText("products-with-batch.xlsx: 1 source rows.");
+  fireEvent.change(screen.getByLabelText("Catalogue file reference *"), { target: { value: "Actual source file" } });
+  fireEvent.change(screen.getByLabelText("Review note *"), { target: { value: "Reviewed source count" } });
+  fireEvent.click(screen.getByRole("button", { name: "Preview source import" }));
+  await screen.findByRole("button", { name: /Add reviewed products/ });
+  expect(api.post).toHaveBeenLastCalledWith("/pharmacy/imports/preview", expect.objectContaining({
+    csv: expect.stringContaining('"BATCH-XLS","month","2099-12","12.50"'),
+    mapping: expect.objectContaining({ batchNumber: "batchNumber", expiryPrecision: "expiryPrecision", expiry: "expiry", mrp: "mrp" }),
+  }), expect.anything());
 });

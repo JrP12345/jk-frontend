@@ -67,6 +67,7 @@ export function PharmacyQuickProductModal({
   const [taxTreatment, setTaxTreatment] = useState<"taxable" | "exempt" | "nil_rated" | "zero_rated" | "non_gst">("taxable");
 
   const [includeBatch, setIncludeBatch] = useState(canAddBatch);
+  const [retailNonLot, setRetailNonLot] = useState(false);
   const [batchNumber, setBatchNumber] = useState("");
   const [expiryPrecision, setExpiryPrecision] = useState<"month" | "day">("month");
   const [expiryDate, setExpiryDate] = useState("");
@@ -120,8 +121,8 @@ export function PharmacyQuickProductModal({
     const retailNum = Number(price);
     const retailPaise = parseReceiptPaise(price);
     const mrpPaise = parseReceiptPaise(mrp.trim() ? mrp : price);
-    if (!price.trim() || !Number.isFinite(retailNum) || retailNum < 0 || retailPaise === null || mrpPaise === null || retailPaise > mrpPaise) {
-      setError("Enter valid non-negative selling price and MRP (selling price cannot exceed MRP).");
+    if (!price.trim() || !Number.isFinite(retailNum) || retailNum < 0 || retailPaise === null || !retailNonLot && (mrpPaise === null || retailPaise > mrpPaise)) {
+      setError(retailNonLot ? "Enter a valid non-negative selling price." : "Enter valid non-negative selling price and MRP (selling price cannot exceed MRP).");
       return;
     }
     const perPackNum = Number(unitsPerPack);
@@ -139,7 +140,7 @@ export function PharmacyQuickProductModal({
       return;
     }
     const gstNum = Number(gstRate);
-    if (taxTreatment === "taxable" ? gstNum <= 0 : gstNum !== 0) {
+    if (!gstRate.trim() || (taxTreatment === "taxable" ? gstNum <= 0 : gstNum !== 0)) {
       setError("Taxable products require GST above 0%; exempt, nil-rated, zero-rated or non-GST products require 0%.");
       return;
     }
@@ -179,7 +180,7 @@ export function PharmacyQuickProductModal({
     }
 
     let billingSupplyPayload: Record<string, unknown> | undefined;
-    if (inventoryMode === "billing_only" && (approveForSale || batchNumber.trim() || expiryDate)) {
+    if (inventoryMode === "billing_only" && !retailNonLot && (approveForSale || batchNumber.trim() || expiryDate)) {
       if (!batchNumber.trim() || !expiryDate) {
         setError("Record printed batch number and expiry for billing-only counter supply.");
         return;
@@ -205,6 +206,7 @@ export function PharmacyQuickProductModal({
           ...(strength.trim() ? { strength: strength.trim() } : {}),
           ...(cleanBarcode ? { barcode: cleanBarcode } : {}),
           category,
+          ...(retailNonLot ? { retailNonLot: true } : {}),
           price: retailNum,
           hsnCode: hsnCode.trim(),
           gstRate: gstNum,
@@ -259,6 +261,21 @@ export function PharmacyQuickProductModal({
       >
         <form id="quick-counter-product-form" onSubmit={handleSubmit} noValidate className="space-y-4">
           {error && <Alert variant="error" title="Check product details">{error}</Alert>}
+          {inventoryMode === "billing_only" && <Checkbox
+            label="General merchandise without batch or expiry requirements"
+            checked={retailNonLot}
+            onChange={event => {
+              setRetailNonLot(event.target.checked);
+              if (event.target.checked) {
+                setCategory("other");
+                setBaseUnit("piece");
+                setPackUnit("piece");
+                setUnitsPerPack("1");
+                setHsnCode("");
+                setGstRate("");
+              }
+            }}
+          />}
 
           <div className="grid gap-3 sm:grid-cols-2">
             <Input
@@ -271,12 +288,12 @@ export function PharmacyQuickProductModal({
               required
             />
             <Input
-              label="Generic / formulation *"
-              placeholder="Defaults to product name if left equal"
+              label={`Generic / formulation${retailNonLot ? " (optional)" : " *"}`}
+              placeholder={retailNonLot ? "Optional for general merchandise" : "Defaults to product name if left equal"}
               value={genericName}
               maxLength={500}
               onChange={event => setGenericName(event.target.value)}
-              required
+              required={!retailNonLot}
             />
           </div>
 
@@ -407,7 +424,7 @@ export function PharmacyQuickProductModal({
               onChange={event => setPrice(event.target.value)}
               required
             />
-            <Input
+            {!retailNonLot && <Input
               label="MRP / unit"
               placeholder="Same as sale if empty"
               type="number"
@@ -416,7 +433,7 @@ export function PharmacyQuickProductModal({
               inputMode="decimal"
               value={mrp}
               onChange={event => setMrp(event.target.value)}
-            />
+            />}
             <Input
               label="HSN code *"
               value={hsnCode}
@@ -510,7 +527,7 @@ export function PharmacyQuickProductModal({
             </div>
           )}
 
-          {inventoryMode === "billing_only" && (
+          {inventoryMode === "billing_only" && !retailNonLot && (
             <div className="rounded-xl border border-border/70 p-3 grid gap-3 sm:grid-cols-3">
               <Input
                 label="Supply batch number *"

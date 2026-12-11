@@ -254,7 +254,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
     // 3. Diagnostics & Pharmacy
     { section: "Diagnostics & Pharmacy", label: "Laboratory & LIS", href: "/dashboard/laboratory", icon: <FlaskConical className="w-5 h-5" />, moduleKey: "laboratory" },
     { section: "Diagnostics & Pharmacy", label: "Radiology & PACS", href: "/dashboard/radiology", icon: <ImageIcon className="w-5 h-5" />, moduleKey: "radiology" },
-    { section: "Diagnostics & Pharmacy", label: isCounterSalesUser(user) ? "Counter sales" : "Pharmacy Inventory", href: "/dashboard/pharmacy", icon: <Pill className="w-5 h-5" />, moduleKey: "pharmacy" },
+    { section: "Diagnostics & Pharmacy", label: isCounterSalesUser(user) ? "Counter sales" : "Pharmacy", href: "/dashboard/pharmacy", icon: <Pill className="w-5 h-5" />, moduleKey: "pharmacy" },
 
     // 4. Billing & Finance
     { section: "Billing & Finance", label: "Patient Invoicing", href: "/dashboard/billing", icon: <Receipt className="w-5 h-5" />, moduleKey: "billing" },
@@ -385,14 +385,15 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
           items={navigationItems.map(item => ({
             ...item,
             active: pathname === item.href,
-            ...(item.href === "/dashboard/pharmacy" && pathname === item.href && workspaceNavigation?.pages ? {
-              label: "Pharmacy",
+            ...(item.href === "/dashboard/pharmacy" && pathname === item.href && workspaceNavigation?.pages?.items.length ? {
               children: workspaceNavigation.pages.items.map(page => ({
                 label: page.label,
                 href: `/dashboard/pharmacy#${page.id}`,
                 active: workspaceNavigation.pages?.active === page.id,
                 onSelect: () => { workspaceNavigation.pages?.select(page.id); setMobileMenuOpen(false); },
               })),
+            } : item.href === "/dashboard/pharmacy" && !isCounterSalesUser(user) ? {
+              children: [{ label: "Open pharmacy", href: item.href }],
             } : {}),
           }))}
           footer={<div className="w-full">

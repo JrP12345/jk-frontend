@@ -132,3 +132,59 @@
  .previewScroll .documentFooter { margin-top: 16px; }
  .previewScroll .summaryGrid { padding-top: 12px; gap: 20px; }
 }
+
+/* Retail bill paper layout. Native table pagination keeps each item with its evidence. */
+.retailDocument { color: #171717; font-size: 9pt; line-height: 1.35; }
+.retailDocument .documentHeader { grid-template-columns: minmax(0,2fr) minmax(0,1fr); gap: 4mm; padding-bottom: 3mm; border-bottom: 1px solid #222; }
+.retailDocument .issuer h1 { margin-bottom: 1mm; font-size: 15.5pt; }
+.retailDocument .issuer p { margin-top: .35mm; font-size: 8.3pt; }
+.retailDocument .documentMeta h2 { margin-bottom: 1mm; font-size: 12pt; }
+.retailDocument .copyLabel { font-size: 7.5pt; letter-spacing: .08em; text-transform: uppercase; }
+.retailDocument .documentMeta > strong { margin-block: 2mm 0; font-size: 9.5pt; }
+.retailDocument .recipientGrid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 5mm; padding-block: 3mm 1mm; break-inside: avoid; }
+.retailDocument .recipientGrid p, .retailDocument .recipientGrid dl { font-size: 8.3pt; }
+.retailDocument .recipientGrid dl { gap: .55mm; }
+.retailDocument .supplyDetails { padding-block: 1mm; color: #444; font-size: 7.7pt; }
+.retailDocument .documentNotice { margin-block: 1mm !important; padding: 0; border: 0; }
+.retailDocument .itemsHeading { display: flex; justify-content: space-between; gap: 2mm; align-items: baseline; margin-block: 2.5mm 1mm; break-after: avoid; font-size: 7.5pt; }
+.retailDocument .itemsHeading h3 { margin: 0; }
+.retailDocument .items { font-size: 8.2pt; }
+.retailDocument .items :is(th,td):nth-child(3) { text-align: left; }
+.retailDocument .items th { padding: 2mm .7mm; background: transparent; border-block: 1px solid #444; color: #171717; font-size: 7.5pt; }
+.retailDocument .items td { padding: 1.1mm .7mm; }
+.retailDocument .items small { margin-top: .45mm; font-size: 7.4pt; }
+.retailDocument .itemRow td[data-label="Quantity"] small { display: inline; margin-left: .35em; }
+.retailDocument .items .batchRow td { padding: 0 .7mm 1mm; border: 0; font-size: 7.5pt; }
+.retailDocument .itemGroup { break-inside: avoid; }
+.retailDocument .items .itemRow:last-child td { border-bottom: 0; }
+.retailDocument .items .itemGroup + .itemGroup .itemRow td { border-top: 1px solid #ddd; }
+.retailDocument .items .closingRow > td { padding: 0; text-align: left; }
+.retailDocument .lineCount { border-top: 1px solid #444; padding-block: 1.5mm; font-size: 8pt; }
+.retailDocument .summaryGrid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 5mm; padding-top: 2mm; }
+.retailDocument .documentNotes .paymentStatus { margin-bottom: 3mm; font-size: 11pt; text-transform: uppercase; }
+.retailDocument :is(.documentNotes,.documentTotals) { font-size: 8.5pt; }
+.retailDocument .documentTotals .grandTotal { padding-block: 1.6mm; border-color: #333; }
+.retailDocument .documentFooter { margin-top: 3mm; padding-top: 2mm; border-color: #888; font-size: 8pt; }
+.retailDocument .signature > div { height: 5mm; }
+.thermal .retailDocument .items .closingRow { padding: 0; border: 0; }
+.thermal .retailDocument .items .closingRow > td::before { content: none; }
+.thermal .retailDocument .items .itemGroup + .itemGroup .itemRow td { border-top: 0; }
+
+@page pharmacy-a4 {
+  size: A4 portrait;
+  margin: 14mm 12mm;
+  @bottom-right { content: "Page " counter(page) " of " counter(pages); font: 7.5pt Arial, sans-serif; color: #444; }
+}
+
+@media print {
+  .retailDocument { page: pharmacy-a4; }
+  .thermal .retailDocument { page: auto; }
+  .retailDocument .items th { padding: 2mm .7mm !important; background: transparent !important; border-color: #444 !important; color: #171717 !important; }
+  .retailDocument .items td { padding: 1.1mm .7mm !important; }
+  .retailDocument .items .itemRow:last-child td { border-bottom: 0 !important; }
+  .retailDocument .items .itemGroup + .itemGroup .itemRow td { border-top: 1px solid #ddd !important; }
+  .retailDocument .items .batchRow td { padding: 0 .7mm 1mm !important; border: 0 !important; }
+  .retailDocument .items .closingRow > td { padding: 0 !important; }
+  .thermal .retailDocument .items td { padding: 2px 0 !important; }
+  .thermal .retailDocument .items .itemGroup + .itemGroup .itemRow td { border-top: 0 !important; }
+}

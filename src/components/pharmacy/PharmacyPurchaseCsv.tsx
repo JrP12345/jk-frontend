@@ -375,6 +375,9 @@ export function PharmacyPurchaseCsv({ locationId, supplierId, remaining, onApply
           {sources.length > 0 && (
             <section aria-label="Match CSV medicines" className="space-y-2.5 rounded-xl border border-border bg-surface p-3">
               <h3 className="text-xs font-semibold text-text">Match source items</h3>
+              <p role="status" className="text-xs text-text-secondary">
+                {sources.filter(value => matches.has(value)).length} matched · {sources.filter(value => !matches.has(value)).length} need matching
+              </p>
               <p className="text-[11px] leading-relaxed text-text-secondary">
                 Use an item code or description that uniquely identifies the medicine, strength, manufacturer and pack. Repeated source items
                 share your selection.
@@ -388,7 +391,7 @@ export function PharmacyPurchaseCsv({ locationId, supplierId, remaining, onApply
                       <small className={cn("block text-[11px]", matches.has(value) ? "text-text-secondary" : "text-warning-text")}>
                         {matches.has(value)
                           ? `${label(matches.get(value)!)} · 1 ${matches.get(value)!.unitDefinition.packUnit} = ${matches.get(value)!.unitDefinition.unitsPerPack} ${matches.get(value)!.unitDefinition.baseUnit}`
-                          : savedIssues.get(value) || "Not matched"}
+                          : savedIssues.get(value) || "Match an existing product or confirm this is a new item"}
                       </small>
                     </div>
                     <Button

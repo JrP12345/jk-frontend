@@ -15,7 +15,7 @@ import { organizationPath, type OrganizationRecord } from "@/services/organizati
 
 interface Branch { id: string; name: string; isActive?: boolean; organizationId?: string; address?: string; city?: string; isPublished?: boolean }
 type Section = "locations" | "subscription" | "configuration" | "members";
-type Workspace = "inventory" | "counter" | "appointments";
+type Workspace = "inventory" | "counter" | "sales" | "appointments";
 type BranchAction = "issuer" | "retail";
 type SetupAction = { title: string; description: string; label?: string; section?: Section; branch?: BranchAction; workspace?: Workspace };
 
@@ -28,14 +28,20 @@ const setupSteps = {
   optional_retail: { title: "Retail counter is off", description: "This branch uses stock or wholesale workflows. Retail setup is optional.", label: "Review branch settings", section: "locations" },
   counter_access: { title: "Counter access is missing", description: "Review the administrator's counter role and branch assignment.", label: "Review team access", section: "members" },
   counter_offline: { title: "Counter is assigned to an offline device", description: "Check the counter for the designated device and reconciliation status.", label: "Check counter", workspace: "counter" },
-  product: { title: "Choose and verify a product", description: "Review its sale and tax details, then confirm stock or billing supply for the branch.", label: "Prepare first product", workspace: "inventory" },
-  first_bill: { title: "Try your first bill", description: "The retail branch and a product are ready to try. Choose payment at the counter.", label: "Open counter", workspace: "counter" },
+  product: { title: "Prepare a product for billing", description: "Add or import products in the catalogue. Check Counter setup for the remaining steps on the products you want to sell.", label: "Prepare first product", workspace: "inventory" },
+  first_bill: { title: "Make your first bill", description: "A product is ready for the counter. Add it to a bill and choose a payment method.", label: "Open counter", workspace: "counter" },
   clinical_team: { title: "Assign a doctor to this location", description: "Add an active doctor and review their hours for this branch.", label: "Set up clinical team", section: "members" },
   first_visit: { title: "Run your first clinic visit", description: "Register or find a patient, check them in, and complete the consultation.", label: "Open appointments", workspace: "appointments" },
   diagnostics: { title: "Choose the diagnostic services for this branch", description: "Review the Laboratory and Radiology modules and configure the services you offer.", label: "Review modules", section: "configuration" },
   service_setup: { title: "Review this branch's services", description: "Choose the modules that apply to this location.", label: "Review modules", section: "configuration" },
   complete: { title: "First operation recorded", description: "Manage the branch or add staff when needed.", label: "Review team", section: "members" },
 } satisfies Record<string, SetupAction>;
+const pharmacyComplete: SetupAction = {
+  title: "First bill recorded",
+  description: "Open Sales & collections to find the saved bill, see its payments, and print it.",
+  label: "View sales & collections",
+  workspace: "sales",
+};
 type Step = keyof typeof setupSteps;
 interface Props {
   organization: OrganizationRecord;
@@ -101,7 +107,9 @@ function SetupProgress({ organization, initialBranchId, onNavigate, onOpenWorksp
   if (!canRead) return null;
   function refresh() { setFailed(""); setBranchError(false); setRevision(value => value + 1); }
   const step = readiness?.locationId === selectedId && readiness?.revision === revision ? readiness.step : undefined;
-  const action: SetupAction | undefined = step ? setupSteps[step] : undefined;
+  const action: SetupAction | undefined = step === "complete" && pharmacy && hasAnyPermission(user, "PHARMACY_VIEW_SALES", "MANAGE_ORGANIZATION")
+    ? pharmacyComplete
+    : step ? setupSteps[step] : undefined;
   const { section, workspace, branch, label } = action || {};
   const canFollowSection = section === "subscription" ? hasAnyPermission(user, "MANAGE_BILLING")
     : section === "members" ? hasAnyPermission(user, "VIEW_STAFF", "MANAGE_STAFF") : Boolean(section);

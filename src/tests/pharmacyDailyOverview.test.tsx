@@ -17,8 +17,11 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 it("shows sales, actual payment methods, original credit, contribution and current dues as different figures", async () => {
-  const view = mount(); await screen.findByText(/Business day 2026-11-22/); fireEvent.click(screen.getByText("Dues, card payments, returns and expiry"));
-  for (const [name, amount] of [["Sales issued", "50.00"], ["Cash collected", "20.00"], ["UPI collected", "15.00"], ["Card collected", "10.00"], ["Customer credit created", "12.00"], ["Gross contribution", "40.00"], ["Customer dues now", "25.00"], ["Supplier dues now", "100.00"]]) expect(within(screen.getByRole("article", { name })).getByText(new RegExp(amount.replace(".", "\\.")))).toBeInTheDocument();
+  const view = mount(); await screen.findByText(/Business day 2026-11-22/); fireEvent.click(screen.getByText("Dues, margin and stock"));
+  for (const [name, amount] of [["Sales issued", "50.00"], ["Total collected", "45.00"], ["Return credits issued", "1.00"], ["Customer credit created", "12.00"], ["Gross contribution", "40.00"], ["Customer dues now", "25.00"], ["Supplier dues now", "100.00"]]) expect(within(screen.getByRole("article", { name })).getByText(new RegExp(amount.replace(".", "\\.")))).toBeInTheDocument();
+  const collections = within(screen.getByRole("article", { name: "Total collected" }));
+  for (const [name, amount] of [["Cash", "20.00"], ["UPI", "15.00"], ["Card", "10.00"]]) expect(collections.getByText(name).parentElement).toHaveTextContent(amount);
+  expect(screen.getByText("Sales after return credits").parentElement).toHaveTextContent("49.00");
   fireEvent.click(within(screen.getByRole("article", { name: "Sales issued" })).getByText("Details and source")); fireEvent.click(screen.getByRole("button", { name: "Review sales issued source" })); expect(view.callbacks.onReport).toHaveBeenCalledWith("sales", "2026-11-22");
   fireEvent.click(screen.getByRole("button", { name: "Review stock & expiry" })); expect(view.callbacks.onStock).toHaveBeenCalledOnce();
   fireEvent.click(screen.getByRole("button", { name: "Review cash drawer" })); expect(view.callbacks.onDrawer).toHaveBeenCalledOnce();
@@ -31,6 +34,14 @@ it("does not query while editing a date and applies only a verified matching bus
   fireEvent.click(screen.getByRole("button", { name: "Load day" })); await screen.findByText(/Business day 2026-11-21/); expect(api.get.mock.calls[1][0]).toContain("date=2026-11-21");
   fireEvent.click(screen.getByRole("button", { name: "Today", exact: true })); await screen.findByText(/Business day 2026-11-22/); expect(api.get.mock.calls[2][0]).not.toContain("date=");
 });
+it("opens saved bills for the displayed business day when sales access is granted", async () => {
+  const onSales = vi.fn();
+  mount({ onSales });
+  await screen.findByText(/Business day 2026-11-22/);
+  fireEvent.click(screen.getByRole("button", { name: "View bills" }));
+  expect(onSales).toHaveBeenCalledWith("2026-11-22");
+  expect(api.get).toHaveBeenCalledOnce();
+});
 it("retains a clearly stale snapshot on network failure but clears it when authority is rejected", async () => {
   mount(); await screen.findByText(/Business day 2026-11-22/); api.get.mockRejectedValueOnce(Error("Network unavailable")); fireEvent.click(screen.getByRole("button", { name: "Refresh overview" }));
   await screen.findByText(/Showing the last successful snapshot/); expect(within(screen.getByRole("article", { name: "Sales issued" })).getByText(/50\.00/)).toBeInTheDocument();
@@ -42,7 +53,7 @@ it("shows unknown cost/credit, denied sections and offline/provider exceptions w
   data.sections.margin.values = { ...data.sections.margin.values, costPaise: null, contributionPaise: null, unknownBills: 1 };
   data.sections.newCredit.values = { amountPaise: null, bills: null, unknownBills: 1 };
   data.sections.supplierDues = { state: "restricted", values: null, items: [], note: "Purchase permission required" };
-  api.get.mockResolvedValue(response(data)); mount(); await screen.findByText("Local counter still needs reconciliation"); fireEvent.click(screen.getByText("Dues, card payments, returns and expiry"));
+  api.get.mockResolvedValue(response(data)); mount(); await screen.findByText("Local counter still needs reconciliation"); fireEvent.click(screen.getByText("Dues, margin and stock"));
   expect(within(screen.getByRole("article", { name: "Gross contribution" })).getByText("Unknown")).toBeInTheDocument(); expect(within(screen.getByRole("article", { name: "Customer credit created" })).getByText("Unknown")).toBeInTheDocument();
   expect(within(screen.getByRole("article", { name: "Supplier dues now" })).getAllByText("Access required").length).toBeGreaterThan(0); expect(screen.getByText(/Pending captures are not added/)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Review supplier dues now source" })).not.toBeInTheDocument();
@@ -58,6 +69,8 @@ it("discards a late response after a branch or identity change", async () => {
 it("keeps a failed complete source unavailable and distinguishes billing-only inventory", async () => {
   const data = dailyOverviewFixture(); data.sections.sales = { state: "unavailable", values: null, note: "Source exceeds safe read budget", items: [] }; data.sections.stock = { state: "not_tracked", values: null, note: "Billing-only branch", items: [] };
   api.get.mockResolvedValue(response(data)); mount({ canViewStock: false }); await screen.findByText(/Business day 2026-11-22/);
+  fireEvent.click(screen.getByText("Dues, margin and stock"));
+  expect(screen.queryByRole("button", { name: "View bills" })).not.toBeInTheDocument();
   expect(within(screen.getByRole("article", { name: "Sales issued" })).getAllByText(/Unavailable/).length).toBeGreaterThan(0); expect(within(screen.getByRole("article", { name: "Low physical stock" })).getByText("Not tracked")).toBeInTheDocument(); expect(screen.queryByRole("button", { name: "Review stock & expiry" })).not.toBeInTheDocument();
 });
 it.each([

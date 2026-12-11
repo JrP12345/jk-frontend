@@ -28,6 +28,14 @@ beforeEach(() => {
   Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
 });
 afterEach(() => { vi.restoreAllMocks(); });
+it("opens sales with the overview's business day already applied", async () => {
+  const date = "2026-10-20";
+  api.get.mockResolvedValue(response({ items: [summary], nextCursor: null, period: { startDate: date, endDate: date, timezone: "Asia/Kolkata" } }));
+  render(<ToastProvider><PharmacyCollections locationId="branch" canCollect={false} initialDate={date} /></ToastProvider>);
+  await screen.findByRole("button", { name: `Open sale ${summary.invoiceNumber}` });
+  expect(api.get.mock.calls[0][0]).toContain(`startDate=${date}&endDate=${date}`);
+  expect(api.post).not.toHaveBeenCalled();
+});
 it("shows ten bills per table page with visible date controls and a top recovery action", async () => {
   api.get.mockResolvedValue(response({ items: Array.from({ length: 11 }, (_, index) => ({ ...summary, id: `invoice-${index}`, invoiceNumber: `BILL-${index + 1}` })), nextCursor: null }));
   mount(false);

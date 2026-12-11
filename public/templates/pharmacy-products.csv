@@ -1,1 +1,1 @@
-sourceId,name,genericName,composition,category,scheduleType,baseUnit,packUnit,unitsPerPack,sellingPrice,barcode,manufacturer,marketer,strength,hsnCode,gstRate,taxTreatment,reorderLevel,rackLocation
+sourceId,name,genericName,composition,category,scheduleType,baseUnit,packUnit,unitsPerPack,sellingPrice,barcode,manufacturer,marketer,strength,hsnCode,gstRate,taxTreatment,reorderLevel,rackLocation,batchNumber,expiryPrecision,expiry,mrp,retailNonLot

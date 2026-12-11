@@ -10,6 +10,7 @@ import { reportFixture, expiryReportRow } from "./fixtures/pharmacyReport";
 import { dailyOverviewFixture } from "./fixtures/pharmacyDailyOverview";
 
 const fixture = vi.hoisted(() => ({ capabilities: vi.fn(), get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn(), fetch: vi.fn(), locations: [{ id: "clinic", name: "Sample clinic", city: "Surat" }], activeLocationId: "clinic" as string | null, locationsLoading: false, locationsLoaded: true, locationError: null as string | null }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn() }), useSearchParams: () => new URLSearchParams() }));
 vi.mock("@/lib/api", () => ({ default: { get: (url: string, ...args: unknown[]) => url.endsWith("/capabilities") ? fixture.capabilities(url, ...args) : fixture.get(url, ...args), post: fixture.post, put: fixture.put, delete: fixture.delete } }));
 vi.mock("@/store/locationStore", () => ({ useLocationStore: Object.assign((selector?: (state: unknown) => unknown) => {
   const state = { locations: fixture.locations, fetchLocations: fixture.fetch, activeLocationId: fixture.activeLocationId, setActiveLocation: (id: string | null) => { fixture.activeLocationId = id; }, isLoading: fixture.locationsLoading, isLoaded: fixture.locationsLoaded, error: fixture.locationError };
@@ -215,7 +216,7 @@ it("clears private stock and dialogs when a search request reports revoked acces
   expect(screen.queryByRole("button", { name: "Add medicine" })).not.toBeInTheDocument();
 });
 
-it("opens the existing custom product editor from billing with the search prefilled and returns to the counter", async () => {
+it("opens Add product from counter actions with the search prefilled and returns to the counter", async () => {
   useAuthStore.setState({ user: { ...useAuthStore.getState().user!, role: "admin", workspaceProfile: "pharmacy", permissions: ["VIEW_LOCATIONS", "MANAGE_ORGANIZATION", "PHARMACY_MANAGE_CATALOG", "PHARMACY_SELL"] } });
   fixture.capabilities.mockResolvedValue(response({ ...capabilities(["viewStock", "manageCatalog"]), actions: { ...capabilities(["viewStock", "manageCatalog"]).actions, sell: true, viewSales: true } }));
   const get = fixture.get.getMockImplementation()!;
@@ -225,11 +226,12 @@ it("opens the existing custom product editor from billing with the search prefil
   const search = await screen.findByLabelText("Scan barcode or search products");
   await waitFor(() => expect(search).toBeEnabled());
   fireEvent.change(search, { target: { value: "Custom store product" } });
-  const create = screen.getByRole("button", { name: "Add custom product" });
+  fireEvent.click(screen.getByRole("button", { name: "Product filters" }));
+  const create = await screen.findByRole("menuitem", { name: "Add product" });
   await waitFor(() => expect(create).toBeEnabled());
   fireEvent.click(create);
-  const dialog = await screen.findByRole("dialog", { name: "Add medicine" });
-  expect(within(dialog).getByLabelText("Medicine name *")).toHaveValue("Custom store product");
+  const dialog = await screen.findByRole("dialog", { name: "Quick / manual product" });
+  expect(within(dialog).getByLabelText("Product name *")).toHaveValue("Custom store product");
   expect(search).toBeDisabled();
   fireEvent.click(within(dialog).getByRole("button", { name: "Cancel", exact: true }));
   expect(screen.getByRole("tab", { name: "Counter sale" })).toHaveAttribute("aria-selected", "true");
@@ -244,7 +246,7 @@ it("opens the counter for sales-only staff without inventory, prescription or pu
   await screen.findByRole("region", { name: "Pharmacy counter checkout" }); expect(screen.getByRole("tab", { name: "Counter sale" })).toHaveAttribute("aria-selected", "true");
   expect(screen.getByRole("heading", { level: 1, name: "Counter sales" })).toBeInTheDocument();
   expect(screen.getAllByRole("tab").map(tab => tab.textContent?.trim())).toEqual(["Counter sale", "Sales & collections", "Walk-in", "Recorded"]);
-  expect(screen.queryByRole("button", { name: /Add medicine|Import source CSV/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Add medicine|Import products/ })).not.toBeInTheDocument();
   expect(fixture.get.mock.calls.some(([url]) => /medicines|pending-prescriptions|purchases/.test(url))).toBe(false); expect(screen.queryByRole("tab", { name: /Inventory/ })).not.toBeInTheDocument();
 });
 it("keeps stock tools available when a standalone pharmacy falls back to inventory without sales access", async () => {
@@ -253,7 +255,7 @@ it("keeps stock tools available when a standalone pharmacy falls back to invento
   mount(); await screen.findAllByText(medicine.name);
   expect(screen.getByRole("tab", { name: /Inventory/ })).toHaveAttribute("aria-selected", "true");
   expect(screen.getByRole("button", { name: "Add medicine", exact: true })).toBeEnabled();
-  expect(screen.getByRole("button", { name: "Import source CSV" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Import products" })).toBeEnabled();
   expect(screen.queryByRole("tab", { name: "Counter sale" })).not.toBeInTheDocument();
 });
 it("opens operational reports for report-only staff without clinical or catalogue requests", async () => {
@@ -274,7 +276,7 @@ it("opens reviewed dues import from explicit capabilities without a stock or cli
   useAuthStore.setState({ user: { id: "owner", name: "Owner", email: "owner@example.test", role: "admin", organization_id: "org", permissions: ["MANAGE_ORGANIZATION"] } });
   fixture.capabilities.mockResolvedValue(response({ ...capabilities([]), importKinds: ["customer_dues"] }));
   fixture.get.mockImplementation(async (url: string) => response(url.startsWith("/pharmacy/imports?") ? { items: [], nextCursor: null } : []));
-  mount(); fireEvent.click(await screen.findByRole("button", { name: "Import source CSV" }));
+  mount(); fireEvent.click(await screen.findByRole("button", { name: "Import products" }));
   await screen.findByRole("dialog", { name: "Reviewed pharmacy import" });
   expect(screen.getByRole("combobox", { name: "Import kind" })).toHaveTextContent("Opening customer dues");
   await waitFor(() => expect(fixture.get).toHaveBeenCalledWith("/pharmacy/imports?locationId=clinic", expect.anything()));
@@ -367,7 +369,7 @@ it("validates and receives a batch for its actual medicine location", async () =
     fireEvent.change(label === "Expiry date *" ? datePickerInput(control) : control, { target: { value } });
   }
   const submit = within(dialog).getByRole("button", { name: "Save batch" }); expect((submit as HTMLButtonElement).form?.id).toBe("batch-form"); fireEvent.click(submit);
-  await waitFor(() => expect(fixture.post).toHaveBeenCalledWith("/pharmacy/batches", { medicineId: "medicine", locationId: "clinic", unlinkedInwardReason: "Synthetic unlinked receipt", batchNumber: "B-NEW", expiryDate: "2030-12-01", quantity: 15, purchaseCost: 5, sellingPrice: 10 }));
+  await waitFor(() => expect(fixture.post).toHaveBeenCalledWith("/pharmacy/batches", { medicineId: "medicine", locationId: "clinic", unlinkedInwardReason: "Synthetic unlinked receipt", batchNumber: "B-NEW", expiryDate: "2030-12-01", quantity: 15, purchaseCost: 5, sellingPrice: 10, mrp: 10 }));
 });
 
 it("opens explicit receiving for a product with units without inventing its total acquisition cost", async () => {
@@ -718,6 +720,50 @@ it("does not leak inventory header actions onto non-inventory pharmacy tabs like
   fireEvent.click(screen.getByRole("tab", { name: "Reports & exports" }));
   await screen.findByLabelText("Operational report");
   expect(screen.queryByRole("button", { name: "Add medicine" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Import source CSV" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Import products" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Find in catalogue" })).not.toBeInTheDocument();
+});
+
+it("opens a focused Billing-only supply details sheet from Catalogue and Counter for unit-configured items", async () => {
+  useAuthStore.setState({ user: { ...useAuthStore.getState().user!, role: "admin", workspaceProfile: "pharmacy", permissions: ["VIEW_LOCATIONS", "MANAGE_ORGANIZATION", "PHARMACY_MANAGE_CATALOG", "PHARMACY_SELL"] } });
+  fixture.capabilities.mockResolvedValue(response({ ...capabilities(["viewStock", "manageCatalog"]), inventoryMode: "billing_only", actions: { ...capabilities(["viewStock", "manageCatalog"]).actions, sell: true, viewSales: true } }));
+  let currentStock = { ...partialStock };
+  const get = fixture.get.getMockImplementation()!;
+  fixture.get.mockImplementation(async (url: string) => {
+    if (url.endsWith("/counter-availability")) return response({ locationId: "clinic", mode: "cloud", checkedAt: new Date().toISOString(), offline: null });
+    if (url.includes("/sales/products?")) return response({ items: [{ id: currentStock.id, name: currentStock.name, genericName: currentStock.genericName, stockQuantity: 0, eligible: true, retailPricePaise: currentStock.price * 100, unitDefinition: currentStock.unitDefinition, counterSetupBlockers: currentStock.billingSupply ? [] : ["billing_supply"] }], nextCursor: null });
+    if (url.startsWith("/medicines")) return response([currentStock]);
+    return get(url);
+  });
+  fixture.put.mockImplementation(async (_url: string, body: any) => {
+    currentStock = { ...currentStock, price: body.price, billingSupply: body.billingSupply };
+    return response(currentStock);
+  });
+
+  mount();
+  fireEvent.click(await screen.findByRole("tab", { name: /Catalogue/ }));
+  await screen.findAllByText(partialStock.name);
+  await menu("Set batch & MRP");
+  let dialog = await screen.findByRole("dialog", { name: "Billing-only supply details" });
+  expect(within(dialog).getByLabelText("MRP per base unit (INR) *")).toHaveValue("10");
+  fireEvent.change(within(dialog).getByLabelText("Supply batch number *"), { target: { value: "BATCH-01" } });
+  fireEvent.change(datePickerInput(within(dialog).getByLabelText("Printed supply expiry *")), { target: { value: "2099-12" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save supply details" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Billing-only supply details" })).not.toBeInTheDocument());
+  expect(fixture.put).toHaveBeenCalledWith(`/medicines/${partialStock.id}`, {
+    locationId: "clinic",
+    price: 10,
+    billingSupply: { batchNumber: "BATCH-01", expiry: { precision: "month", value: "2099-12" }, mrpPaise: 1000 },
+  });
+
+  currentStock = { ...partialStock, billingSupply: undefined };
+  fireEvent.click(screen.getByRole("tab", { name: "Counter sale" }));
+  fireEvent.click(await screen.findByRole("button", { name: `Inspect setup for ${partialStock.name}` }));
+  dialog = await screen.findByRole("dialog", { name: "Billing-only supply details" });
+  fireEvent.change(within(dialog).getByLabelText("Supply batch number *"), { target: { value: "BATCH-02" } });
+  fireEvent.change(datePickerInput(within(dialog).getByLabelText("Printed supply expiry *")), { target: { value: "2099-11" } });
+  fireEvent.change(within(dialog).getByLabelText("MRP per base unit (INR) *"), { target: { value: "12.50" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save supply details" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Billing-only supply details" })).not.toBeInTheDocument());
+  await screen.findByLabelText(`Quantity ${partialStock.name}`);
 });

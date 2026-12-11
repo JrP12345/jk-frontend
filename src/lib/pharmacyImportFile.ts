@@ -47,13 +47,16 @@ export async function readPharmacyImportFile(file: File, largeCatalogue = false)
   const styleDoc = entries["xl/styles.xml"] ? xml(entries["xl/styles.xml"]) : null;
   const cellFormats = styleDoc ? elements(styleDoc, "cellXfs").flatMap(row => elements(row, "xf")).map(row => Number(row.getAttribute("numFmtId") || 0)) : [0];
   const sheet = xml(entries[path]);
-  if (elements(sheet, "f").length || elements(sheet, "mergeCell").length) problem("Formula or merged cells need review. Export a values-only unmerged CSV.");
+  const formula = elements(sheet, "f")[0]?.parentElement?.getAttribute("r");
+  const merged = elements(sheet, "mergeCell")[0]?.getAttribute("ref");
+  if (elements(sheet, "f").length) problem(`Formula in cell ${formula || "unknown"}. Paste the results as values before importing.`);
+  if (elements(sheet, "mergeCell").length) problem(`Merged cells at ${merged || "an unknown range"}. Unmerge the cells before importing.`);
   const rows = elements(sheet, "row");
   if (rows.length < 2 || rows.length > maxRows) problem(`Excel needs a header and 1 to ${maxRows - 1} data rows`);
   const matrix: string[][] = [];
   let width = 0, previousRow = 0;
   for (const row of rows) {
-    if (row.getAttribute("hidden") === "1") problem("Unhide source rows before importing");
+    if (row.getAttribute("hidden") === "1") problem(`Unhide source row ${row.getAttribute("r") || "marked hidden"} before importing`);
     const rowNumber = Number(row.getAttribute("r"));
     if (!Number.isSafeInteger(rowNumber) || rowNumber <= previousRow || rowNumber > maxRows) problem(`Excel source rows must fit within rows 1 to ${maxRows}`);
     previousRow = rowNumber;
@@ -70,11 +73,11 @@ export async function readPharmacyImportFile(file: File, largeCatalogue = false)
         if (!/^\d+$/.test(raw) || !Object.hasOwn(shared, Number(raw))) problem("Invalid Excel shared text reference");
         value = shared[Number(raw)];
       } else if (type === "inlineStr") value = elements(cell, "t").map(text => text.textContent || "").join("");
-      else if (type && type !== "n" && type !== "str") return problem("Excel dates, errors and booleans require explicit reviewed text values");
+      else if (type && type !== "n" && type !== "str") return problem(`Cell ${ref![0]} contains a date, error or boolean. Enter the intended value as text.`);
       else {
         const style = Number(cell.getAttribute("s") || 0);
-        if (!Number.isInteger(style) || ![0, 1, 2].includes(cellFormats[style])) problem("Store dates, barcodes and formatted identifiers as Text; export other custom formats as reviewed CSV");
-        if (raw && type !== "str" && !/^-?\d+(\.\d+)?$/.test(raw)) problem("Excel scientific numeric notation needs explicit text review");
+        if (!Number.isInteger(style) || ![0, 1, 2].includes(cellFormats[style])) problem(`Cell ${ref![0]} uses an unsupported number format. Store dates, barcodes and identifiers as text, and prices as plain numbers.`);
+        if (raw && type !== "str" && !/^-?\d+(\.\d+)?$/.test(raw)) problem(`Cell ${ref![0]} uses scientific notation. Enter the exact value as text.`);
         value = raw;
       }
       if (value.length > 2000) problem("An Excel cell exceeds 2,000 characters");

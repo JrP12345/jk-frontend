@@ -15,12 +15,13 @@ interface Props {
   readRevision: number;
   setupPath: string;
   onAdd?: () => void;
+  onImport?: () => void;
   onEdit?: (medicine: Medicine) => void;
   onReview?: (medicine: Medicine) => void;
   onReceive?: (medicine: Medicine) => void;
 }
 
-export function PharmacyFirstProductSetup({ medicines, locationId, billingOnly, canChange, readRevision, setupPath, onAdd, onEdit, onReview, onReceive }: Props) {
+export function PharmacyFirstProductSetup({ medicines, locationId, billingOnly, canChange, readRevision, setupPath, onAdd, onImport, onEdit, onReview, onReceive }: Props) {
   const [selectedId, setSelectedId] = useState("");
   const [checked, setChecked] = useState<{ productId: string; revision: number; review?: ProductReview }>();
   const scoped = medicines.filter(medicine => medicine.locationId === locationId);
@@ -38,7 +39,9 @@ export function PharmacyFirstProductSetup({ medicines, locationId, billingOnly, 
   const review = checked?.productId === id && checked?.revision === readRevision ? checked?.review : undefined;
   const serverBlockers = selected?.counterSetupBlockers;
   const needsUnits = Boolean(selected && (!selected.unitDefinition || serverBlockers?.includes("units")));
-  const needsSupply = Boolean(selected && billingOnly && (!selected.billingSupply || serverBlockers?.includes("billing_supply") || serverBlockers?.includes("price_mrp")));
+  const needsSupply = Boolean(selected && billingOnly && !selected.retailNonLot && (serverBlockers
+    ? serverBlockers.includes("billing_supply") || serverBlockers.includes("price_mrp")
+    : !selected.billingSupply));
   const needsStock = Boolean(selected && !billingOnly && !selected.stockQuantity);
   const saleReviewed = serverBlockers ? !serverBlockers.includes("sale_review") : Boolean(review && review.dispensingRevision > 0 && review.saleReview?.scheduleType === review.scheduleType);
   const taxReviewed = serverBlockers ? !serverBlockers.includes("tax_review") : Boolean(review && review.taxRevision > 0 && review.taxReview?.hsnCode === review.hsnCode && review.taxReview?.gstRate === review.gstRate);
@@ -55,9 +58,12 @@ export function PharmacyFirstProductSetup({ medicines, locationId, billingOnly, 
   if (needsStock) blockers.push("Stock available to sell");
   let action = <Link className="text-sm font-medium text-accent underline" href={setupPath}>Check setup progress</Link>;
   let instruction = selected ? "Check setup progress to verify whether this branch can open the counter." : "Choose a product to see what it needs before billing.";
-  if (!selected && onAdd && !scoped.length) {
-    instruction = "Enter the product name, price, and how you sell it.";
-    action = <Button size="sm" disabled={!canChange} onClick={onAdd}>Add first product</Button>;
+  if (!selected && !scoped.length && (onAdd || onImport)) {
+    instruction = onImport ? "Upload your shop's Excel or CSV product list, or add one product to get started." : "Enter the product name, price, and how you sell it.";
+    action = <div className="flex flex-wrap gap-2">
+      {onImport && <Button size="sm" disabled={!canChange} onClick={onImport}>Import product list</Button>}
+      {onAdd && <Button size="sm" variant={onImport ? "outline" : "primary"} disabled={!canChange} onClick={onAdd}>Add first product</Button>}
+    </div>;
   }
   return <Alert title="Prepare your first product" action={action}>
     <div className="space-y-2">

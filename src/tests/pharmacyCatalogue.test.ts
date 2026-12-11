@@ -115,3 +115,29 @@ it("finds frequent picks from later pages rather than only the first cached quer
   await cache.flush(); const restored = createPharmacyCatalogue("user", "branch"); await restored.load();
   expect(restored.frequent().map(row => row.id)).toEqual(["later", "first"]);
 });
+
+it("retains valid counter setup blockers in cached products and drops unknown keys", () => {
+  expect(cleanCatalogueProduct({ ...product, counterSetupBlockers: ["tax_review", "billing_supply", "unknown" as never] }))
+    .toMatchObject({ counterSetupBlockers: ["tax_review", "billing_supply"] });
+  expect(cleanCatalogueProduct({ ...product, counterSetupBlockers: ["bogus" as never] }))
+    .toMatchObject({ counterSetupBlockers: [] });
+});
+
+it("retains non-lot billing-only quote prices in cache when batches are empty", async () => {
+  const billing = createPharmacyCatalogue("user", "branch", "billing_only");
+  await billing.load();
+  const nonLotProduct: CounterProduct = { ...product, id: "comb", name: "Comb", retailPricePaise: 2500, unitDefinition: { version: 1, baseUnit: "piece", packUnit: "piece", unitsPerPack: 1 } };
+  billing.remember([nonLotProduct], "", false, null);
+  billing.rememberQuote({
+    lines: [{ medicineId: "comb", lineId: "l1", quantity: 2, nonLotUnitPricePaise: 2500, batches: [] }],
+    calculation: { lines: [{ lineId: "l1", quantity: 2, grossAmountPaise: 5000, gstRateBps: 1200 }] },
+    customer: null,
+    issueInput: {},
+  } as unknown as CounterQuote);
+  await billing.flush();
+  const restored = createPharmacyCatalogue("user", "branch", "billing_only");
+  await restored.load();
+  expect(restored.price("comb")?.grossPaise).toBe(5000);
+  expect(estimateDraft(restored, [{ lineId: "l1", product: nonLotProduct, packs: "1", loose: "2", discount: "0" }], "0", "branch"))
+    .toMatchObject({ totalPaise: 7500, lines: [{ grossPaise: 7500 }] });
+});

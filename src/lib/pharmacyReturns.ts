@@ -7,7 +7,8 @@ export interface ReturnLine {
   sourceBatchId: string;
   medicineId: string;
   description: string;
-  batchNumber: string;
+  batchNumber?: string;
+  nonLot?: true;
   soldQuantity: number;
   soldBilledQuantity?: number;
   soldFreeQuantity?: number;
@@ -19,7 +20,7 @@ export interface ReturnLine {
   remainingFreeQuantity?: number;
   scheme?: { mode?: string; label?: string; buyQuantity?: number; freeQuantity?: number; unit?: "base" | "pack" };
   unitSnapshot: { baseUnit: string };
-  expiryValue: string;
+  expiryValue?: string;
   eligibleForRestock?: boolean;
   stockStatus?: string;
 }
@@ -117,7 +118,7 @@ export async function submitUnlinkedExpiryReturn(payload: UnlinkedExpiryReturnPa
 }
 export interface ReturnDocument {
   id: string; locationId: string; invoiceId: string; invoiceNumber: string; createdAt: string; actorId: string; approvedBy: string; reason: string; reviewReference: string; disposition?: "quarantined" | "restocked" | "mixed";
-  lines: Array<{ description: string; batchNumber: string; quantity: number; billedQuantity?: number; freeQuantity?: number; condition: string; disposition?: "quarantined" | "restock"; payablePaise: number }>;
+  lines: Array<{ description: string; batchNumber?: string; nonLot?: true; quantity: number; billedQuantity?: number; freeQuantity?: number; condition: string; disposition?: "quarantined" | "restock"; payablePaise: number }>;
   creditNote: { id: string; returnId: string; locationId: string; invoiceId: string; sourceInvoiceNumber: string; sourceIssuedAt: string; creditNoteNumber: string; noteKind?: "gst_credit_note" | "commercial_credit_note"; issuedAt: string; currency: string; taxAdjustment: string; issuerSnapshot: PharmacyTaxDocument | WholesaleB2BTaxDocument; baseAmountPaise: number; cgstPaise: number; sgstPaise: number; utgstPaise?: number; igstPaise?: number; grossAmountPaise: number; roundOffPaise: number; payablePaise: number };
 }
 export async function readReturnDocument(returnId: string, locationId: string, signal?: AbortSignal) {
@@ -128,6 +129,6 @@ export async function readReturnDocument(returnId: string, locationId: string, s
   const igst = credit?.igstPaise ?? 0;
   if (!doc || doc.id !== returnId || doc.locationId !== locationId || !credit || credit.returnId !== returnId || credit.locationId !== locationId || credit.invoiceId !== doc.invoiceId || credit.sourceInvoiceNumber !== doc.invoiceNumber || credit.currency !== "INR" || !credit.creditNoteNumber || !issuer?.legalName || !issuer.address || !hasLicences || !credit.issuerSnapshot.recipient?.name || !Number.isFinite(new Date(credit.issuedAt).getTime()) || !Number.isFinite(new Date(credit.sourceIssuedAt).getTime()) ||
       [credit.baseAmountPaise, credit.cgstPaise, credit.sgstPaise, utgst, igst, credit.grossAmountPaise, credit.payablePaise].some(value => !Number.isSafeInteger(value) || value < 0) || !Number.isSafeInteger(credit.roundOffPaise) || credit.baseAmountPaise + credit.cgstPaise + credit.sgstPaise + utgst + igst !== credit.grossAmountPaise || credit.grossAmountPaise + credit.roundOffPaise !== credit.payablePaise ||
-      !Array.isArray(doc.lines) || !doc.lines.length || doc.lines.length > 100 || doc.lines.some(line => !line.description || !line.batchNumber || !Number.isSafeInteger(line.quantity) || line.quantity <= 0 || !Number.isSafeInteger(line.payablePaise) || line.payablePaise < 0) || doc.lines.reduce((sum, line) => sum + line.payablePaise, 0) !== credit.payablePaise) throw new Error("Saved return/credit document evidence is incomplete");
+      !Array.isArray(doc.lines) || !doc.lines.length || doc.lines.length > 100 || doc.lines.some(line => !line.description || (line.nonLot === true ? Boolean(line.batchNumber) : !line.batchNumber) || !Number.isSafeInteger(line.quantity) || line.quantity <= 0 || !Number.isSafeInteger(line.payablePaise) || line.payablePaise < 0) || doc.lines.reduce((sum, line) => sum + line.payablePaise, 0) !== credit.payablePaise) throw new Error("Saved return/credit document evidence is incomplete");
   return doc;
 }

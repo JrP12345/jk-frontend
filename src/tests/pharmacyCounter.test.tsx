@@ -5,7 +5,7 @@ import { PharmacyCounter } from "@/components/pharmacy/PharmacyCounter";
 import { ToastProvider } from "@/components/ui";
 import { useAuthStore } from "@/store/authStore";
 import { quoteCounter, issueCounter } from "@/lib/pharmacyCounter";
-import { referenceOwnerKey } from "@/lib/authScope";
+import { authScopeKey, referenceOwnerKey } from "@/lib/authScope";
 import * as catalogueModule from "@/lib/pharmacyCatalogue";
 import * as journalModule from "@/lib/pharmacyCommandJournal";
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn() }));
@@ -42,8 +42,11 @@ it("shows billing-only product blockers before adding an item to a bill", async 
     : get(url, config));
   const onEditProduct = vi.fn();
   render(<ToastProvider><PharmacyCounter locationId="branch" inventoryMode="billing_only" canCollect={false} canManageCatalog onEditProduct={onEditProduct} /></ToastProvider>);
-  expect(await screen.findByText("HSN, document unit and GST review")).toBeVisible();
-  expect(screen.getByText("Billing batch, expiry and MRP")).toBeVisible();
+  const options = await screen.findByRole("button", { name: "Product options for Ordinary product" });
+  expect(options).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(options);
+  expect(screen.getByText(/HSN, document unit and GST review/)).toBeVisible();
+  expect(screen.getByText(/Billing batch, expiry and MRP/)).toBeVisible();
   expect(screen.queryByRole("button", { name: "Add Ordinary product" })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Edit product details" }));
   expect(onEditProduct).toHaveBeenCalledWith(product.id);
@@ -105,7 +108,7 @@ it("keeps offline navigation hidden online and keeps all product filters availab
   mount(false);
   await waitFor(() => expect(screen.getByLabelText("Scan barcode or search products")).toBeEnabled());
   expect(screen.queryByRole("link", { name: "Offline preparation" })).not.toBeInTheDocument();
-  const filters = screen.getByRole("group", { name: "Filter product results by unit" });
+  const filters = screen.getByRole("group", { name: "Product filters and actions" });
   expect(within(filters).getAllByRole("button")).toHaveLength(1);
   expect(screen.queryByRole("button", { name: /Scroll filters/ })).not.toBeInTheDocument();
   expect(screen.queryByRole("dialog", { name: "Product filters" })).not.toBeInTheDocument();
@@ -116,9 +119,11 @@ it("preserves the cart while creating a custom product and refreshes search only
   const view = render(tree());
   await scan();
   change("Scan barcode or search products", "Custom cotton pack");
-  const create = screen.getByRole("button", { name: "Add custom product" });
-  await waitFor(() => expect(create).toBeEnabled());
-  fireEvent.click(create);
+  fireEvent.click(screen.getByRole("button", { name: "Product filters" }));
+  expect(screen.getAllByRole("menuitem", { name: "Add product", exact: true })).toHaveLength(1);
+  expect(screen.getByRole("menuitem", { name: "Refresh products" })).toBeEnabled();
+  fireEvent.click(screen.getByRole("menuitem", { name: "Find in shared catalogue" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Create local medicine instead" }));
   expect(onCreateLocal).toHaveBeenCalledExactlyOnceWith("Custom cotton pack");
   expect(screen.getByLabelText("Quantity Ordinary product")).toHaveValue(1);
   view.rerender(tree(true));
@@ -134,7 +139,8 @@ it("preserves the cart while creating a custom product and refreshes search only
 it("does not offer custom product creation without catalogue authority", async () => {
   render(<ToastProvider><PharmacyCounter locationId="branch" canCollect={false} onCreateLocal={vi.fn()} /></ToastProvider>);
   await waitFor(() => expect(screen.getByLabelText("Scan barcode or search products")).toBeEnabled());
-  expect(screen.queryByRole("button", { name: "Add custom product" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Product filters" }));
+  expect(screen.queryByRole("menuitem", { name: "Add product", exact: true })).not.toBeInTheDocument();
 });
 it("links shared discovery to the counter without issuing a bill or changing stock", async () => {
   const get = api.get.getMockImplementation()!, post = api.post.getMockImplementation()!;
@@ -143,7 +149,8 @@ it("links shared discovery to the counter without issuing a bill or changing sto
   api.post.mockImplementation(async (url, body, config) => url.endsWith("/adopt") ? response({ medicine: { ...product, id: branchId, price: 10 }, reused: true }) : post(url, body, config));
   useAuthStore.setState({ user: { ...useAuthStore.getState().user!, permissions: ["MANAGE_ORGANIZATION", "PHARMACY_MANAGE_CATALOG", "PHARMACY_SELL"] } });
   render(<ToastProvider><PharmacyCounter locationId="branch" canCollect={false} canManageCatalog /></ToastProvider>);
-  const discover = await screen.findByRole("button", { name: "Find in shared catalogue" });
+  fireEvent.click(await screen.findByRole("button", { name: "Product filters" }));
+  const discover = await screen.findByRole("menuitem", { name: "Find in shared catalogue" });
   await waitFor(() => expect(discover).toBeEnabled());
   fireEvent.click(discover);
   fireEvent.click(await screen.findByRole("button", { name: "Use branch product" }));
@@ -156,7 +163,9 @@ it("links shared discovery to the counter without issuing a bill or changing sto
 it("shows a sale hold instead of offering classification review or adding the product", async () => {
   const get = api.get.getMockImplementation()!;
   api.get.mockImplementation(async (url, config) => url.includes("/sales/products?") ? response({ items: [{ ...product, eligible: true, saleBlocked: true, saleBlockReason: "Reviewed exact-product hold" }], nextCursor: null }) : get(url, config));
-  mount(false); await screen.findByText(/Reviewed exact-product hold/);
+  mount(false);
+  fireEvent.click(await screen.findByRole("button", { name: "Product options for Ordinary product" }));
+  expect(screen.getByText(/Reviewed exact-product hold/)).toBeVisible();
   expect(screen.queryByRole("button", { name: "Add Ordinary product" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Review product Ordinary product" })).not.toBeInTheDocument();
   expect(screen.getByText("Sale hold")).toBeVisible();
@@ -684,7 +693,9 @@ it("shows a cashier why a blocked product needs administrator review without all
   const get = api.get.getMockImplementation()!;
   api.get.mockImplementation(async (url: string, config: unknown) => url.includes("/sales/products?") ? response({ items: [{ ...product, eligible: false }], nextCursor: null }) : get(url, config));
   mount(); await waitFor(() => expect(screen.getByLabelText("Scan barcode or search products")).toBeEnabled()); fireEvent.click(screen.getByRole("button", { name: "Search products" }));
-  await screen.findByText("Product review required"); expect(screen.getByText(/Ask your organization administrator/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Needs review", exact: true })).not.toBeInTheDocument();
+  fireEvent.click(await screen.findByRole("button", { name: "Product options for Ordinary product" }));
+  expect(screen.getByText(/Ask your organization administrator/)).toBeVisible();
   expect(screen.queryByRole("button", { name: /Review product/ })).not.toBeInTheDocument(); expect(api.put).not.toHaveBeenCalled();
 });
 it("explains an empty branch after initial loading and an unmatched name after searching", async () => {
@@ -707,7 +718,8 @@ it("takes a blocked scan through both reviews, refreshes eligibility from the se
     return response(raw);
   });
   mount(false, "branch", true); await waitFor(() => expect(screen.getByLabelText("Scan barcode or search products")).toBeEnabled()); change("Scan barcode or search products", "000123"); fireEvent.submit(screen.getByLabelText("Scan barcode or search products").closest("form")!);
-  fireEvent.click(await screen.findByRole("button", { name: "Review product Ordinary product" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Product options for Ordinary product" }));
+  fireEvent.click(screen.getByRole("button", { name: "Review product Ordinary product" }));
   await screen.findByRole("dialog", { name: "Review product" }); await screen.findByLabelText("Sale review reference *");
   change("Sale review reference *", "Synthetic sale review"); fireEvent.click(screen.getByLabelText("I confirm the sale classification and review reference")); fireEvent.click(screen.getByRole("button", { name: "Save sale review" }));
   await screen.findByText("Sale classification review saved."); change("Document unit code *", "NOS"); fireEvent.click(screen.getByRole("combobox", { name: "Tax treatment *" })); fireEvent.click(screen.getByRole("option", { name: "Nil rated", exact: true })); change("Tax review reference *", "Synthetic tax review");
@@ -803,7 +815,8 @@ it("keeps checkout and product rows stable during a slow atomic Save, then prepa
   expect(screen.getByRole("button", { name: "Save counter bill" })).toBe(saveButton);
   expect(saveButton).toBeDisabled();
   expect(screen.getByRole("status", { name: "Bill save status" })).toHaveTextContent("Saving");
-  expect(screen.getByRole("status", { name: "Save progress" })).toHaveTextContent("Saving bill and payment together");
+  expect(saveButton).toHaveTextContent("Saving...");
+  expect(screen.queryByRole("status", { name: "Save progress" })).not.toBeInTheDocument();
   expect(screen.queryByText(`Bill ${bill.invoiceNumber} saved`)).not.toBeInTheDocument();
   expect(api.get.mock.calls.filter(([url]) => url === "/pharmacy/sales/overview")).toHaveLength(overviewReads);
   fireEvent.keyDown(window, { key: "F10" });
@@ -1162,4 +1175,170 @@ it("unlocks a pending deadlock when recovery confirms 404 and saves a discounted
   await screen.findByRole("button", { name: "View last saved bill" });
   const savedCall = api.post.mock.calls.filter(([url]) => url === "/pharmacy/sales").at(-1)?.[1];
   expect(savedCall).toMatchObject({ confirmationMode: "current_total", invoiceDiscountPaise: 500, expectedTotalPaise: 1500 });
+});
+
+it("retains billing-only setup blockers in cache, surfaces specific blocker text, and opens setup inspection from the row", async () => {
+  const location = "branch-billing-blocker";
+  const blocked = { ...product, barcodes: ["000123"], counterSetupBlockers: ["billing_supply" as const] };
+  const get = api.get.getMockImplementation()!;
+  api.get.mockImplementation((url, config) => url.includes("/sales/products?")
+    ? response({ items: [blocked], nextCursor: null })
+    : get(url, config));
+  const first = render(<ToastProvider><PharmacyCounter locationId={location} inventoryMode="billing_only" canCollect={false} canManageCatalog /></ToastProvider>);
+  const inspect = await screen.findByRole("button", { name: "Inspect setup for Ordinary product" });
+  expect(inspect).toHaveTextContent("Add batch & MRP");
+  expect(screen.queryByRole("button", { name: "Add Ordinary product" })).not.toBeInTheDocument();
+  fireEvent.click(inspect);
+  expect(screen.getByRole("dialog", { name: "Product options for Ordinary product" })).toHaveTextContent("Billing batch, expiry and MRP");
+  first.unmount();
+
+  const scope = authScopeKey(useAuthStore.getState().user);
+  const cache = catalogueModule.createPharmacyCatalogue(scope, location, "billing_only");
+  await cache.load();
+  cache.remember([blocked], "000123", true, null);
+  await cache.flush();
+
+  render(<ToastProvider><PharmacyCounter locationId={location} inventoryMode="billing_only" canCollect={false} canManageCatalog /></ToastProvider>);
+  await waitFor(() => expect(screen.getByLabelText("Scan barcode or search products")).toBeEnabled());
+  change("Scan barcode or search products", "000123");
+  fireEvent.submit(screen.getByLabelText("Scan barcode or search products").closest("form")!);
+  expect(await screen.findByText(/Billing batch, expiry and MRP/)).toBeVisible();
+  expect(screen.queryByLabelText("Quantity Ordinary product")).not.toBeInTheDocument();
+});
+
+it("revalidates cached products when opening the counter online after catalogue updates", async () => {
+  const location = "branch-reval";
+  const scope = authScopeKey(useAuthStore.getState().user);
+  const cache = catalogueModule.createPharmacyCatalogue(scope, location, "billing_only");
+  await cache.load();
+  cache.remember([{ ...product, eligible: false, saleBlocked: true, saleBlockReason: "Stale hold" }], "", false, null);
+  await cache.flush();
+
+  const get = api.get.getMockImplementation()!;
+  api.get.mockImplementation((url, config) => url.includes("/sales/products?")
+    ? response({ items: [{ ...product, counterSetupBlockers: [] }], nextCursor: null })
+    : get(url, config));
+  render(<ToastProvider><PharmacyCounter locationId={location} inventoryMode="billing_only" canCollect={false} /></ToastProvider>);
+  expect(await screen.findByRole("button", { name: "Add Ordinary product" })).toBeEnabled();
+});
+
+it("revalidates an exact barcode query with barcode lookup after editing details from counter", async () => {
+  const blocked = { ...product, barcodes: ["000123"], counterSetupBlockers: ["billing_supply" as const] };
+  const ready = { ...product, barcodes: ["000123"], counterSetupBlockers: [] };
+  let resolvedReady = false;
+  const get = api.get.getMockImplementation()!;
+  api.get.mockImplementation((url, config) => {
+    if (url.includes("/sales/products?")) {
+      if (url.includes("search=000123")) return response({ items: [], nextCursor: null });
+      if (url.includes("barcode=000123")) return response({ items: [resolvedReady ? ready : blocked], nextCursor: null });
+      return response({ items: [blocked], nextCursor: null });
+    }
+    return get(url, config);
+  });
+  const tree = (revision: number) => <ToastProvider><PharmacyCounter locationId="branch-barcode-reval" inventoryMode="billing_only" canCollect={false} canManageCatalog catalogueRevision={revision} /></ToastProvider>;
+  const view = render(tree(0));
+  await waitFor(() => expect(screen.getByLabelText("Scan barcode or search products")).toBeEnabled());
+  change("Scan barcode or search products", "000123");
+  fireEvent.submit(screen.getByLabelText("Scan barcode or search products").closest("form")!);
+  expect(await screen.findByRole("button", { name: "Inspect setup for Ordinary product" })).toHaveTextContent("Add batch & MRP");
+
+  resolvedReady = true;
+  view.rerender(tree(1));
+  expect(await screen.findByRole("button", { name: "Add Ordinary product" })).toBeEnabled();
+});
+
+it("auto-opens Billing-only supply setup in one click and auto-adds the product to the cart after saving", async () => {
+  const blocked = { ...product, retailPricePaise: 1000, counterSetupBlockers: ["billing_supply" as const] };
+  const ready = { ...product, retailPricePaise: 1000, counterSetupBlockers: [] };
+  let isReady = false;
+  const get = api.get.getMockImplementation()!;
+  api.get.mockImplementation((url, config) => url.includes("/sales/products?")
+    ? response({ items: [isReady ? ready : blocked], nextCursor: null })
+    : get(url, config));
+  const onEditProduct = vi.fn();
+  const tree = (open: boolean, rev: number) => (
+    <ToastProvider>
+      <PharmacyCounter locationId="branch-auto-add" inventoryMode="billing_only" canCollect={false} canManageCatalog
+        onEditProduct={onEditProduct} catalogueEditorOpen={open} catalogueRevision={rev} />
+    </ToastProvider>
+  );
+  const view = render(tree(false, 0));
+  const inspect = await screen.findByRole("button", { name: "Inspect setup for Ordinary product" });
+  fireEvent.click(inspect);
+  expect(onEditProduct).toHaveBeenCalledExactlyOnceWith(product.id);
+  expect(screen.queryByRole("dialog", { name: "Product options for Ordinary product" })).not.toBeInTheDocument();
+
+  isReady = true;
+  view.rerender(tree(true, 0));
+  view.rerender(tree(false, 1));
+  expect(await screen.findByLabelText("Quantity Ordinary product")).toHaveValue(1);
+});
+
+it("clears pending counter auto-add if the supply editor closes without saving", async () => {
+  const blocked = { ...product, counterSetupBlockers: ["billing_supply" as const] };
+  const ready = { ...product, counterSetupBlockers: [] };
+  let isReady = false;
+  const get = api.get.getMockImplementation()!;
+  api.get.mockImplementation((url, config) => url.includes("/sales/products?")
+    ? response({ items: [isReady ? ready : blocked], nextCursor: null })
+    : get(url, config));
+  const onEditProduct = vi.fn();
+  const tree = (open: boolean, rev: number) => (
+    <ToastProvider>
+      <PharmacyCounter locationId="branch-cancel-auto" inventoryMode="billing_only" canCollect={false} canManageCatalog
+        onEditProduct={onEditProduct} catalogueEditorOpen={open} catalogueRevision={rev} />
+    </ToastProvider>
+  );
+  const view = render(tree(false, 0));
+  fireEvent.click(await screen.findByRole("button", { name: "Inspect setup for Ordinary product" }));
+  expect(onEditProduct).toHaveBeenCalledOnce();
+  view.rerender(tree(true, 0));
+  view.rerender(tree(false, 0));
+
+  isReady = true;
+  view.rerender(tree(false, 1));
+  await screen.findByRole("button", { name: "Add Ordinary product" });
+  expect(screen.queryByLabelText("Quantity Ordinary product")).not.toBeInTheDocument();
+});
+
+it("auto-opens on Enter for billing-supply blockers, fetches via medicineIds across pages, and clears when opening fails", async () => {
+  const blocked = { ...product, retailPricePaise: 1000, counterSetupBlockers: ["billing_supply" as const] };
+  const ready = { ...product, retailPricePaise: 1000, counterSetupBlockers: [] };
+  const unrelated = { ...product, id: "other", name: "First page item", counterSetupBlockers: [] };
+  let searchReturnsPage1Only = false;
+  const get = api.get.getMockImplementation()!;
+  api.get.mockImplementation((url, config) => {
+    if (url.includes("/sales/products?") && url.includes(`medicineIds=${product.id}`)) return response({ items: [ready], nextCursor: null });
+    if (url.includes("/sales/products?") && url.includes("search=Ordinary")) return response({ items: [searchReturnsPage1Only ? unrelated : blocked], nextCursor: null });
+    if (url.includes("/sales/products?")) return response({ items: [unrelated], nextCursor: null });
+    return get(url, config);
+  });
+
+  const onEditProduct = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  const tree = (open: boolean, rev: number) => (
+    <ToastProvider>
+      <PharmacyCounter locationId="branch-enter-page2" inventoryMode="billing_only" canCollect={false} canManageCatalog
+        onEditProduct={onEditProduct} catalogueEditorOpen={open} catalogueRevision={rev} />
+    </ToastProvider>
+  );
+  const view = render(tree(false, 0));
+  await waitFor(() => expect(screen.getByLabelText("Scan barcode or search products")).toBeEnabled());
+  change("Scan barcode or search products", "Ordinary");
+  fireEvent.click(screen.getByRole("button", { name: "Search products" }));
+  await screen.findByRole("button", { name: "Inspect setup for Ordinary product" });
+
+  // Failed open (returns false) clears pendingAutoAdd so a later unrelated revision does not add.
+  fireEvent.submit(screen.getByLabelText("Scan barcode or search products").closest("form")!);
+  await waitFor(() => expect(onEditProduct).toHaveBeenCalledTimes(1));
+  view.rerender(tree(false, 1));
+  await screen.findByRole("button", { name: "Inspect setup for Ordinary product" });
+  expect(screen.queryByLabelText("Quantity Ordinary product")).not.toBeInTheDocument();
+
+  // Re-open via Enter succeeds and revalidates directly via medicineIds even when search query misses it.
+  fireEvent.submit(screen.getByLabelText("Scan barcode or search products").closest("form")!);
+  await waitFor(() => expect(onEditProduct).toHaveBeenCalledTimes(2));
+  searchReturnsPage1Only = true;
+  view.rerender(tree(true, 1));
+  view.rerender(tree(false, 2));
+  expect(await screen.findByLabelText("Quantity Ordinary product")).toHaveValue(1);
 });

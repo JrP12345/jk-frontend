@@ -89,3 +89,53 @@ it("requires the document unit and treatment and skips products without recorded
   expect(api.put).toHaveBeenCalledExactlyOnceWith(`/pharmacy/medicines/${cotton.id}/tax-classification`,
     { expectedRevision: 0, hsnCode: "3005", unitCode: "NOS", gstRate: 5, treatment: "taxable", reviewReference: "Supplier tax record" });
 });
+
+it("retains the review reference and reflects updated medicines when continuing with Review another", async () => {
+  Element.prototype.scrollIntoView = vi.fn();
+  const tablet: Medicine = { ...product("e", "Tablets", "general"), hsnCode: "3004", gstRate: 5, unitDefinition: { version: 1, baseUnit: "tablet", packUnit: "strip", unitsPerPack: 10 } };
+  const capsule: Medicine = { ...product("f", "Capsules", "general"), hsnCode: "3004", gstRate: 5, unitDefinition: { version: 1, baseUnit: "capsule", packUnit: "strip", unitsPerPack: 10 } };
+  const noop = () => {};
+  const ui = (rows: Medicine[]) => (
+    <PharmacyInventory medicines={rows} billingOnly search="" filter="all" reading={false}
+      loaded error={null} total={rows.length} page={1} pages={1} busy={false} actionable
+      onSearch={noop} onFilter={noop} onPage={noop} onRetry={noop} actionsFor={() => []} importDisabled={false}
+      bulkReview={{ locationId, onReviewed }} />
+  );
+  const view = render(ui([tablet, capsule]));
+  fireEvent.click(screen.getByRole("button", { name: "Bulk product review" }));
+  const dialog = within(screen.getByRole("dialog", { name: "Bulk product review" }));
+
+  fireEvent.click(dialog.getByRole("combobox", { name: "Review type" }));
+  fireEvent.click(screen.getByRole("option", { name: "Tax classification" }));
+  fireEvent.change(dialog.getByLabelText("Review reference"), { target: { value: "TITHAL-TAX-01" } });
+  fireEvent.click(dialog.getByRole("combobox", { name: "Selling unit for this review" }));
+  fireEvent.click(screen.getByRole("option", { name: "tablet" }));
+  fireEvent.change(dialog.getByLabelText("Document unit code"), { target: { value: "TAB" } });
+  fireEvent.click(dialog.getByRole("combobox", { name: "Tax treatment" }));
+  fireEvent.click(screen.getByRole("option", { name: "Taxable" }));
+  fireEvent.click(dialog.getByRole("button", { name: "Select eligible" }));
+  fireEvent.click(dialog.getByRole("checkbox", { name: /I reviewed the selected values/ }));
+  vi.mocked(api.put).mockResolvedValueOnce({ data: { data: {
+    id: tablet.id, taxRevision: 1, hsnCode: "3004", gstRate: 5,
+    taxClassification: { hsnCode: "3004", unitCode: "TAB", gstRate: 5, treatment: "taxable", reviewReference: "TITHAL-TAX-01", confirmedBy: "owner", confirmedAt: "2026-12-06T12:00:00Z" },
+  } } });
+  fireEvent.click(dialog.getByRole("button", { name: "Save review" }));
+  expect(await dialog.findByText("1 review saved out of 1 selected.")).toBeVisible();
+
+  view.rerender(ui([
+    { ...tablet, taxRevision: 1, taxClassification: { hsnCode: "3004", unitCode: "TAB", gstRate: 5, treatment: "taxable", reviewReference: "TITHAL-TAX-01", confirmedBy: "owner", confirmedAt: "2026-12-06T12:00:00Z" } } as Medicine,
+    capsule,
+  ]));
+  expect(dialog.getByText("1 review saved out of 1 selected.")).toBeVisible();
+
+  fireEvent.click(dialog.getByRole("button", { name: "Review another" }));
+  expect(dialog.getByLabelText("Review reference")).toHaveValue("TITHAL-TAX-01");
+  expect(dialog.getByLabelText("Document unit code")).toHaveValue("");
+  expect(dialog.getByRole("combobox", { name: "Selling unit for this review" })).toHaveTextContent("Choose a selling unit");
+  fireEvent.click(dialog.getByRole("combobox", { name: "Selling unit for this review" }));
+  fireEvent.click(screen.getByRole("option", { name: "capsule" }));
+  fireEvent.click(dialog.getByRole("combobox", { name: "Tax treatment" }));
+  fireEvent.click(screen.getByRole("option", { name: "Taxable" }));
+  expect(dialog.getAllByText("Already reviewed").length).toBeGreaterThan(0);
+  expect(dialog.getByRole("button", { name: "Select eligible" })).toBeEnabled();
+});

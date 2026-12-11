@@ -1,6 +1,17 @@
 import { validatePharmacyUnits } from "./pharmacyUnits";
 import type { CounterIntent, CounterProduct, CounterQuote } from "./pharmacyCounter";
+import type { CounterSetupBlocker } from "./pharmacyCounterReadiness";
 import { createPharmacyLocalClient } from "./pharmacyDrafts";
+
+const validSetupBlockers: ReadonlySet<string> = new Set<CounterSetupBlocker>([
+  "sale_hold",
+  "units",
+  "restricted",
+  "sale_review",
+  "tax_review",
+  "billing_supply",
+  "price_mrp",
+]);
 
 export type PriceSnapshot = { observedAt: number; unitVersion: number; quantity: number; grossPaise: number; gstRateBps?: number; batches: CounterQuote["lines"][number]["batches"] };
 type CachedProduct = { product: CounterProduct; observedAt: number; uses?: number; price?: PriceSnapshot };
@@ -35,8 +46,12 @@ export function cleanCatalogueProduct(p: CounterProduct): CounterProduct {
         ...(typeof p.packBarcodes.outerPackBarcode === "string" ? { outerPackBarcode: p.packBarcodes.outerPackBarcode.slice(0, 64) } : {}),
       }
     : undefined;
+  const blockers = Array.isArray(p.counterSetupBlockers)
+    ? p.counterSetupBlockers.filter((blocker): blocker is CounterSetupBlocker => typeof blocker === "string" && validSetupBlockers.has(blocker))
+    : undefined;
   return { id: p.id, name: p.name, genericName: p.genericName, stockQuantity: p.stockQuantity, eligible: p.eligible && p.saleBlocked !== true,
     ...(p.saleBlocked === true ? { saleBlocked: true, saleBlockReason: typeof p.saleBlockReason === "string" ? p.saleBlockReason.slice(0, 500) : "Sale hold" } : {}),
+    ...(blockers ? { counterSetupBlockers: blockers } : {}),
     ...(typeof p.composition === "string" ? { composition: p.composition } : {}),
     ...(typeof p.strength === "string" ? { strength: p.strength } : {}),
     ...(typeof p.manufacturer === "string" ? { manufacturer: p.manufacturer } : {}),
@@ -117,7 +132,11 @@ export function createPharmacyCatalogue(scope: string, locationId: string, inven
       for (const line of quote.lines) {
         const row = rows.get(line.medicineId), total = quote.calculation.lines.find(l => l.lineId === line.lineId);
         if (!row || !total || !row.product.unitDefinition || line.batches.length > 100) continue;
-        const gross = line.batches.reduce((sum, lot) => sum + lot.quantity * lot.sellingPricePaise, 0);
+        const gross = line.batches.length
+          ? line.batches.reduce((sum, lot) => sum + lot.quantity * lot.sellingPricePaise, 0)
+          : safe(line.nonLotUnitPricePaise)
+            ? line.nonLotUnitPricePaise * line.quantity
+            : total.grossAmountPaise;
         // Keep only anonymous stock/price evidence; never cache quote hashes, customer details or issue assertions.
         row.price = { observedAt: Date.now(), unitVersion: row.product.unitDefinition.version, quantity: line.quantity, grossPaise: gross, ...(safe(total.gstRateBps) ? { gstRateBps: total.gstRateBps } : {}), batches: line.batches };
       }

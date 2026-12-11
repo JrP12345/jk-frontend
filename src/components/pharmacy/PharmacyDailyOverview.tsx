@@ -3,15 +3,12 @@
 import { useEffect, useState, type ReactNode } from "react";
 import {
   ArrowUpRight,
-  Banknote,
   Building2,
   Clock,
-  CreditCard,
   Info,
   Package,
   RotateCcw,
   RotateCw,
-  Smartphone,
   TrendingUp,
   Users,
   Wallet,
@@ -37,6 +34,7 @@ interface Props {
   onReport: (kind: PharmacyReportKind, date: string) => void;
   onStock: () => void;
   onDrawer: () => void;
+  onSales?: (date: string) => void;
   canViewStock: boolean;
   canViewDrawer: boolean;
 }
@@ -199,7 +197,7 @@ export function PharmacyDailyOverview(props: Props) {
   return <DailySession key={`${scope}:${props.locationId}`} {...props} />;
 }
 
-function DailySession({ locationId, onReport, onStock, onDrawer, canViewStock, canViewDrawer }: Props) {
+function DailySession({ locationId, onReport, onStock, onDrawer, onSales, canViewStock, canViewDrawer }: Props) {
   const [data, setData] = useState<PharmacyDailyOverviewData | null>(null);
   const [date, setDate] = useState("");
   const [applied, setApplied] = useState("");
@@ -267,7 +265,11 @@ function DailySession({ locationId, onReport, onStock, onDrawer, canViewStock, c
 
   const s = data?.sections;
   const showOverviewContent = Boolean(data) || busy;
-  const collectionsReady = s?.collections.state === "ready" && s.collections.values?.totalPaise !== null;
+  const grossSales = s?.sales.values?.grossSalesPaise;
+  const returnCredits = s?.returns.values?.creditsPaise;
+  const salesAfterCredits = typeof grossSales === "number" && typeof returnCredits === "number"
+    ? money((grossSales - returnCredits) / 100)
+    : "Unavailable";
 
   return (
     <section className="min-w-0 space-y-3" aria-label="Pharmacy daily overview" aria-busy={busy}>
@@ -275,9 +277,6 @@ function DailySession({ locationId, onReport, onStock, onDrawer, canViewStock, c
         <header className="flex items-center justify-between gap-3 border-b border-border/70 px-3 py-3 md:px-4">
           <div className="min-w-0">
             <h2 className="text-sm font-semibold text-text md:text-base">Daily overview</h2>
-            <p className="mt-0.5 hidden text-xs text-text-secondary sm:block">
-              Sales, money received and credit answer different questions.
-            </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <Button
@@ -413,17 +412,6 @@ function DailySession({ locationId, onReport, onStock, onDrawer, canViewStock, c
         {showOverviewContent && (
           <>
             <div className="space-y-3 p-3 md:p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-xs font-semibold tracking-wide text-text-secondary uppercase">Today&apos;s branch pulse</h3>
-                {data && collectionsReady && (
-                  <Badge variant="neutral" size="sm">
-                    <span className="tabular-nums">
-                      Total collected {money(s.collections.values!.totalPaise! / 100)} · {s.collections.values!.receipts ?? 0} receipts
-                    </span>
-                  </Badge>
-                )}
-              </div>
-
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-3 lg:grid-cols-3">
                 <MetricCard
                   sectionKey="sales"
@@ -434,7 +422,13 @@ function DailySession({ locationId, onReport, onStock, onDrawer, canViewStock, c
                   value={amount(s?.sales, "grossSalesPaise")}
                   icon={<TrendingUp size={15} />}
                   tone="accent"
-                  subtitle={`${count(s?.sales, "bills")} bills · Includes GST.`}
+                  subtitle={`${count(s?.sales, "bills")} bills issued, including applicable tax.`}
+                  rows={[
+                    { label: "Sales after return credits", value: salesAfterCredits },
+                    { label: "Still due on these bills", value: amount(s?.sales, "currentDuePaise") },
+                  ]}
+                  action={onSales && data ? <Button size="xs" variant="outline" onClick={() => onSales(data.date)}
+                    iconRight={<ArrowUpRight size={13} aria-hidden="true" />}>View bills</Button> : undefined}
                   onReport={onReport}
                 />
                 <MetricCard
@@ -442,71 +436,28 @@ function DailySession({ locationId, onReport, onStock, onDrawer, canViewStock, c
                   section={s?.collections}
                   data={data}
                   busy={busy}
-                  title="Cash collected"
-                  value={amount(s?.collections, "cashPaise")}
-                  icon={<Banknote size={15} />}
+                  title="Total collected"
+                  value={amount(s?.collections, "totalPaise")}
+                  icon={<Wallet size={15} />}
                   tone="success"
-                  subtitle="After change; includes older dues."
+                  subtitle={`${count(s?.collections, "receipts")} confirmed receipts, including payments on older bills.`}
+                  rows={[
+                    { label: "Cash", value: amount(s?.collections, "cashPaise") },
+                    { label: "UPI", value: amount(s?.collections, "upiPaise") },
+                    { label: "Card", value: amount(s?.collections, "cardPaise") },
+                  ]}
                   onReport={onReport}
                 />
                 <MetricCard
-                  sectionKey="collections"
-                  section={s?.collections}
+                  sectionKey="returns"
+                  section={s?.returns}
                   data={data}
                   busy={busy}
-                  title="UPI collected"
-                  value={amount(s?.collections, "upiPaise")}
-                  icon={<Smartphone size={15} />}
-                  tone="accent"
-                  subtitle="Confirmed UPI receipts; includes older dues."
-                  onReport={onReport}
-                />
-                <MetricCard
-                  sectionKey="newCredit"
-                  section={s?.newCredit}
-                  data={data}
-                  busy={busy}
-                  title="Customer credit created"
-                  value={amount(s?.newCredit, "amountPaise")}
-                  icon={<Users size={15} />}
+                  title="Return credits issued"
+                  value={amount(s?.returns, "creditsPaise")}
+                  icon={<RotateCcw size={15} />}
                   tone="warning"
-                  subtitle="Captured at issue, before later collections."
-                  onReport={onReport}
-                />
-                <MetricCard
-                  sectionKey="margin"
-                  section={s?.margin}
-                  data={data}
-                  busy={busy}
-                  title="Gross contribution"
-                  value={amount(s?.margin, "contributionPaise")}
-                  icon={<TrendingUp size={15} />}
-                  tone="success"
-                  subtitle="From this day's bills. Excludes overheads; not net profit."
-                  onReport={onReport}
-                />
-                <MetricCard
-                  sectionKey="stock"
-                  section={s?.stock}
-                  data={data}
-                  busy={busy}
-                  title="Low physical stock"
-                  value={count(s?.stock, "lowPhysicalProducts")}
-                  icon={<Package size={15} />}
-                  tone={Number(s?.stock.values?.lowPhysicalProducts) > 0 ? "warning" : "neutral"}
-                  subtitle="Review expiry, holds and saleable availability."
-                  action={
-                    canViewStock ? (
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        onClick={onStock}
-                        iconRight={<ArrowUpRight size={13} aria-hidden="true" />}
-                      >
-                        Review stock &amp; expiry
-                      </Button>
-                    ) : undefined
-                  }
+                  subtitle={`${count(s?.returns, "credits")} credits issued, including returns of older bills.`}
                   onReport={onReport}
                 />
               </div>
@@ -515,42 +466,61 @@ function DailySession({ locationId, onReport, onStock, onDrawer, canViewStock, c
             <div className="border-t border-border/70">
               <details className="group">
                 <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 bg-surface-alt/40 px-3 py-3 text-xs font-semibold text-text transition-colors select-none hover:bg-surface-hover md:px-4 md:text-sm [&::-webkit-details-marker]:hidden">
-                  <span className="min-w-0">Dues, card payments, returns and expiry</span>
-                  <span className="flex shrink-0 items-center gap-2">
-                    <Badge variant="neutral" size="sm">
-                      6 sections
-                    </Badge>
-                    <ChevronDown
-                      size={16}
-                      className="shrink-0 text-text-secondary transition-transform duration-150 group-open:rotate-180"
-                      aria-hidden="true"
-                    />
-                  </span>
+                  <span className="min-w-0">Dues, margin and stock</span>
+                  <ChevronDown
+                    size={16}
+                    className="shrink-0 text-text-secondary transition-transform duration-150 group-open:rotate-180"
+                    aria-hidden="true"
+                  />
                 </summary>
                 <div className="space-y-4 border-t border-border/60 p-3 md:p-4">
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-3 lg:grid-cols-3">
                     <MetricCard
-                      sectionKey="collections"
-                      section={s?.collections}
+                      sectionKey="newCredit"
+                      section={s?.newCredit}
                       data={data}
                       busy={busy}
-                      title="Card collected"
-                      value={amount(s?.collections, "cardPaise")}
-                      icon={<CreditCard size={15} />}
-                      tone="accent"
-                      subtitle="Confirmed card receipts; includes older dues."
+                      title="Customer credit created"
+                      value={amount(s?.newCredit, "amountPaise")}
+                      icon={<Users size={15} />}
+                      tone="warning"
+                      subtitle="Captured at issue, before later collections."
                       onReport={onReport}
                     />
                     <MetricCard
-                      sectionKey="returns"
-                      section={s?.returns}
+                      sectionKey="margin"
+                      section={s?.margin}
                       data={data}
                       busy={busy}
-                      title="Return credits issued"
-                      value={amount(s?.returns, "creditsPaise")}
-                      icon={<RotateCcw size={15} />}
-                      tone="warning"
-                      subtitle="Includes credits for older bills; not cash paid out."
+                      title="Gross contribution"
+                      value={amount(s?.margin, "contributionPaise")}
+                      icon={<TrendingUp size={15} />}
+                      tone="success"
+                      subtitle="From this day's bills. Excludes overheads; not net profit."
+                      onReport={onReport}
+                    />
+                    <MetricCard
+                      sectionKey="stock"
+                      section={s?.stock}
+                      data={data}
+                      busy={busy}
+                      title="Low physical stock"
+                      value={count(s?.stock, "lowPhysicalProducts")}
+                      icon={<Package size={15} />}
+                      tone={Number(s?.stock.values?.lowPhysicalProducts) > 0 ? "warning" : "neutral"}
+                      subtitle="Review expiry, holds and saleable availability."
+                      action={
+                        canViewStock ? (
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            onClick={onStock}
+                            iconRight={<ArrowUpRight size={13} aria-hidden="true" />}
+                          >
+                            Review stock &amp; expiry
+                          </Button>
+                        ) : undefined
+                      }
                       onReport={onReport}
                     />
                     <MetricCard

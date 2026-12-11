@@ -59,6 +59,13 @@ it("does not expose branch settings without location permission", () => {
   expect(api.get).not.toHaveBeenCalled();
   expect(screen.queryByText("Pharmacy setup")).not.toBeInTheDocument();
 });
+it("opens the branch's sales workspace after its first bill is recorded", async () => {
+  vi.mocked(api.get).mockImplementation(async path => response(String(path).includes("/readiness") ? { ...readiness, step: "complete" } : [branch]));
+  const open = vi.fn();
+  render(<OrganizationPharmacySetup organization={org} onNavigate={vi.fn()} onOpenWorkspace={open} />);
+  fireEvent.click(await screen.findByRole("button", { name: "View sales & collections" }));
+  expect(open).toHaveBeenCalledWith("sales", branch.id);
+});
 it("keeps authenticator setup optional and outside pharmacy readiness checks", async () => {
   render(<OrganizationPharmacySetup organization={{ ...org, primaryAdmin: { name: "Owner", twoFactorEnabled: false, isActive: true } }} onNavigate={vi.fn()} />);
   await screen.findByRole("button", { name: "Enable retail counter" });

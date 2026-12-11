@@ -28,13 +28,13 @@ describe("values-only Excel to existing reviewed CSV", () => {
     expect(await readPharmacyImportFile(source())).toBe('"barcode","price"\r\n"000123","12.50"');
   });
   it("rejects formulas, merged cells and external relationships", async () => {
-    await expect(readPharmacyImportFile(source('<row r="1"><c r="A1"><f>1+1</f><v>2</v></c></row><row r="2"/>'))).rejects.toThrow(/Formula/);
+    await expect(readPharmacyImportFile(source('<row r="1"><c r="A1"><f>1+1</f><v>2</v></c></row><row r="2"/>'))).rejects.toThrow(/Formula in cell A1/);
     await expect(readPharmacyImportFile(source(undefined, { "xl/worksheets/_rels/sheet1.xml.rels": '<Relationships><Relationship TargetMode="External" Target="https://example.test" /></Relationships>' }))).rejects.toThrow(/external links/);
     await expect(readPharmacyImportFile(source(undefined, { "xl/workbook.xml": '<!DOCTYPE x [<!ENTITY evil "test">]><workbook/>' }))).rejects.toThrow(/declarations/);
   });
   it("rejects ambiguous worksheets, formatted numeric identifiers and oversized decompression", async () => {
     await expect(readPharmacyImportFile(source(undefined, { "xl/workbook.xml": '<workbook><sheets><sheet/><sheet/></sheets></workbook>' }))).rejects.toThrow(/one visible worksheet/);
-    await expect(readPharmacyImportFile(source('<row r="1"><c r="A1" t="inlineStr"><is><t>barcode</t></is></c></row><row r="2"><c r="A2" s="1"><v>123</v></c></row>', { "xl/styles.xml": '<styleSheet><cellXfs><xf numFmtId="0"/><xf numFmtId="164"/></cellXfs></styleSheet>' }))).rejects.toThrow(/as Text/);
+    await expect(readPharmacyImportFile(source('<row r="1"><c r="A1" t="inlineStr"><is><t>barcode</t></is></c></row><row r="2"><c r="A2" s="1"><v>123</v></c></row>', { "xl/styles.xml": '<styleSheet><cellXfs><xf numFmtId="0"/><xf numFmtId="164"/></cellXfs></styleSheet>' }))).rejects.toThrow(/Cell A2 uses an unsupported number format/);
     await expect(readPharmacyImportFile(source(undefined, { "xl/irrelevant.xml": "x".repeat(2_000_001) }))).rejects.toThrow(/too large/);
   });
   it("rejects unsupported older binary workbooks and unsafe row/column/cell bounds", async () => {

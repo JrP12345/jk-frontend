@@ -209,7 +209,7 @@ try {
     assert.equal(await page.evaluate(bill => window.pharmacyAcceptance.canPrintPharmacyInvoice(bill), bill), true);
     await page.evaluate(({ bill, thermal }) => window.pharmacyAcceptance.renderInvoice(bill, thermal), { bill, thermal: paper !== 'A4' });
     await page.getByRole('article', { name: 'Issued pharmacy document' }).waitFor();
-    await page.waitForFunction(count => document.querySelectorAll('tbody tr').length === count * 2, bill.items.length);
+    await page.waitForFunction(count => document.querySelectorAll('table[aria-label="Billed medicines and tax"] > tbody').length === count, bill.items.length);
     const captured = await page.evaluate(async paper => {
       let calls = 0, content = '';
       const observer = new MutationObserver(() => {

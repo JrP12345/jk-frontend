@@ -73,7 +73,7 @@ export function PharmacyBulkProductReview({ medicines, locationId, onClose, onRe
   const [scope] = useState(() => authScopeKey(user));
   const alive = useRef(false);
   const lock = useRef(false);
-  const [rows] = useState(() => reviewRows(medicines, locationId));
+  const rows = reviewRows(medicines, locationId);
   const [kind, setKind] = useState<ReviewKind>("sale");
   const [unit, setUnit] = useState("");
   const [unitCode, setUnitCode] = useState("");
@@ -82,6 +82,7 @@ export function PharmacyBulkProductReview({ medicines, locationId, onClose, onRe
   const [selected, setSelected] = useState<string[]>([]);
   const [confirmed, setConfirmed] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [submittedCount, setSubmittedCount] = useState(0);
   const [results, setResults] = useState<Record<string, Result>>({});
   const [stopped, setStopped] = useState(false);
   const canReview = authScopeKey(user) === scope && hasAnyPermission(user, "MANAGE_ORGANIZATION");
@@ -96,9 +97,20 @@ export function PharmacyBulkProductReview({ medicines, locationId, onClose, onRe
   const selection = eligible.filter(row => selected.includes(row.id));
   const savedCount = Object.values(results).filter(result => result.saved).length;
   const hasResults = Object.keys(results).length > 0;
+  const displaySelectedCount = saving || hasResults ? submittedCount : selection.length;
   const canSave = canReview && confirmed && reference.trim().length >= 3 && selection.length > 0 &&
     (kind === "sale" || /^[A-Z]{3}$/.test(unitCode));
   const clearSelection = () => { setSelected([]); setConfirmed(false); };
+  const resetForAnotherReview = () => {
+    setResults({});
+    setSelected([]);
+    setConfirmed(false);
+    setStopped(false);
+    setSubmittedCount(0);
+    setUnit("");
+    setUnitCode("");
+    setTreatment("");
+  };
   const changeSelection = (id: string, checked: boolean) => {
     setSelected(value => checked ? [...value, id] : value.filter(selectedId => selectedId !== id));
     setConfirmed(false);
@@ -109,6 +121,7 @@ export function PharmacyBulkProductReview({ medicines, locationId, onClose, onRe
     if (!current() || lock.current || !canSave || hasResults) return;
     lock.current = true;
     setSaving(true);
+    setSubmittedCount(selection.length);
     try {
       for (const row of selection) {
         if (!current() || !row.review) break;
@@ -143,7 +156,10 @@ export function PharmacyBulkProductReview({ medicines, locationId, onClose, onRe
 
   if (!canReview) return null;
   return <Modal open title="Bulk product review" size="xl" presentation="sheet" busy={saving} onClose={onClose}
-    footer={hasResults && !saving ? <Button variant="outline" onClick={onClose}>Close</Button> :
+    footer={hasResults && !saving ? <>
+      <Button variant="outline" onClick={resetForAnotherReview}>Review another</Button>
+      <Button variant="outline" onClick={onClose}>Close</Button>
+    </> :
       <Button type="submit" form="pharmacy-bulk-product-review" disabled={!canSave} loading={saving}>{selection.length === 1 ? "Save review" : selection.length ? `Save ${selection.length} reviews` : "Save reviews"}</Button>}>
     <form id="pharmacy-bulk-product-review" onSubmit={save} className="space-y-4">
       <p className="text-sm text-text-secondary">Review the loaded catalogue rows against your source. Select eligible products that you can verify together.</p>
@@ -155,7 +171,7 @@ export function PharmacyBulkProductReview({ medicines, locationId, onClose, onRe
           {kind === "tax" && <>
             <Select label="Selling unit for this review" value={unit} onChange={event => { setUnit(event.target.value); clearSelection(); }}
               options={[{ value: "", label: "Choose a selling unit" }, ...[...new Set(rows.map(row => row.unit).filter(Boolean))].map(value => ({ value, label: value }))]} />
-            <Input label="Document unit code" value={unitCode} maxLength={3} hint="Enter the three-letter code verified for the selected selling unit."
+            <Input label="Document unit code" value={unitCode} maxLength={3} hint="Standard codes: TAB (tablet), CAP (capsule), NOS (piece), MLT (ml), GMS (g)."
               onChange={event => { setUnitCode(event.target.value.toUpperCase()); setConfirmed(false); }} />
             <Select label="Tax treatment" value={treatment} options={treatmentOptions}
               onChange={event => { setTreatment(event.target.value as TaxTreatment | ""); clearSelection(); }} />
@@ -181,7 +197,7 @@ export function PharmacyBulkProductReview({ medicines, locationId, onClose, onRe
         {!hasResults && <Checkbox checked={confirmed} disabled={!selection.length} onChange={event => setConfirmed(event.target.checked)}
           label="I reviewed the selected values against the source and confirm these classifications." />}
       </fieldset>
-      {(saving || hasResults) && <p role="status" className="text-sm">{savedCount} {savedCount === 1 ? "review" : "reviews"} saved out of {selection.length} selected.</p>}
+      {(saving || hasResults) && <p role="status" className="text-sm">{savedCount} {savedCount === 1 ? "review" : "reviews"} saved out of {displaySelectedCount} selected.</p>}
       {stopped && <Alert variant="warning" title="Review stopped">Close this dialog and check the refreshed catalogue before retrying any remaining reviews.</Alert>}
     </form>
   </Modal>;

@@ -16,6 +16,8 @@ export interface Medicine {
   hsnCode?: string; gstRate?: number; barcodes?: string[];
   unitDefinition?: { version: number; baseUnit: string; packUnit: string; unitsPerPack: number; outerPackUnit?: string; packsPerOuter?: number };
   wholesalePricing?: { defaultRatePaise?: number; ptrPaise?: number; ptsPaise?: number; schemes?: WholesaleSchemeDefinition[] };
+  updatedAt?: string;
+  retailNonLot?: boolean;
   billingSupply?: { batchNumber: string; expiry: { precision: "day" | "month"; value: string }; mrpPaise: number };
   saleControl?: { blocked: boolean; reason: string };
   counterSetupBlockers?: CounterSetupBlocker[];

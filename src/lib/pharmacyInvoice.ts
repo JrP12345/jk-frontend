@@ -20,6 +20,7 @@ export interface IssuedPharmacyInvoice {
   items: Array<{ description: string; amount: number; quantity: number; hsnSacCode: string; unitCode: string; gstRate: number;
     baseAmountPaise: number; cgstPaise: number; sgstPaise: number; utgstPaise?: number; igstPaise?: number; grossAmountPaise: number;
     unitSnapshot?: { baseUnit: string; packUnit: string; unitsPerPack: number };
+    nonLotUnitPricePaise?: number;
     batches?: Array<{ batchNumber: string; quantity: number; expiryValue: string; expiryPrecision: string; mrpPaise: number; sellingPricePaise: number }> }>;
 }
 export const pharmacyDocumentTitle = (kind: PharmacyTaxDocument["kind"]) => ({
@@ -51,8 +52,12 @@ export function canPrintPharmacyInvoice(value: unknown): value is IssuedPharmacy
         !calc.totals || [calc.totals.lineDiscountPaise, calc.totals.invoiceDiscountPaise, calc.totals.grossAmountPaise, calc.totals.payablePaise].some(value => !Number.isSafeInteger(value) || value < 0) ||
         !Number.isSafeInteger(calc.totals.roundOffPaise) || Math.abs(calc.totals.roundOffPaise) > 99 ||
         calc.totals.grossAmountPaise !== sums[3] || calc.totals.payablePaise !== calc.totals.grossAmountPaise + calc.totals.roundOffPaise ||
-        invoice.items.some(item => !Number.isSafeInteger(item.quantity) || item.quantity <= 0 || !item.unitSnapshot?.baseUnit || !item.batches?.length || item.batches.some(lot => !lot.batchNumber || !/^\d{4}-\d{2}(-\d{2})?$/.test(lot.expiryValue) ||
-          !Number.isSafeInteger(lot.quantity) || lot.quantity <= 0 || !Number.isSafeInteger(lot.sellingPricePaise) || lot.sellingPricePaise < 0 || !Number.isSafeInteger(lot.mrpPaise) || lot.sellingPricePaise > lot.mrpPaise) || item.batches.reduce((sum, lot) => sum + lot.quantity, 0) !== item.quantity)) return false;
+        invoice.items.some(item => {
+          if (!Number.isSafeInteger(item.quantity) || item.quantity <= 0 || !item.unitSnapshot?.baseUnit || !Array.isArray(item.batches)) return true;
+          if (item.nonLotUnitPricePaise !== undefined) return item.batches.length !== 0 || !Number.isSafeInteger(item.nonLotUnitPricePaise) || item.nonLotUnitPricePaise < 0;
+          return !item.batches.length || item.batches.some(lot => !lot.batchNumber || !/^\d{4}-\d{2}(-\d{2})?$/.test(lot.expiryValue) ||
+            !Number.isSafeInteger(lot.quantity) || lot.quantity <= 0 || !Number.isSafeInteger(lot.sellingPricePaise) || lot.sellingPricePaise < 0 || !Number.isSafeInteger(lot.mrpPaise) || lot.sellingPricePaise > lot.mrpPaise) || item.batches.reduce((sum, lot) => sum + lot.quantity, 0) !== item.quantity;
+        })) return false;
     roundOff = calc.totals.roundOffPaise;
   }
   const total = (key: typeof fields[number]) => sums[fields.indexOf(key)] / 100;
