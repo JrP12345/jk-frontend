@@ -2,6 +2,7 @@ import { drawerFixture } from "./fixtures/pharmacyDrawer";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PharmacyCounter } from "@/components/pharmacy/PharmacyCounter";
+import { PharmacyQuickProductModal } from "@/components/pharmacy/PharmacyQuickProductModal";
 import { ToastProvider } from "@/components/ui";
 import { useAuthStore } from "@/store/authStore";
 import { quoteCounter, issueCounter } from "@/lib/pharmacyCounter";
@@ -21,6 +22,13 @@ vi.mock("@/hooks/usePharmacyDraft", async () => {
   } };
 });
 const response = (data: unknown) => ({ data: { data } });
+it("starts new products with batch-free units when the branch uses simple billing", () => {
+  render(<PharmacyQuickProductModal open locationId="branch" inventoryMode="billing_only" generalMerchandiseWithoutBatch canReceiveStock={false} canViewCost={false} canReviewProducts={false} onClose={vi.fn()} onCreated={vi.fn()} />);
+  expect(screen.getByRole("checkbox", { name: "General merchandise without batch or expiry requirements" })).toBeChecked();
+  expect(screen.queryByLabelText("Supply batch number *")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("checkbox", { name: "General merchandise without batch or expiry requirements" }));
+  expect(screen.getByLabelText("Supply batch number *")).toBeInTheDocument();
+});
 const product = { id: "medicine", name: "Ordinary product", genericName: "Synthetic", eligible: true, stockQuantity: 20, unitDefinition: { version: 1, baseUnit: "tablet", packUnit: "strip", unitsPerPack: 10 } };
 const bill = { invoiceId: "invoice", dispenseId: "dispense", invoiceNumber: "I00012627/000001", totalPaise: 2000, status: "unpaid" };
 const invoice = { id: "invoice", kind: "pharmacy", locationId: "branch", invoiceNumber: bill.invoiceNumber, totalAmount: 20, balanceDue: 20, amountPaid: 0, paymentRevision: 0, currency: "INR", status: "unpaid", customerSnapshot: { anonymous: true }, items: [] };
@@ -720,10 +728,10 @@ it("takes a blocked scan through both reviews, refreshes eligibility from the se
   mount(false, "branch", true); await waitFor(() => expect(screen.getByLabelText("Scan barcode or search products")).toBeEnabled()); change("Scan barcode or search products", "000123"); fireEvent.submit(screen.getByLabelText("Scan barcode or search products").closest("form")!);
   fireEvent.click(await screen.findByRole("button", { name: "Product options for Ordinary product" }));
   fireEvent.click(screen.getByRole("button", { name: "Review product Ordinary product" }));
-  await screen.findByRole("dialog", { name: "Review product" }); await screen.findByLabelText("Sale review reference *");
-  change("Sale review reference *", "Synthetic sale review"); fireEvent.click(screen.getByLabelText("I confirm the sale classification and review reference")); fireEvent.click(screen.getByRole("button", { name: "Save sale review" }));
-  await screen.findByText("Sale classification review saved."); change("Document unit code *", "NOS"); fireEvent.click(screen.getByRole("combobox", { name: "Tax treatment *" })); fireEvent.click(screen.getByRole("option", { name: "Nil rated", exact: true })); change("Tax review reference *", "Synthetic tax review");
-  fireEvent.click(screen.getByLabelText("I confirm the tax classification and review reference")); fireEvent.click(screen.getByRole("button", { name: "Save tax review" })); await screen.findByText("Tax classification review saved.");
+  await screen.findByRole("dialog", { name: "Review product" }); await screen.findByLabelText("Sale review note (optional)");
+  fireEvent.click(screen.getByLabelText("I confirm the sale classification")); fireEvent.click(screen.getByRole("button", { name: "Save sale review" }));
+  await screen.findByText("Sale classification review saved."); change("Document unit code *", "NOS"); fireEvent.click(screen.getByRole("combobox", { name: "Tax treatment *" })); fireEvent.click(screen.getByRole("option", { name: "Nil rated", exact: true }));
+  fireEvent.click(screen.getByLabelText("I confirm the tax classification")); fireEvent.click(screen.getByRole("button", { name: "Save tax review" })); await screen.findByText("Tax classification review saved.");
   fireEvent.click(screen.getByRole("button", { name: "Close product review" }));
   fireEvent.click(await screen.findByRole("button", { name: "Add Ordinary product" })); await screen.findByLabelText("Quantity Ordinary product");
   expect(api.put).toHaveBeenCalledTimes(2); expect(api.post.mock.calls.every(([url]) => url.endsWith("/quote"))).toBe(true);

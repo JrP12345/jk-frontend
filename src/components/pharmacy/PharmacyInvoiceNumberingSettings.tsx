@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Checkbox, Input, Select } from "@/components/ui";
 import { authScopeKey } from "@/lib/authScope";
-import { hasAnyPermission } from "@/lib/permissions";
+import { hasPharmacySettingsAccess } from "@/lib/pharmacyCapabilities";
 import { pharmacyNumberPrefix, type PharmacyNumberFormat } from "@/lib/pharmacyInvoiceNumberFormat";
 import { readPharmacyNumbering, savePharmacyNumbering, type PharmacyNumberingSettings } from "@/lib/pharmacyInvoiceNumbering";
 import { useAuthStore } from "@/store/authStore";
@@ -14,7 +14,7 @@ export function PharmacyInvoiceNumberingSettings(props: Props) {
   return <NumberingForm key={`${authScopeKey(user)}:${props.organizationId}:${props.locationId}:${reload}`} {...props} onReload={() => setReload(value => value + 1)} />;
 }
 function NumberingForm({ locationId, organizationId, disabled, onBusyChange, onReload }: Props & { onReload: () => void }) {
-  const user = useAuthStore(state => state.user), scope = authScopeKey(user), canManage = hasAnyPermission(user, "MANAGE_ORGANIZATION");
+  const user = useAuthStore(state => state.user), scope = authScopeKey(user), canManage = hasPharmacySettingsAccess(user);
   const [settings, setSettings] = useState<PharmacyNumberingSettings | null>(null), [loading, setLoading] = useState(true), [saving, setSaving] = useState(false);
   const [format, setFormat] = useState<PharmacyNumberFormat>({ prefixTemplate: "", digits: 6, resetPolicy: "financial_year" });
   const [next, setNext] = useState("1"), [reference, setReference] = useState(""), [confirmed, setConfirmed] = useState(false);

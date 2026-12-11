@@ -5,10 +5,11 @@ import { Alert, Button, Checkbox, Input, Select, Table } from "@/components/ui";
 import Modal from "@/components/queue/QueueDialog";
 import { apiErrorKind, apiErrorMessage } from "@/lib/apiError";
 import { authScopeKey } from "@/lib/authScope";
-import { hasAnyPermission } from "@/lib/permissions";
+import { hasPharmacySettingsAccess } from "@/lib/pharmacyCapabilities";
 import { parseProductReview, saveSaleReview, saveTaxReview, type ProductReview, type SaleClassification, type TaxTreatment } from "@/lib/pharmacyProductReview";
 import { useAuthStore } from "@/store/authStore";
 import type { Medicine } from "./pharmacyWorkspace";
+import { optionalProductReviewNote } from "@/lib/pharmacyProductReview";
 
 type ReviewKind = "sale" | "tax";
 type ReviewRow = {
@@ -85,7 +86,7 @@ export function PharmacyBulkProductReview({ medicines, locationId, onClose, onRe
   const [submittedCount, setSubmittedCount] = useState(0);
   const [results, setResults] = useState<Record<string, Result>>({});
   const [stopped, setStopped] = useState(false);
-  const canReview = authScopeKey(user) === scope && hasAnyPermission(user, "MANAGE_ORGANIZATION");
+  const canReview = authScopeKey(user) === scope && hasPharmacySettingsAccess(user);
   const current = () => alive.current && authScopeKey(useAuthStore.getState().user) === scope;
   useEffect(() => {
     alive.current = true;
@@ -98,7 +99,8 @@ export function PharmacyBulkProductReview({ medicines, locationId, onClose, onRe
   const savedCount = Object.values(results).filter(result => result.saved).length;
   const hasResults = Object.keys(results).length > 0;
   const displaySelectedCount = saving || hasResults ? submittedCount : selection.length;
-  const canSave = canReview && confirmed && reference.trim().length >= 3 && selection.length > 0 &&
+  const noteOptional = selection.every(row => row.review && optionalProductReviewNote(row.review));
+  const canSave = canReview && confirmed && (noteOptional || reference.trim().length >= 3) && selection.length > 0 &&
     (kind === "sale" || /^[A-Z]{3}$/.test(unitCode));
   const clearSelection = () => { setSelected([]); setConfirmed(false); };
   const resetForAnotherReview = () => {
@@ -167,7 +169,7 @@ export function PharmacyBulkProductReview({ medicines, locationId, onClose, onRe
         <div className="grid gap-3 sm:grid-cols-2">
           <Select label="Review type" value={kind} onChange={event => { setKind(event.target.value as ReviewKind); clearSelection(); }}
             options={[{ value: "sale", label: "Sale classification" }, { value: "tax", label: "Tax classification" }]} />
-          <Input label="Review reference" value={reference} maxLength={500} onChange={event => { setReference(event.target.value); setConfirmed(false); }} />
+          <Input label={noteOptional ? "Review note (optional)" : "Review reference"} value={reference} maxLength={500} onChange={event => setReference(event.target.value)} />
           {kind === "tax" && <>
             <Select label="Selling unit for this review" value={unit} onChange={event => { setUnit(event.target.value); clearSelection(); }}
               options={[{ value: "", label: "Choose a selling unit" }, ...[...new Set(rows.map(row => row.unit).filter(Boolean))].map(value => ({ value, label: value }))]} />

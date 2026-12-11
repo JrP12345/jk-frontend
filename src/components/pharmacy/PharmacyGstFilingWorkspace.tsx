@@ -20,6 +20,8 @@ import {
   type Gstr3bPreparationResponse,
 } from "@/lib/pharmacyAccounting";
 import { triggerBlobDownload } from "@/lib/pharmacyWholesaleInvoice";
+import { hasPharmacySettingsAccess } from "@/lib/pharmacyCapabilities";
+import { useAuthStore } from "@/store/authStore";
 import { money } from "./pharmacyWorkspace";
 
 const formatInr = (paise: number) => money(paise / 100);
@@ -44,6 +46,8 @@ function statusBadgeVariant(status: string): "success" | "warning" | "danger" | 
 }
 
 export function PharmacyGstFilingWorkspace({ locationId }: { locationId: string }) {
+  const user = useAuthStore(state => state.user);
+  const canManageAccounting = hasPharmacySettingsAccess(user);
   const [periodKey, setPeriodKey] = useState(currentMonthKey);
   const [workspaceTab, setWorkspaceTab] = useState("gstr3b");
   const [loading, setLoading] = useState(true);
@@ -271,7 +275,7 @@ export function PharmacyGstFilingWorkspace({ locationId }: { locationId: string 
             <Button size="xs" variant="outline" disabled={loading || actionBusy} onClick={() => void loadWorkspace()}>
               Refresh
             </Button>
-            {recon && recon.periodStatus !== "closed" && (
+            {canManageAccounting && recon && recon.periodStatus !== "closed" && (
               <Button size="xs" variant="primary" disabled={loading || actionBusy} onClick={() => void handleCloseMonth(periodKey)}>
                 {periodButtonLabel}
               </Button>
@@ -322,9 +326,11 @@ export function PharmacyGstFilingWorkspace({ locationId }: { locationId: string 
                       <Button size="xs" variant="outline" disabled={actionBusy} onClick={() => void handleExportGstr3bTally()}>
                         Tally 3B Journal
                       </Button>
-                      <Button size="xs" variant="secondary" disabled={actionBusy} onClick={() => setAckModalOpen(true)}>
-                        Record GSTN ARN
-                      </Button>
+                      {canManageAccounting && (
+                        <Button size="xs" variant="secondary" disabled={actionBusy} onClick={() => setAckModalOpen(true)}>
+                          Record GSTN ARN
+                        </Button>
+                      )}
                     </div>
                   </div>
 
@@ -512,11 +518,11 @@ export function PharmacyGstFilingWorkspace({ locationId }: { locationId: string 
                         header: "Actions",
                         render: r => (
                           <div className="flex gap-1.5">
-                            {r.status === "closed" ? (
+                            {canManageAccounting && r.status === "closed" ? (
                               <Button size="xs" variant="outline" onClick={() => setReopenTarget(r)}>
                                 Reopen
                               </Button>
-                            ) : r.periodType === "gst_month" ? (
+                            ) : canManageAccounting && r.periodType === "gst_month" ? (
                               <Button size="xs" variant="secondary" disabled={actionBusy} onClick={() => void handleCloseMonth(r.periodKey)}>
                                 Lock
                               </Button>
@@ -545,13 +551,22 @@ export function PharmacyGstFilingWorkspace({ locationId }: { locationId: string 
                           onChange={e => setFyKey(e.target.value)}
                         />
                       </div>
-                      <Button size="xs" variant="outline" disabled={actionBusy} onClick={() => void handleFyCarryForward(true)}>
-                        Preview carry-forward
-                      </Button>
-                      <Button size="xs" variant="primary" disabled={actionBusy} onClick={() => setFyConfirmOpen(true)}>
-                        Close FY &amp; carry forward
-                      </Button>
+                      {canManageAccounting && (
+                        <>
+                          <Button size="xs" variant="outline" disabled={actionBusy} onClick={() => void handleFyCarryForward(true)}>
+                            Preview carry-forward
+                          </Button>
+                          <Button size="xs" variant="primary" disabled={actionBusy} onClick={() => setFyConfirmOpen(true)}>
+                            Close FY &amp; carry forward
+                          </Button>
+                        </>
+                      )}
                     </div>
+                    {!canManageAccounting && (
+                      <p className="text-xs text-text-secondary">
+                        Period locking, GSTN acknowledgements, and FY carry-forward require pharmacy owner or organization administrator access.
+                      </p>
+                    )}
                     <p className="text-xs text-text-secondary">
                       Freezes 31 March party receivables, supplier payables, stock valuation, drawer cash, and Electronic Credit Ledger (IGST/CGST/SGST/UTGST) onto the 1 April opening record without duplicating live invoices.
                     </p>

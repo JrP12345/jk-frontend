@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Checkbox, Input } from "@/components/ui";
 import { authScopeKey } from "@/lib/authScope";
-import { hasAnyPermission } from "@/lib/permissions";
+import { hasPharmacySettingsAccess } from "@/lib/pharmacyCapabilities";
 import { useAuthStore } from "@/store/authStore";
 import { PharmacyOfflineCheckoutSettings } from "./PharmacyOfflineCheckoutSettings";
 import { browserDevice, cancelDeviceEnrollment, clearCancelledEnrollment, confirmEnrollmentLocally, enrollOfflineDevice, proveDeviceEnrollment, readOfflineDevice, readPendingEnrollment,
@@ -16,7 +16,7 @@ export function PharmacyOfflineDeviceSettings(props: Props) {
 }
 function DeviceForm({ locationId, organizationId, disabled, onBusyChange, onReload }: Props & { onReload: () => void }) {
   const user = useAuthStore(state => state.user), scopeKey = authScopeKey(user), scope = { organizationId, locationId };
-  const canManage = hasAnyPermission(user, "MANAGE_ORGANIZATION"), alive = useRef(true), lock = useRef(false);
+  const canManage = hasPharmacySettingsAccess(user), alive = useRef(true), lock = useRef(false);
   const [status, setStatus] = useState<OfflineDeviceStatus | null>(null), [evidence, setEvidence] = useState<ReservationEvidence | null>(null);
   const [pending, setPending] = useState<PendingEnrollment | null>(null), [thisPC, setThisPC] = useState(false);
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [error, setError] = useState("");

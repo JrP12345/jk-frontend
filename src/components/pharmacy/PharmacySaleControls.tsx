@@ -5,7 +5,7 @@ import Modal from "@/components/queue/QueueDialog";
 import { useLatestRead } from "@/hooks/useLatestRead";
 import { useAuthStore } from "@/store/authStore";
 import { authScopeKey } from "@/lib/authScope";
-import { hasAnyPermission } from "@/lib/permissions";
+import { hasPharmacySettingsAccess } from "@/lib/pharmacyCapabilities";
 import { apiErrorMessage } from "@/lib/apiError";
 import { readPharmacySaleControls, savePharmacySaleControl, readRecallImpact, type RecallImpact, type PharmacySaleControls as Controls } from "@/lib/pharmacySaleControls";
 import { PharmacyRecallWorkspace } from "./PharmacyRecallWorkspace";
@@ -16,7 +16,7 @@ export function PharmacySaleControls(props: Props) {
   return <ControlSession key={`${scope}:${props.locationId}:${props.medicineId}`} {...props} />;
 }
 function ControlSession({ medicineId, locationId, onClose, onChanged }: Props) {
-  const user = useAuthStore(state => state.user), scope = authScopeKey(user), canManage = hasAnyPermission(user, "MANAGE_ORGANIZATION");
+  const user = useAuthStore(state => state.user), scope = authScopeKey(user), canManage = hasPharmacySettingsAccess(user);
   const [data, setData] = useState<Controls | null>(null), [cursor, setCursor] = useState<string>(), [reload, setReload] = useState(0), [loading, setLoading] = useState(true);
   const [impact, setImpact] = useState<RecallImpact | null>(null), [impactBusy, setImpactBusy] = useState(false), [impactError, setImpactError] = useState(""), [impactCursor, setImpactCursor] = useState<string>();
   const [followUp, setFollowUp] = useState<{ medicineId: string; locationId: string } | null>(null);

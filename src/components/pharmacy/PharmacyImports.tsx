@@ -32,12 +32,12 @@ function suggestedColumns(inspection: ImportInspection, storageKey: string): Rec
   }));
 }
 
-interface Props { locationId: string; allowedKinds: PharmacyImportKind[]; onCommitted: () => void; onOpenCatalogue?: () => void; billingOnly?: boolean; canReviewProducts?: boolean }
+interface Props { locationId: string; allowedKinds: PharmacyImportKind[]; onCommitted: () => void; onOpenCatalogue?: () => void; onOpenCounter?: () => void; onBusyChange?: (busy: boolean) => void; billingOnly?: boolean; simpleBilling?: boolean; canReviewProducts?: boolean }
 export function PharmacyImports(props: Props) {
   const user = useAuthStore(state => state.user);
   return <ImportSession key={`${authScopeKey(user)}:${props.locationId}:${props.allowedKinds.join(",")}`} {...props} />;
 }
-function ImportSession({ locationId, allowedKinds, onCommitted, onOpenCatalogue, billingOnly, canReviewProducts }: Props) {
+function ImportSession({ locationId, allowedKinds, onCommitted, onOpenCatalogue, onOpenCounter, onBusyChange, billingOnly, simpleBilling = false, canReviewProducts }: Props) {
   const user = useAuthStore(state => state.user), scope = authScopeKey(user);
   const [kind, setKind] = useState<PharmacyImportKind>(allowedKinds[0] || "catalogue"), [csv, setCsv] = useState(""), [fileName, setFileName] = useState("");
   const [inspection, setInspection] = useState<ImportInspection | null>(null), [mapping, setMapping] = useState<Record<string, string>>({});
@@ -47,6 +47,7 @@ function ImportSession({ locationId, allowedKinds, onCommitted, onOpenCatalogue,
   const progressKey = `pharmacy-catalogue-import:${scope}:${locationId}`;
   const mappingKey = `${progressKey}:mapping:${kind}`;
   const [savedProgress, setSavedProgress] = useState(() => allowedKinds.includes("catalogue") ? readCatalogueImportProgress(progressKey) : null);
+  const progressRef = useRef(savedProgress);
   const [sourceReference, setSourceReference] = useState(""), [reviewReference, setReviewReference] = useState("");
   const [view, setView] = useState<ImportView | null>(null), [confirmed, setConfirmed] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [issuesOnly, setIssuesOnly] = useState(false);
@@ -55,6 +56,8 @@ function ImportSession({ locationId, allowedKinds, onCommitted, onOpenCatalogue,
   const [history, setHistory] = useState<Awaited<ReturnType<typeof listImports>>>({ items: [], nextCursor: null });
   const alive = useRef(true), lock = useRef(false), request = useRef<AbortController | null>(null);
   const current = () => alive.current && authScopeKey(useAuthStore.getState().user) === scope;
+  const optionalField = (field: string) => Boolean(inspection?.optionalFields.includes(field)) && !(kind === "catalogue" && simpleBilling && canReviewProducts && ["hsnCode", "gstRate", "taxTreatment"].includes(field));
+  useEffect(() => { onBusyChange?.(busy); return () => onBusyChange?.(false); }, [busy, onBusyChange]);
   useEffect(() => {
     alive.current = true;
     const controller = new AbortController(); request.current = controller;
@@ -72,9 +75,11 @@ function ImportSession({ locationId, allowedKinds, onCommitted, onOpenCatalogue,
   }
   function newFile() { setBatches([]); setBatchIndex(0); setFileInfo(undefined); setView(null); setConfirmed(false); setIssuesOnly(false); setCsv(""); setFileName(""); setInspection(null); setMapping({}); setSourceReference(""); setReviewReference(""); setError(""); setFileVersion(value => value + 1); }
   function sameCatalogue(info = fileInfo) {
-    return info && savedProgress && info.fingerprint === savedProgress.fingerprint && info.rowCount === savedProgress.rowCount ? savedProgress : null;
+    const saved = progressRef.current;
+    return info && saved && info.fingerprint === saved.fingerprint && info.rowCount === saved.rowCount ? saved : null;
   }
   function saveProgress(progress: CatalogueImportProgress) {
+    progressRef.current = progress;
     setSavedProgress(progress);
     if (!progress.fingerprint) return;
     try {
@@ -114,7 +119,8 @@ function ImportSession({ locationId, allowedKinds, onCommitted, onOpenCatalogue,
       setBatches(parts); setBatchIndex(index); setFileInfo(info); setCsv(parts[index]); setFileName(file.name); setInspection(result);
       setMapping(resume?.mapping ?? suggestedColumns(result, mappingKey));
       if (!resume) {
-        if (parts.length > 1) setSavedProgress(null);
+        if (kind === "catalogue") setSourceReference(file.name.replace(/[^a-zA-Z0-9._ -]/g, "-").slice(0, 50));
+        if (parts.length > 1) { setSavedProgress(null); progressRef.current = null; }
         return;
       }
       setSourceReference(resume.sourceReference);
@@ -128,7 +134,8 @@ function ImportSession({ locationId, allowedKinds, onCommitted, onOpenCatalogue,
   }
   function previewBatch(batch: string, signal: AbortSignal) {
     const mappedColumns = Object.fromEntries(Object.entries(mapping).filter(([, column]) => Boolean(column)));
-    return previewImport({ locationId, kind, csv: batch, mapping: mappedColumns, sourceReference, reviewReference }, signal);
+    const enableForBilling = view?.enableForBilling ?? (kind === "catalogue" && simpleBilling && canReviewProducts === true);
+    return previewImport({ locationId, kind, csv: batch, mapping: mappedColumns, sourceReference, reviewReference, ...(enableForBilling ? { enableForBilling: true } : {}) }, signal);
   }
   async function preview(event: React.FormEvent) {
     event.preventDefault();
@@ -200,27 +207,45 @@ function ImportSession({ locationId, allowedKinds, onCommitted, onOpenCatalogue,
     const sourceKeys = [...view.units.filter(unit => unit.status === "unprocessed"), ...view.units.filter(unit => unit.status === "failed")].slice(0, 10).map(unit => unit.sourceKey);
     await perform(async signal => {
       let result = view;
+      let index = batchIndex;
+      let previewingNext = false;
       try {
-        result = await postImportChunk(view, sourceKeys, signal);
-        if (current()) recordBatch(result);
-        while (all && current() && !signal.aborted && result.counts.unprocessed > 0) {
-          const next = result.units.filter(unit => unit.status === "unprocessed").slice(0, 10).map(unit => unit.sourceKey);
-          const remaining = result.counts.unprocessed;
-          result = await postImportChunk(result, next, signal);
-          if (current()) recordBatch(result);
-          if (result.counts.unprocessed >= remaining) break;
+        let next = sourceKeys;
+        while (current() && !signal.aborted) {
+          if (next.length) {
+            const remaining = result.counts.unprocessed;
+            result = await postImportChunk(result, next, signal);
+            if (!current() || signal.aborted) return;
+            recordBatch(result, index);
+            if (!all || result.counts.failed > 0 || result.counts.unprocessed >= remaining && remaining > 0) break;
+          }
+          if (result.counts.unprocessed > 0) {
+            next = result.units.filter(unit => unit.status === "unprocessed").slice(0, 10).map(unit => unit.sourceKey);
+          } else if (all && result.enableForBilling && batches[index + 1]) {
+            const nextIndex = index + 1;
+            previewingNext = true;
+            const nextView = await previewBatch(batches[nextIndex], signal);
+            previewingNext = false;
+            index = nextIndex;
+            result = nextView;
+            if (!current() || signal.aborted) return;
+            setCsv(batches[index]); setBatchIndex(index);
+            recordBatch(result, index);
+            next = result.units.filter(unit => unit.status === "unprocessed").slice(0, 10).map(unit => unit.sourceKey);
+          } else break;
         }
       } catch (failure) {
         if (!current() || signal.aborted) return;
-        const saved = await readImport(locationId, view.id, signal).catch(() => null);
+        if (previewingNext) throw failure;
+        const saved = await readImport(locationId, result.id, signal).catch(() => null);
         if (!current()) return;
-        if (!saved || saved.digest !== view.digest || saved.id !== view.id) {
+        if (!saved || saved.digest !== result.digest || saved.id !== result.id || Boolean(saved.enableForBilling) !== Boolean(result.enableForBilling)) {
           setConfirmed(false);
           setError("Posting could not be confirmed. Use Check saved import to see which rows were saved before retrying.");
           return;
         }
-        recordBatch(saved);
-        if (saved.counts.posted > view.counts.posted) onCommitted();
+        recordBatch(saved, index);
+        if (saved.counts.posted > result.counts.posted) onCommitted();
         if (saved.counts.unprocessed === 0 && saved.counts.failed === 0) return;
         if (saved.counts.posted > result.counts.posted) {
           setError(`Recovered saved progress. ${saved.counts.posted} posted, ${saved.counts.unprocessed} still unprocessed. Continue with this import.`);
@@ -242,7 +267,7 @@ function ImportSession({ locationId, allowedKinds, onCommitted, onOpenCatalogue,
   }
   if (!allowedKinds.length) return <p>Current import source permissions are required.</p>;
   const pending = view?.units.filter(unit => ["unprocessed", "failed"].includes(unit.status)).length || 0;
-  const activeProgress = sameCatalogue();
+  const activeProgress = fileInfo && savedProgress && fileInfo.fingerprint === savedProgress.fingerprint && fileInfo.rowCount === savedProgress.rowCount ? savedProgress : null;
   const fileTotals = Object.values(activeProgress?.progress || {}).reduce(
     (total, batch) => ({ posted: total.posted + batch.posted, needsReview: total.needsReview + batch.needsReview }),
     { posted: 0, needsReview: 0 },
@@ -256,6 +281,7 @@ function ImportSession({ locationId, allowedKinds, onCommitted, onOpenCatalogue,
     return row.error || (status !== "posted" && status !== "unprocessed");
   }) : view?.rows;
   return <section aria-label="Reviewed pharmacy import" className="space-y-4">
+    {busy && <p role="status" className="text-sm text-text-secondary">Processing your import. Keep this dialog open; saved results are checked automatically if a response is delayed.</p>}
     {kind === "catalogue" && !fileName && !view && savedProgress && savedPosted < savedProgress.rowCount && <p className="text-sm">
         Last checked {savedPosted} of {savedProgress.rowCount} products posted.
         {" "}Choose the original file to resume with its saved mapping and references.
@@ -271,6 +297,7 @@ function ImportSession({ locationId, allowedKinds, onCommitted, onOpenCatalogue,
         <a className="font-medium text-accent underline" href="/templates/pharmacy-products.csv" download>Download blank product CSV template</a>
       </div>
       <p className="text-text-secondary">Use one visible Excel sheet with a header row and values only. Keep barcodes and item codes as text. Catalogue files can hold up to 10,000 products, reviewed in batches of up to 200.</p>
+      {simpleBilling && canReviewProducts && <p>Complete general products can be enabled for billing in one confirmation. Include HSN, GST rate and tax treatment. All valid rows in this file will be processed automatically, without stock, batches or expiry.</p>}
     </div>}
     {error && <Alert variant="error" title="Import needs attention">{error}</Alert>}
     {!view ? <form onSubmit={preview} className="space-y-4"><fieldset disabled={busy} className="space-y-4">
@@ -281,16 +308,15 @@ function ImportSession({ locationId, allowedKinds, onCommitted, onOpenCatalogue,
       <Input label={kind === "catalogue" ? "Catalogue file reference *" : "Actual source/count reference *"} value={sourceReference} maxLength={50}
         hint={kind === "catalogue" ? "An identifier for this export. Keep it when resuming the same file." : undefined}
         onChange={event => setSourceReference(event.target.value)} required />
-      <Input label={kind === "catalogue" ? "Review note *" : "Source review reference *"} value={reviewReference} maxLength={200}
-        hint={kind === "catalogue" ? "Record what you checked against the source catalogue." : undefined}
-        onChange={event => setReviewReference(event.target.value)} required />
-      {inspection && <div className={styles.fieldGrid}>{inspection.fields.map(field => <Select key={field} label={`${fieldLabel(field)}${inspection.optionalFields.includes(field) ? " (optional)" : " *"}`} value={mapping[field] || ""}
+      <Input label={kind === "catalogue" ? "Note (optional)" : "Source review reference *"} value={reviewReference} maxLength={200}
+        onChange={event => setReviewReference(event.target.value)} required={kind !== "catalogue"} />
+      {inspection && <div className={styles.fieldGrid}>{inspection.fields.map(field => <Select key={field} label={`${fieldLabel(field)}${optionalField(field) ? " (optional)" : " *"}`} value={mapping[field] || ""}
         onChange={event => setMapping(previous => ({ ...previous, [field]: event.target.value }))} options={[{ value: "", label: "Select file column" }, ...inspection.headers.map(header => ({ value: header, label: header }))]} />)}</div>}
-      <Button type="submit" loading={busy} disabled={!csv || !inspection || !sourceReference.trim() || reviewReference.trim().length < 3 || inspection.fields.some(field => !inspection.optionalFields.includes(field) && !mapping[field])}>Preview source import</Button>
+      <Button type="submit" loading={busy} disabled={!csv || !inspection || !sourceReference.trim() || kind !== "catalogue" && reviewReference.trim().length < 3 || inspection.fields.some(field => !optionalField(field) && !mapping[field])}>Preview source import</Button>
     </fieldset></form> : <div className="space-y-4">
       <div className={styles.rowHeading}><div><strong>{pharmacyImportLabels[view.kind]}</strong><p>{view.sourceReference}</p><p className="text-sm">Review: {view.reviewReference}</p></div><Button variant="outline" disabled={busy} onClick={newFile}>Start another file</Button></div>
       <p role="status">{view.counts.posted} posted, {view.counts.invalid} invalid, {view.counts.failed} failed or needing review, {view.counts.unprocessed} unprocessed source units.</p>
-      <p className="text-sm">Totals cover {view.totals.validRows} valid preview rows; {view.totals.invalidRows} rows are excluded. {view.kind === "opening_stock" ? `Acquisition cost ${currency(view.totals.acquisitionPaise)}. ${view.totals.baseQuantities.map(item => `${item.quantity} ${item.baseUnit}`).join("; ")}` : view.kind.endsWith("dues") ? `Actual opening dues ${currency(view.totals.duesPaise)}.` : "Products are created with zero stock; dispensing and tax approvals remain separate."}</p>
+      <p className="text-sm">Totals cover {view.totals.validRows} valid preview rows; {view.totals.invalidRows} rows are excluded. {view.enableForBilling ? "Valid products will be imported with sale and tax reviews, without stock or batch entry." : view.kind === "opening_stock" ? `Acquisition cost ${currency(view.totals.acquisitionPaise)}. ${view.totals.baseQuantities.map(item => `${item.quantity} ${item.baseUnit}`).join("; ")}` : view.kind.endsWith("dues") ? `Actual opening dues ${currency(view.totals.duesPaise)}.` : "Products are created with zero stock; dispensing and tax approvals remain separate."}</p>
       {view.kind === "opening_stock" && <p className="text-sm">Each product and all its opening lots post together. Review every lot in that product group; any invalid lot prevents the whole group from posting.</p>}
       {hasIssues && <Checkbox label="Show only rows needing attention" checked={issuesOnly} onChange={event => setIssuesOnly(event.target.checked)} />}
       <Table
@@ -335,14 +361,15 @@ function ImportSession({ locationId, allowedKinds, onCommitted, onOpenCatalogue,
           },
         ]}
       />
-      {pending > 0 && <Checkbox label={view.kind === "catalogue" ? "I confirm the product identities, pack conversions, selling prices and any merchandise marked without batch match my source. Add products with zero stock." : "I confirm these valid sources match the reviewed physical stock or actual opening dues. Post only valid source units."} checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.target.checked)} />}
+      {pending > 0 && <Checkbox label={view.enableForBilling ? "I confirm the product identities, selling units, prices and HSN/GST in this file. Import valid general products and enable billing." : view.kind === "catalogue" ? "I confirm the product identities, pack conversions, selling prices and any merchandise marked without batch match my source. Add products with zero stock." : "I confirm these valid sources match the reviewed physical stock or actual opening dues. Post only valid source units."} checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.target.checked)} />}
       {pending === 0 && <p role="status">{nextBatchAvailable ? "This batch is finished. Review the next batch to continue." :
         view.counts.invalid || view.counts.failed || fileTotals.needsReview ? "Posting is finished. Review rows marked for attention." : "Import complete. All rows have been posted."}</p>}
-      {view.kind === "catalogue" && (view.counts.posted > 0 || fileTotals.posted > 0) && !nextBatchAvailable && pending === 0 && <Alert variant="info" title="Next, check counter readiness"
+      {view.enableForBilling && (view.counts.posted > 0 || fileTotals.posted > 0) && !nextBatchAvailable && pending === 0 && view.counts.failed === 0 && <Alert variant="success" title="Imported products enabled for billing" action={onOpenCounter && <Button size="sm" disabled={busy} onClick={onOpenCounter}>Open counter</Button>}>Saved products have their sale and tax reviews recorded. Rows with errors are excluded.</Alert>}
+      {!view.enableForBilling && view.kind === "catalogue" && (view.counts.posted > 0 || fileTotals.posted > 0) && !nextBatchAvailable && pending === 0 && <Alert variant="info" title="Next, check counter readiness"
         action={onOpenCatalogue && <Button size="sm" variant="outline" onClick={onOpenCatalogue}>Open catalogue</Button>}>
         Check the Counter setup column. Use Bulk product review for eligible sale or tax checks. Billing-only branches can add missing supply details under Bulk batch &amp; MRP. For a tracked branch, receive the stock you will sell.
       </Alert>}
-      {pending === 0 && postedMedicineIds.length > 0 && billingOnly !== undefined && <div className="space-y-2">
+      {!view.enableForBilling && pending === 0 && postedMedicineIds.length > 0 && billingOnly !== undefined && <div className="space-y-2">
         <Button size="sm" variant="outline" disabled={busy} onClick={() => { void checkReadiness(); }}>Check batch readiness</Button>
         {readiness?.id === view.id && <p role="status" className="text-sm">
           {readiness.ready} product checks clear · {readiness.needsReview} need setup or review · {readiness.restricted} need a different supply workflow{readiness.unavailable > 0 && ` · ${readiness.unavailable} unavailable`}
@@ -352,7 +379,7 @@ function ImportSession({ locationId, allowedKinds, onCommitted, onOpenCatalogue,
       </div>}
       <div className={styles.actions}>
         {pending > 0 && (view.kind === "catalogue"
-          ? <Button disabled={busy || !confirmed} loading={busy} onClick={() => { void post(true); }}>{view.counts.unprocessed ? "Add reviewed products" : "Retry failed products"}</Button>
+          ? <Button disabled={busy || !confirmed} loading={busy} onClick={() => { void post(true); }}>{view.counts.unprocessed ? view.enableForBilling ? "Import & enable for billing" : "Add reviewed products" : "Retry failed products"}</Button>
           : <Button disabled={busy || !confirmed} loading={busy} onClick={() => { void post(); }}>Post next {Math.min(10, pending)} source units</Button>)}
         {nextBatchAvailable && <Button variant={view.counts.unprocessed > 0 ? "outline" : "primary"} disabled={busy || view.counts.unprocessed > 0} onClick={() => { void nextBatch(); }}>Review next batch</Button>}
         <Button variant="outline" disabled={busy} onClick={() => { void check(); }}>Check saved import</Button><Button variant="outline" disabled={busy} onClick={() => { void download(); }}>Download reconciliation CSV</Button></div>

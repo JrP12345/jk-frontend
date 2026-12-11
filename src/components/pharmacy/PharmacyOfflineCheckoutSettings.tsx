@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Checkbox, Input, Select } from "@/components/ui";
 import api from "@/lib/api";
 import type { OrganizationMember } from "@/services/organization.service";
+import { organizationPath } from "@/services/organization.service";
 import { activeDrawer, type CashierDrawer } from "@/lib/pharmacyTill";
 import { useAuthStore } from "@/store/authStore";
 import { authScopeKey } from "@/lib/authScope";
@@ -51,7 +52,7 @@ export function PharmacyOfflineCheckoutSettings({ organizationId, locationId, di
     if (!lanEnabled || !organizationId) return;
     let active = true;
     void api
-      .get(`/onboarding/organizations/${encodeURIComponent(organizationId)}/members`)
+      .get(organizationPath(`/pharmacy/locations/${encodeURIComponent(locationId)}/members`, organizationId))
       .then(res => { if (active) setLanMembers((res.data?.data?.members || []) as OrganizationMember[]); })
       .catch(() => { /* optional directory */ });
     void activeDrawer(locationId, undefined, "pharmacy")

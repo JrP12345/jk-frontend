@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import api from "@/lib/api";
 import { authScopeKey } from "@/lib/authScope";
 import { hasAnyPermission } from "@/lib/permissions";
-import { parsePharmacyCapabilities, type PharmacyCapabilities } from "@/lib/pharmacyCapabilities";
+import { hasPharmacySettingsAccess, parsePharmacyCapabilities, type PharmacyCapabilities } from "@/lib/pharmacyCapabilities";
 import { organizationPath } from "@/services/organization.service";
 import { useAuthStore } from "@/store/authStore";
 import { Alert, Button, Checkbox, Input, Select } from "@/components/ui";
@@ -39,6 +39,7 @@ function CapabilitySettingsSession({ location, organizationId, onClose, onSaved,
   const [wholesaleEnabled, setWholesaleEnabled] = useState(false);
   const [stockOnly, setStockOnly] = useState(false);
   const [inventoryMode, setInventoryMode] = useState<"tracked" | "billing_only">("tracked");
+  const [generalMerchandiseWithoutBatch, setGeneralMerchandiseWithoutBatch] = useState(false);
   const [reference, setReference] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -54,9 +55,9 @@ function CapabilitySettingsSession({ location, organizationId, onClose, onSaved,
   const alive = useRef(true);
   const saveLock = useRef(false);
   const path = organizationPath(`/pharmacy/locations/${encodeURIComponent(location.id)}/settings`, organizationId || location.organizationId);
-  const canManage = hasAnyPermission(user, "PHARMACY_MANAGE_SETTINGS", "MANAGE_ORGANIZATION");
+  const canManage = hasPharmacySettingsAccess(user);
   const issuerOrganizationId = organizationId || location.organizationId || user?.organization_id;
-  const canManageIssuer = hasAnyPermission(user, "MANAGE_ORGANIZATION");
+  const canManageIssuer = hasPharmacySettingsAccess(user);
   const canCount = canManage && ["PHARMACY_ADJUST_STOCK", "PHARMACY_RECEIVE_STOCK", "PHARMACY_VIEW_COST"].every(code => hasAnyPermission(user, code, "MANAGE_MEDICINES"));
   let hasPendingCount = false;
   try { hasPendingCount = Boolean(sessionStorage.getItem(stockCountStorageKey(scope, location.id))); } catch { /* The count dialog reports unavailable recovery storage. */ }
@@ -69,6 +70,7 @@ function CapabilitySettingsSession({ location, organizationId, onClose, onSaved,
       if (!controller.signal.aborted && authScopeKey(useAuthStore.getState().user) === scope) {
         setSettings(current); setEnabled(setupAction === "retail" || current.enabled); setRetailEnabled(setupAction === "retail" || current.retailEnabled !== false); setWholesaleEnabled(Boolean(current.wholesaleEnabled)); setInventoryMode(current.inventoryMode || "tracked");
         setStockOnly(setupAction !== "retail" && current.retailEnabled === false && !current.wholesaleEnabled && current.inventoryMode !== "billing_only");
+        setGeneralMerchandiseWithoutBatch(Boolean(current.generalMerchandiseWithoutBatch));
       }
     }).catch(() => {
       if (!controller.signal.aborted) setError("Pharmacy settings could not be loaded. Reload before changing access.");
@@ -78,7 +80,7 @@ function CapabilitySettingsSession({ location, organizationId, onClose, onSaved,
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
-    if (saveLock.current || issuerBusy || !settings || !canManage || reference.trim().length < 3 || authScopeKey(useAuthStore.getState().user) !== scope) return;
+    if (saveLock.current || issuerBusy || !settings || !canManage || authScopeKey(useAuthStore.getState().user) !== scope) return;
     if (enabled && !stockOnly && !retailEnabled && !wholesaleEnabled) {
       setError("Keep either retail counter/clinical dispensing or outbound wholesale enabled when pharmacy is active.");
       return;
@@ -91,6 +93,7 @@ function CapabilitySettingsSession({ location, organizationId, onClose, onSaved,
         ...(retailEnabled !== (settings.retailEnabled !== false) ? { retailEnabled } : {}),
         ...(wholesaleEnabled !== Boolean(settings.wholesaleEnabled) ? { wholesaleEnabled } : {}),
         inventoryMode,
+        ...(generalMerchandiseWithoutBatch || settings.generalMerchandiseWithoutBatch ? { generalMerchandiseWithoutBatch: inventoryMode === "billing_only" && generalMerchandiseWithoutBatch } : {}),
         expectedRevision: settings.revision,
         reviewReference: reference.trim(),
       });
@@ -110,7 +113,6 @@ function CapabilitySettingsSession({ location, organizationId, onClose, onSaved,
   async function beginCount() {
     if (!settings || !canCount || saveLock.current || issuerBusy || !canManage || authScopeKey(useAuthStore.getState().user) !== scope) return;
     if (hasPendingCount || !settings.enabled) { setCountOpen(true); return; }
-    if (reference.trim().length < 3) return;
     saveLock.current = true; setSaving(true); setError("");
     try {
       const response = await api.patch(path, { enabled: false, inventoryMode: "billing_only", expectedRevision: settings.revision, reviewReference: reference.trim() });
@@ -135,7 +137,7 @@ function CapabilitySettingsSession({ location, organizationId, onClose, onSaved,
   }
   return <Modal fitContent open presentation="sheet" onClose={onClose} busy={saving || issuerBusy} title={setupAction === "retail" ? "Enable retail counter" : "Pharmacy settings"} description={location.name} size={issuerOpen || numberingOpen || deviceOpen ? "lg" : "md"} footer={<>
     <Button size="sm" variant="outline" disabled={saving || issuerBusy} onClick={onClose}>Cancel</Button>
-    <Button size="sm" type="submit" form="pharmacy-capability-settings" loading={saving} disabled={issuerBusy || loading || !settings || !settings.actions.manageSettings || !canManage || reference.trim().length < 3}>Save pharmacy settings</Button>
+    <Button size="sm" type="submit" form="pharmacy-capability-settings" loading={saving} disabled={issuerBusy || loading || !settings || !settings.actions.manageSettings || !canManage}>Save pharmacy settings</Button>
   </>}>
     <form id="pharmacy-capability-settings" onSubmit={save} className="space-y-4">
       {loading && <p role="status" className="text-xs text-text-secondary">Loading pharmacy settings...</p>}
@@ -164,7 +166,7 @@ function CapabilitySettingsSession({ location, organizationId, onClose, onSaved,
             setStockOnly(event.target.checked);
             setRetailEnabled(!event.target.checked);
             setWholesaleEnabled(false);
-            if (event.target.checked) setInventoryMode("tracked");
+            if (event.target.checked) { setInventoryMode("tracked"); setGeneralMerchandiseWithoutBatch(false); }
             setError("");
           }} />}
           {!stockOnly && <>
@@ -180,8 +182,10 @@ function CapabilitySettingsSession({ location, organizationId, onClose, onSaved,
               <p className="pl-6 text-xs text-text-secondary">Requires Regular GST registration and Form 20B/21B wholesale drug licence numbers in Review issuer and licence details below.</p>
             )}
           </div>}
-          <Select label="Branch inventory mode" value={inventoryMode} disabled={!canManage || saving || issuerBusy || !settings.actions.manageSettings} onChange={event => setInventoryMode(event.target.value as "tracked" | "billing_only")} options={[{ value: "tracked", label: "Track stock and batches" }, { value: "billing_only", label: "Billing only — no stock tracking" }]}
-            hint={inventoryMode === "tracked" ? "Receive batches and record stock movements as you sell." : "Issue bills from the catalogue using documented supply details. Sales leave stock counts alone."} />
+          <Select label="Branch inventory mode" value={inventoryMode === "billing_only" && generalMerchandiseWithoutBatch ? "simple" : inventoryMode} disabled={!canManage || saving || issuerBusy || !settings.actions.manageSettings} onChange={event => { setInventoryMode(event.target.value === "tracked" ? "tracked" : "billing_only"); setGeneralMerchandiseWithoutBatch(event.target.value === "simple"); }} options={[{ value: "simple", label: "Simple catalogue & billing" }, { value: "billing_only", label: "Billing with batch details" }, { value: "tracked", label: "Full inventory" }]}
+            hint={inventoryMode === "tracked" ? "Receive batches and record stock movements as you sell." : generalMerchandiseWithoutBatch ? "Eligible general products use no stock, batch or expiry tracking. Sale and tax reviews still apply." : "Record batch, expiry and MRP without tracking stock quantities."} />
+          {generalMerchandiseWithoutBatch && <p className="text-xs text-text-secondary">Saving also enables batch-free billing for existing eligible general products with zero stock and no recorded batch. Products with batch details keep them.</p>}
+          {settings.generalMerchandiseWithoutBatch && !generalMerchandiseWithoutBatch && <p className="text-xs text-text-secondary">Existing batch-free products keep their classification. This choice changes the default for new products.</p>}
           {(!guidedRetail || showAdvanced) && <div className="space-y-1 rounded-lg border border-border/60 bg-surface/60 px-2.5 py-2 text-xs text-text-secondary">
             <p className="font-medium text-text">Controlled medicines (Schedule X &amp; NDPS)</p>
             <p>Schedule X (Form 20F/20G): <strong className="text-text">{settings.scheduleXEnabled ? "Verified enabled" : "Disabled pending statutory & pharmacist qualification"}</strong></p>
@@ -192,14 +196,13 @@ function CapabilitySettingsSession({ location, organizationId, onClose, onSaved,
         {!guidedRetail && <p className="text-xs leading-relaxed text-text-secondary">This applies to the whole branch. Existing stock and invoices are preserved. Use physical reconciliation to return to stock tracking after billing-only sales.</p>}
         {(settings.inventoryMode === "billing_only" || hasPendingCount) && <section className="space-y-2 rounded-xl border border-border/70 bg-surface-alt/25 p-3" aria-label="Return to stock tracking">
           <p className="text-xs text-text-secondary">Reconciliation pauses new branch sales while you count actual batches. Closing the count leaves the branch paused. Confirming records stock adjustments and enables tracking.</p>
-          <Button type="button" size="sm" variant="outline" disabled={saving || issuerBusy || !canCount || !hasPendingCount && settings.enabled && reference.trim().length < 3} onClick={() => { void beginCount(); }}>{hasPendingCount ? "Check earlier physical count" : settings.enabled ? "Pause branch & count stock" : "Count stock & enable tracking"}</Button>
+          <Button type="button" size="sm" variant="outline" disabled={saving || issuerBusy || !canCount} onClick={() => { void beginCount(); }}>{hasPendingCount ? "Check earlier physical count" : settings.enabled ? "Pause branch & count stock" : "Count stock & enable tracking"}</Button>
           {!canCount && <p className="text-xs text-text-secondary">Stock adjustment, receiving and acquisition-cost permissions are also required.</p>}
         </section>}
         {settings.commercialEntitlement && <p className="text-xs text-text-secondary">Branch commercial access: <strong className="font-medium text-text">{settings.commercialEntitlement === "active" ? "active product" : settings.commercialEntitlement === "plan_included" ? "included in current plan" : "unavailable for new business"}</strong>. Staff branch permissions are managed separately.</p>}
         {settings.mode === "legacy_included" && <p className="text-xs text-text-secondary">This location currently uses included pharmacy access. Saving records an explicit location setting.</p>}
         {!settings.moduleEnabled && <Alert variant="warning" title="Organization pharmacy module disabled">The organization module must also be enabled for staff operations.</Alert>}
-        <p className="text-xs text-text-secondary">Enabling requires a reviewed pharmacy issuer profile with operating licence details. Enter the reference for your actual review.</p>
-        <Input label="Review reference *" value={reference} maxLength={500} disabled={saving || !canManage} onChange={event => setReference(event.target.value)} required minLength={3} />
+        <Input label="Change note (optional)" value={reference} maxLength={500} disabled={saving || !canManage} onChange={event => setReference(event.target.value)} hint="Who changed the settings and when are recorded automatically." />
         {!guidedRetail && <p className="text-xs text-text-secondary">Disabling stops new stock changes and prescription supply. Authorized history and recovery of committed operations stay available.</p>}
       </>}
     </form>

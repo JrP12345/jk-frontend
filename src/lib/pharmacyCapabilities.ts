@@ -1,6 +1,12 @@
 import type { User } from "@/store/authStore";
+import { hasAnyPermission } from "./permissions";
 
-export const pharmacyEntryPermissions = ["PHARMACY_MANAGE_CATALOG", "PHARMACY_RECEIVE_STOCK", "PHARMACY_ADJUST_STOCK", "PHARMACY_VIEW_COST", "PHARMACY_EXPORT_REGISTER", "PHARMACY_READ_PRESCRIPTION_FILES", "PHARMACY_MANAGE_RECORDS", "PHARMACY_VIEW_SALES", "PHARMACY_VIEW_PURCHASES", "PHARMACY_VIEW_FINANCE", "PHARMACY_MANAGE_CUSTOMERS", "PHARMACY_DISPENSE_RESTRICTED", "PHARMACY_TRANSFER", "PHARMACY_VIEW_STOCK", "PHARMACY_VIEW_RX_QUEUE", "PHARMACY_MANAGE_SETTINGS", "PHARMACY_PURCHASE", "PHARMACY_SELL", "PHARMACY_SELL_WHOLESALE", "PHARMACY_MANAGE_B2B_PARTIES", "PHARMACY_VIEW_WHOLESALE", "PHARMACY_OVERRIDE_WHOLESALE_PRICE", "PHARMACY_OVERRIDE_CREDIT_LIMIT", "PHARMACY_COLLECT_PAYMENT", "PHARMACY_RETURN", "PHARMACY_APPROVE_REFUND", "PHARMACY_CLOSE_TILL", "PHARMACY_MOVE_TILL_CASH", "PHARMACY_VIEW_REPORTS", "MANAGE_ORGANIZATION", "MANAGE_MEDICINES", "VIEW_EHR"];
+export const pharmacyEntryPermissions = ["PHARMACY_MANAGE_CATALOG", "PHARMACY_RECEIVE_STOCK", "PHARMACY_ADJUST_STOCK", "PHARMACY_VIEW_COST", "PHARMACY_EXPORT_REGISTER", "PHARMACY_READ_PRESCRIPTION_FILES", "PHARMACY_MANAGE_RECORDS", "PHARMACY_VIEW_SALES", "PHARMACY_VIEW_PURCHASES", "PHARMACY_VIEW_FINANCE", "PHARMACY_MANAGE_CUSTOMERS", "PHARMACY_DISPENSE_RESTRICTED", "PHARMACY_TRANSFER", "PHARMACY_VIEW_STOCK", "PHARMACY_VIEW_RX_QUEUE", "PHARMACY_MANAGE_SETTINGS", "PHARMACY_PURCHASE", "PHARMACY_SELL", "PHARMACY_SELL_WHOLESALE", "PHARMACY_MANAGE_B2B_PARTIES", "PHARMACY_VIEW_WHOLESALE", "PHARMACY_OVERRIDE_WHOLESALE_PRICE", "PHARMACY_OVERRIDE_CREDIT_LIMIT", "PHARMACY_APPROVE_RATE_VARIANCE", "PHARMACY_COLLECT_PAYMENT", "PHARMACY_RETURN", "PHARMACY_APPROVE_REFUND", "PHARMACY_CLOSE_TILL", "PHARMACY_MOVE_TILL_CASH", "PHARMACY_VIEW_REPORTS", "MANAGE_ORGANIZATION", "MANAGE_MEDICINES"];
+
+/** Pharmacy owners and org admins share settings, statutory, and product-review authority. */
+export function hasPharmacySettingsAccess(user: Pick<User, "role" | "permissions"> | null | undefined): boolean {
+  return hasAnyPermission(user, "PHARMACY_MANAGE_SETTINGS", "MANAGE_ORGANIZATION");
+}
 
 /** Navigation preference only; API capabilities remain the authorization boundary. */
 export function isCounterSalesUser(user: Pick<User, "role" | "permissions"> | null | undefined): boolean {
@@ -23,12 +29,14 @@ export interface PharmacyCapabilities {
   moduleEnabled: boolean;
   mode: "configured" | "legacy_included";
   inventoryMode?: "tracked" | "billing_only";
+  generalMerchandiseWithoutBatch?: boolean;
   revision: number;
   commercialEntitlement?: "active" | "unavailable" | "plan_included";
   actions: Record<PharmacyAction, boolean> & { wardSupply?: boolean; readFiles?: boolean; manageRecords?: boolean; manageCustomers?: boolean; externalDispense?: boolean; viewExternalPrescriptions?: boolean; viewPurchases?: boolean; managePurchases?: boolean; viewSales?: boolean; sell?: boolean; collect?: boolean; viewReturns?: boolean; processReturn?: boolean; approveReturn?: boolean; settle?: boolean; viewSettlements?: boolean; openingBalances?: boolean; viewTill?: boolean; openTill?: boolean; closeTill?: boolean; moveTillCash?: boolean; viewReports?: boolean; transferStock?: boolean; viewWholesale?: boolean; sellWholesale?: boolean; manageWholesaleParties?: boolean; overrideWholesalePrice?: boolean; overrideCreditPolicy?: boolean };
 }
 export function parsePharmacyCapabilities(value: unknown, locationId: string): PharmacyCapabilities {
   const result = value as PharmacyCapabilities | null;
+  if (result?.generalMerchandiseWithoutBatch !== undefined && typeof result.generalMerchandiseWithoutBatch !== "boolean") throw new Error("Pharmacy billing preference is incomplete");
   if (result?.inventoryMode !== undefined && !["tracked", "billing_only"].includes(result.inventoryMode)) throw new Error("Pharmacy inventory mode is incomplete");
   if (!result || result.locationId !== locationId || typeof result.enabled !== "boolean" || typeof result.moduleEnabled !== "boolean" ||
       (result.retailEnabled !== undefined && typeof result.retailEnabled !== "boolean") ||

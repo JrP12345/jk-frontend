@@ -5,9 +5,10 @@ import { Alert, Badge, Button, Card, CardDescription, CardTitle, Checkbox, DateP
 import Modal from "@/components/queue/QueueDialog";
 import { apiErrorMessage } from "@/lib/apiError";
 import { authScopeKey } from "@/lib/authScope";
-import { hasAnyPermission } from "@/lib/permissions";
+import { hasPharmacySettingsAccess } from "@/lib/pharmacyCapabilities";
 import { readProductReview, saleClassifications, saveSaleReview, saveTaxReview, type ProductReview, type SaleClassification, type SaleReviewInput, type SpecialtyMode, type TaxReviewInput, type TaxTreatment } from "@/lib/pharmacyProductReview";
 import { configureMedicineSpecialtyProfile } from "@/lib/pharmacyPhase7";
+import { optionalProductReviewNote } from "@/lib/pharmacyProductReview";
 import { useAuthStore } from "@/store/authStore";
 
 interface Props { medicineId: string; locationId: string; onClose: () => void; onReviewed: () => void }
@@ -19,11 +20,11 @@ export function PharmacyProductReview(props: Props) {
 
 function ReviewSession({ medicineId, locationId, onClose, onReviewed, onReload }: Props & { onReload: () => void }) {
   const user = useAuthStore(state => state.user), scope = authScopeKey(user);
-  const canReview = hasAnyPermission(user, "MANAGE_ORGANIZATION");
+  const canReview = hasPharmacySettingsAccess(user);
   const [product, setProduct] = useState<ProductReview | null>(null), [loading, setLoading] = useState(canReview);
   const [saving, setSaving] = useState<"sale" | "tax" | "specialty" | null>(null), [error, setError] = useState(""), [notice, setNotice] = useState(""), [advisory, setAdvisory] = useState("");
   const alive = useRef(true), lock = useRef(false), followupRead = useRef<AbortController | null>(null);
-  const current = () => alive.current && authScopeKey(useAuthStore.getState().user) === scope && hasAnyPermission(useAuthStore.getState().user, "MANAGE_ORGANIZATION");
+  const current = () => alive.current && authScopeKey(useAuthStore.getState().user) === scope && hasPharmacySettingsAccess(useAuthStore.getState().user);
   useEffect(() => {
     alive.current = true;
     const controller = new AbortController();
@@ -136,20 +137,22 @@ function SaleForm({ product, disabled, saving, onSave }: { product: ProductRevie
   const [classification, setClassification] = useState(product.scheduleType);
   const [requiresScheduleC, setRequiresScheduleC] = useState(Boolean(product.requiresScheduleC));
   const [scheduleCEdited, setScheduleCEdited] = useState(false);
+  const noteOptional = optionalProductReviewNote(product, classification, requiresScheduleC);
   const [reference, setReference] = useState(""), [confirmed, setConfirmed] = useState(false);
-  return <form aria-label="Sale classification review" onSubmit={event => { event.preventDefault(); if (!disabled && confirmed && classification && reference.trim().length >= 3) void onSave({ scheduleType: classification, ...(scheduleCEdited ? { requiresScheduleC } : {}), reviewReference: reference }); }}>
+  return <form aria-label="Sale classification review" onSubmit={event => { event.preventDefault(); if (!disabled && confirmed && classification && (noteOptional || reference.trim().length >= 3)) void onSave({ scheduleType: classification, ...(scheduleCEdited ? { requiresScheduleC } : {}), reviewReference: reference }); }}>
     <fieldset disabled={disabled} className="space-y-4">
       <Select label="Sale classification *" required value={classification} onChange={event => { setClassification(event.target.value as SaleClassification); setConfirmed(false); }} options={[{ value: "", label: "Choose classification" }, ...saleClassifications.map(value => ({ value, label: saleLabel(value) }))]} />
       <Checkbox label="Requires Schedule C / C1 biologicals endorsement (Form 21 / 21B)" checked={requiresScheduleC} onChange={event => { setRequiresScheduleC(event.target.checked); setScheduleCEdited(true); setConfirmed(false); }} />
-      <Input label="Sale review reference *" required minLength={3} maxLength={500} value={reference} onChange={event => { setReference(event.target.value); setConfirmed(false); }} />
+      <Input label={noteOptional ? "Sale review note (optional)" : "Sale review reference *"} required={!noteOptional} minLength={noteOptional ? undefined : 3} maxLength={500} value={reference} onChange={event => setReference(event.target.value)} />
       {product.saleReview && <p className="break-words text-xs text-text-secondary">Previous reference: {product.saleReview.reviewReference}</p>}
-      <Checkbox label="I confirm the sale classification and review reference" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
-      <Button type="submit" loading={saving} disabled={!confirmed || !classification || reference.trim().length < 3}>Save sale review</Button>
+      <Checkbox label="I confirm the sale classification" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
+      <Button type="submit" loading={saving} disabled={!confirmed || !classification || !noteOptional && reference.trim().length < 3}>Save sale review</Button>
     </fieldset>
   </form>;
 }
 
 function TaxForm({ product, disabled, saving, onSave }: { product: ProductReview; disabled: boolean; saving: boolean; onSave: (input: TaxReviewInput) => Promise<void> }) {
+  const noteOptional = optionalProductReviewNote(product);
   const [hsn, setHsn] = useState(product.taxReview?.hsnCode || product.hsnCode), [unit, setUnit] = useState(product.taxReview?.unitCode || "");
   const [rate, setRate] = useState(String(product.taxReview?.gstRate ?? product.gstRate ?? "")), [treatment, setTreatment] = useState<TaxTreatment | "">(product.taxReview?.treatment || "");
   const [effectiveFrom, setEffectiveFrom] = useState(product.taxReview?.effectiveFrom || "");
@@ -159,7 +162,7 @@ function TaxForm({ product, disabled, saving, onSave }: { product: ProductReview
   const showCbicWarning = /^300[34]/.test(hsn.trim()) && treatment === "taxable" && gstNumCheck === 12 && (!effectiveFrom.trim() || effectiveFrom.trim() >= "2025-09-22");
   return <form aria-label="Tax classification review" onSubmit={event => {
     event.preventDefault();
-    if (disabled || !confirmed || !treatment || !rate.trim() || reference.trim().length < 3) return;
+    if (disabled || !confirmed || !treatment || !rate.trim() || !noteOptional && reference.trim().length < 3) return;
     const gstRate = Number(rate);
     if (!Number.isFinite(gstRate) || gstRate < 0 || gstRate > 100 || (treatment === "taxable" ? gstRate <= 0 : gstRate !== 0)) { setError("Use a positive rate for taxable products, or zero for exempt, nil-rated, zero-rated or non-GST products."); return; }
     if (effectiveFrom.trim() && !/^\d{4}-\d{2}-\d{2}$/.test(effectiveFrom.trim())) { setError("Effective date must use YYYY-MM-DD format."); return; }
@@ -175,7 +178,7 @@ function TaxForm({ product, disabled, saving, onSave }: { product: ProductReview
         <Input label="Reviewed GST rate (%) *" type="number" required min={0} max={100} step="0.01" value={rate} onChange={event => edit(() => setRate(event.target.value))} hint="Positive for taxable; zero for exempt, nil-rated, zero-rated or non-GST." />
       </div>
       <DatePicker label="Effective from (optional, YYYY-MM-DD)" value={effectiveFrom} onChange={value => edit(() => setEffectiveFrom(value))} hint="Leave blank for immediate effect; set future/notification date for Sec 14 rate transitions." />
-      <Input label="Tax review reference *" required minLength={3} maxLength={500} value={reference} onChange={event => edit(() => setReference(event.target.value))} />
+      <Input label={noteOptional ? "Tax review note (optional)" : "Tax review reference *"} required={!noteOptional} minLength={noteOptional ? undefined : 3} maxLength={500} value={reference} onChange={event => setReference(event.target.value)} />
       {product.taxReview && <p className="break-words text-xs text-text-secondary">Previous reference: {product.taxReview.reviewReference}</p>}
       {product.taxReview?.taxRateHistory?.length ? (
         <div className="rounded-lg border border-border/60 bg-surface-alt/30 p-2.5 text-xs">
@@ -187,8 +190,8 @@ function TaxForm({ product, disabled, saving, onSave }: { product: ProductReview
           </ul>
         </div>
       ) : null}
-      <Checkbox label="I confirm the tax classification and review reference" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
-      <Button type="submit" loading={saving} disabled={!confirmed || !treatment || !rate.trim() || reference.trim().length < 3}>Save tax review</Button>
+      <Checkbox label="I confirm the tax classification" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
+      <Button type="submit" loading={saving} disabled={!confirmed || !treatment || !rate.trim() || !noteOptional && reference.trim().length < 3}>Save tax review</Button>
     </fieldset>
   </form>;
 }

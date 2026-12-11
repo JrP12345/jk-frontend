@@ -58,7 +58,7 @@ export function PharmacyBulkBillingSupplyModal({ medicines, locationId, onClose,
     return () => { alive.current = false; };
   }, []);
 
-  const canManage = authScopeKey(user) === scope && hasAnyPermission(user, "PHARMACY_MANAGE_CATALOG", "MANAGE_MEDICINES", "MANAGE_ORGANIZATION");
+  const canManage = authScopeKey(user) === scope && hasAnyPermission(user, "PHARMACY_MANAGE_CATALOG", "MANAGE_MEDICINES");
   const current = () => alive.current && authScopeKey(useAuthStore.getState().user) === scope;
 
   const branchMedicines = medicines

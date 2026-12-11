@@ -6,6 +6,7 @@ import { useLatestRead } from "@/hooks/useLatestRead";
 import api from "@/lib/api";
 import { pickupError } from "@/lib/pharmacyPickup";
 import type { OrganizationMember } from "@/services/organization.service";
+import { organizationPath } from "@/services/organization.service";
 
 interface Review {
   registrationNumber: string;
@@ -70,7 +71,7 @@ export function PharmacyProfessionalReview({
     setReading(true);
     setError("");
     try {
-      const rows = (await api.get(`/onboarding/organizations/${organizationId}/members`, { signal: read.signal })).data?.data?.members;
+      const rows = (await api.get(organizationPath(`/pharmacy/locations/${encodeURIComponent(locationId)}/members`, organizationId), { signal: read.signal })).data?.data?.members;
       if (!Array.isArray(rows)) throw Error("Staff members could not be loaded completely");
       if (read.isCurrent()) {
         setMembers(
@@ -85,7 +86,7 @@ export function PharmacyProfessionalReview({
     } finally {
       if (read.isCurrent()) setReading(false);
     }
-  }, [beginMembers, organizationId]);
+  }, [beginMembers, locationId, organizationId]);
 
   useEffect(() => {
     let active = true;

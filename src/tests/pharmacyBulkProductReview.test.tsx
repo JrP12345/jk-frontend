@@ -41,7 +41,7 @@ it("previews an ordinary selection, records each outcome and leaves restricted p
   expect(dialog.getAllByText("Restricted supply")[0]).toBeVisible();
   fireEvent.click(dialog.getByRole("button", { name: "Select eligible" }));
   expect(dialog.getAllByRole("checkbox", { name: "Select Prescription item" })[0]).toBeDisabled();
-  fireEvent.change(dialog.getByLabelText("Review reference"), { target: { value: "Reviewed supplier catalogue" } });
+  fireEvent.change(dialog.getByLabelText("Review note (optional)"), { target: { value: "Reviewed supplier catalogue" } });
   const save = dialog.getByRole("button", { name: "Save 2 reviews" });
   expect(save).toBeDisabled();
   fireEvent.click(dialog.getByRole("checkbox", { name: /I reviewed the selected values/ }));
@@ -76,7 +76,7 @@ it("requires the document unit and treatment and skips products without recorded
   fireEvent.click(screen.getByRole("option", { name: "Taxable" }));
   fireEvent.click(dialog.getByRole("button", { name: "Select eligible" }));
   expect(dialog.getAllByText("HSN or GST rate missing or invalid")[0]).toBeVisible();
-  fireEvent.change(dialog.getByLabelText("Review reference"), { target: { value: "Supplier tax record" } });
+  fireEvent.change(dialog.getByLabelText("Review note (optional)"), { target: { value: "Supplier tax record" } });
   fireEvent.click(dialog.getByRole("checkbox", { name: /I reviewed the selected values/ }));
   expect(dialog.getByRole("button", { name: "Save review" })).toBeDisabled();
   fireEvent.change(dialog.getByLabelText("Document unit code"), { target: { value: "NOS" } });
@@ -107,7 +107,7 @@ it("retains the review reference and reflects updated medicines when continuing 
 
   fireEvent.click(dialog.getByRole("combobox", { name: "Review type" }));
   fireEvent.click(screen.getByRole("option", { name: "Tax classification" }));
-  fireEvent.change(dialog.getByLabelText("Review reference"), { target: { value: "TITHAL-TAX-01" } });
+  fireEvent.change(dialog.getByLabelText("Review note (optional)"), { target: { value: "TITHAL-TAX-01" } });
   fireEvent.click(dialog.getByRole("combobox", { name: "Selling unit for this review" }));
   fireEvent.click(screen.getByRole("option", { name: "tablet" }));
   fireEvent.change(dialog.getByLabelText("Document unit code"), { target: { value: "TAB" } });
@@ -129,7 +129,7 @@ it("retains the review reference and reflects updated medicines when continuing 
   expect(dialog.getByText("1 review saved out of 1 selected.")).toBeVisible();
 
   fireEvent.click(dialog.getByRole("button", { name: "Review another" }));
-  expect(dialog.getByLabelText("Review reference")).toHaveValue("TITHAL-TAX-01");
+  expect(dialog.getByLabelText("Review note (optional)")).toHaveValue("TITHAL-TAX-01");
   expect(dialog.getByLabelText("Document unit code")).toHaveValue("");
   expect(dialog.getByRole("combobox", { name: "Selling unit for this review" })).toHaveTextContent("Choose a selling unit");
   fireEvent.click(dialog.getByRole("combobox", { name: "Selling unit for this review" }));

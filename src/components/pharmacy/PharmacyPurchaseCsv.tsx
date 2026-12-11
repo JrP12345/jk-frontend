@@ -60,7 +60,7 @@ export function PharmacyPurchaseCsv({ locationId, supplierId, remaining, onApply
   const [searchAttempt, setSearchAttempt] = useState(0);
   const [discover, setDiscover] = useState(false);
   const catalogueUser = useAuthStore(state => state.user);
-  const canAddCatalogue = hasAnyPermission(catalogueUser, "PHARMACY_MANAGE_CATALOG", "MANAGE_ORGANIZATION");
+  const canAddCatalogue = hasAnyPermission(catalogueUser, "PHARMACY_MANAGE_CATALOG", "MANAGE_MEDICINES");
   const [profileRevision, setProfileRevision] = useState(0);
   const [restored, setRestored] = useState(false);
   const [savedIssues, setSavedIssues] = useState<Map<string, string>>(new Map());

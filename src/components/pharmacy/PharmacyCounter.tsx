@@ -31,6 +31,7 @@ import { PharmacyProductReview } from "./PharmacyProductReview";
 import { PharmacyCatalogueDiscovery } from "./PharmacyCatalogueDiscovery";
 import { PharmacyCounterSkeleton } from "./PharmacyCounterSkeleton";
 import { hasAnyPermission } from "@/lib/permissions";
+import { hasPharmacySettingsAccess } from "@/lib/pharmacyCapabilities";
 import { money } from "./pharmacyWorkspace";
 import pos from "./PharmacyCounter.module.css";
 import { usePharmacyDraft } from "@/hooks/usePharmacyDraft";
@@ -62,14 +63,14 @@ function savedKey(storageKey: string) {
   if (key !== null && !/^[a-zA-Z0-9_-]{8,100}$/.test(key)) throw new Error("Sale reference requires review before another issue.");
   return key;
 }
-interface Props { onViewHistory?: () => void; toolbarContext?: ReactNode; toolbarActions?: ReactNode; initialPickup?: StaffPickup | null; onPickupConsumed?: () => void; onPickupPrepared?: () => void; locationId: string; inventoryMode?: "tracked" | "billing_only"; canCollect: boolean; canOpenTill?: boolean; canViewCost?: boolean; compact?: boolean; canManageCatalog?: boolean; canReceiveStock?: boolean; canReviewProducts?: boolean; onProductReviewed?: () => void; onCreateLocal?: (name: string) => void; onEditProduct?: (id: string) => Promise<boolean> | boolean | void; catalogueEditorOpen?: boolean; catalogueRevision?: number }
+interface Props { onViewHistory?: () => void; toolbarContext?: ReactNode; toolbarActions?: ReactNode; initialPickup?: StaffPickup | null; onPickupConsumed?: () => void; onPickupPrepared?: () => void; locationId: string; inventoryMode?: "tracked" | "billing_only"; generalMerchandiseWithoutBatch?: boolean; canCollect: boolean; canOpenTill?: boolean; canViewCost?: boolean; compact?: boolean; canManageCatalog?: boolean; canReceiveStock?: boolean; canReviewProducts?: boolean; onProductReviewed?: () => void; onCreateLocal?: (name: string) => void; onEditProduct?: (id: string) => Promise<boolean> | boolean | void; catalogueEditorOpen?: boolean; catalogueRevision?: number }
 export function PharmacyCounter(props: Props) {
   const user = useAuthStore(state => state.user), scope = authScopeKey(user);
   return <PharmacyOfflineCounterGate key={`${scope}:${props.locationId}:${props.inventoryMode || "tracked"}`} organizationId={user?.organization_id} locationId={props.locationId} actorId={user?.id} canIssue={props.canCollect}>
     <CounterSession {...props} />
   </PharmacyOfflineCounterGate>;
 }
-function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initialPickup, onPickupConsumed, onPickupPrepared, locationId, inventoryMode = "tracked", canCollect, canOpenTill = false, canViewCost, compact = false, canManageCatalog = false, canReceiveStock = false, canReviewProducts = false, onProductReviewed, onCreateLocal, onEditProduct, catalogueEditorOpen = false, catalogueRevision = 0 }: Props) {
+function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initialPickup, onPickupConsumed, onPickupPrepared, locationId, inventoryMode = "tracked", generalMerchandiseWithoutBatch = false, canCollect, canOpenTill = false, canViewCost, compact = false, canManageCatalog = false, canReceiveStock = false, canReviewProducts = false, onProductReviewed, onCreateLocal, onEditProduct, catalogueEditorOpen = false, catalogueRevision = 0 }: Props) {
   const availability = usePharmacyCounterAvailability(locationId);
   const user = useAuthStore(state => state.user), scope = authScopeKey(user), storageKey = `pharmacy-sale:${referenceOwnerKey(user)}:${locationId}`;
   const [initial] = useState(() => { try { return { key: savedKey(storageKey), error: "" }; } catch (failure) { return { key: null, error: message(failure) }; } });
@@ -176,7 +177,7 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
     }).catch(failure => { if (current()) { setError(message(failure)); setJournalReady(true); } });
     try { sessionStorage.setItem("ekavyu-pharmacy-offline-context", JSON.stringify({ scope, locationId, inventoryMode, at: Date.now() })); } catch { /* Device draft status reports unavailable storage. */ }
   }, [catalogue, journal, initial.key, scope, locationId, inventoryMode, current]);
-  const canReview = canReviewProducts && hasAnyPermission(user, "MANAGE_ORGANIZATION");
+  const canReview = canReviewProducts && hasPharmacySettingsAccess(user);
   const restoring = !draft.ready || !journalReady || !catalogueReady;
   const counterUnlocked = !restoring && !draft.error && !busy && !preparingBill && !clearingCart && !submitted && !outcome && !pickupLoading && !catalogueOpen && !catalogueEditorOpen && !addingCustomer && !paymentEditor && !(canReview && reviewing);
   const editable = counterUnlocked && !quickModalOpen && !cameraScanOpen;
@@ -976,6 +977,7 @@ function CounterSession({ onViewHistory, toolbarContext, toolbarActions, initial
         open
         locationId={locationId}
         inventoryMode={inventoryMode}
+        generalMerchandiseWithoutBatch={generalMerchandiseWithoutBatch}
         initialBarcode={looksLikeExactBarcode(search) ? search.trim() : ""}
         initialName={!looksLikeExactBarcode(search) ? search.trim() : ""}
         canReceiveStock={canReceiveStock}

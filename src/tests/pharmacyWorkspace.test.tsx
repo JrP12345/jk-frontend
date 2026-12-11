@@ -64,12 +64,12 @@ beforeEach(() => {
   fixture.fetch.mockReset().mockResolvedValue(fixture.locations);
   fixture.capabilities.mockReset().mockImplementation(async (url: string) => {
     const permissions = useAuthStore.getState().user?.permissions || [];
-    const actions = permissions.includes("MANAGE_MEDICINES") ? [...pharmacyActions].filter(action => action !== "manageSettings") : permissions.includes("VIEW_EHR") ? ["viewStock", "viewRxQueue", "readRegister"] : [];
+    const actions = permissions.includes("MANAGE_MEDICINES") ? [...pharmacyActions].filter(action => action !== "manageSettings") : permissions.includes("PHARMACY_VIEW_STOCK") && permissions.includes("PHARMACY_VIEW_RX_QUEUE") ? ["viewStock", "viewRxQueue"] : [];
     return response(capabilities(actions, url.split("/")[3]));
   });
   fixture.get.mockReset().mockImplementation(async (url: string) => response(url.startsWith("/medicines") ? [medicine] : url.startsWith("/pharmacy/pending") ? [group] : []));
   fixture.post.mockReset().mockImplementation(async (url: string, _body: unknown, config?: { headers: Record<string, string> }) => response(url === "/pharmacy/dispense" ? committed(config!.headers["Idempotency-Key"]) : {})); fixture.put.mockReset().mockResolvedValue(response({})); fixture.delete.mockReset().mockResolvedValue(response({}));
-  useAuthStore.setState({ user: { id: "pharmacist", name: "Sample pharmacist", email: "sample@example.test", role: "pharmacist", organization_id: "org", permissions: ["MANAGE_MEDICINES", "VIEW_EHR"] } });
+  useAuthStore.setState({ user: { id: "pharmacist", name: "Sample pharmacist", email: "sample@example.test", role: "pharmacist", organization_id: "org", permissions: ["MANAGE_MEDICINES"] } });
   vi.stubGlobal("WebSocket", class { close = vi.fn(); });
   Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
 });
@@ -393,7 +393,7 @@ it("opens a purchase-only workspace without loading stock or clinical prescripti
   expect(fixture.get.mock.calls.every(([url]) => url.startsWith("/pharmacy/purchases?"))).toBe(true);
 });
 it("opens a register-only workspace without automatically reading patient records or exposing exports", async () => {
-  useAuthStore.setState({ user: { id: "register-reader", name: "Register reader", email: "reader@example.test", role: "register-reader", organization_id: "org", permissions: ["VIEW_EHR"] } });
+  useAuthStore.setState({ user: { id: "register-reader", name: "Register reader", email: "reader@example.test", role: "register-reader", organization_id: "org", permissions: ["PHARMACY_EXPORT_REGISTER"] } });
   fixture.capabilities.mockResolvedValue(response(capabilities(["readRegister"])));
   mount(); await screen.findByRole("button", { name: "Load register" }); expect(screen.getByRole("tab", { name: "Prescription registers" })).toBeInTheDocument(); expect(screen.queryByRole("tab", { name: "Purchases" })).not.toBeInTheDocument(); expect(fixture.get).not.toHaveBeenCalled(); expect(fixture.post).not.toHaveBeenCalled();
 });
@@ -541,11 +541,12 @@ it("discards private dialogs and ignores late stock reads after location changes
   fireEvent.click(screen.getByRole("button", { name: "Add medicine" })); act(() => useAuthStore.setState({ user: { ...useAuthStore.getState().user!, organization_id: "other-org" } })); expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });
 
-it("hides stock and dispensing writes from a reader and denies unauthorized pharmacy reads", async () => {
+it("hides stock and dispensing writes from a reader and denies clinical EHR-only or unauthorized reads", async () => {
   const publicMedicine: Partial<typeof medicine> = { ...medicine }; delete publicMedicine.costPrice;
   fixture.get.mockImplementation(async (url: string) => response(url.startsWith("/medicines") ? [publicMedicine] : url.startsWith("/pharmacy/pending") ? [group] : []));
-  useAuthStore.setState({ user: { ...useAuthStore.getState().user!, permissions: ["VIEW_EHR"] } }); mount(); await screen.findAllByText(medicine.name); expect(screen.queryByRole("button", { name: "Add medicine" })).not.toBeInTheDocument(); await expectReadOnlyStockMenu();
+  useAuthStore.setState({ user: { ...useAuthStore.getState().user!, permissions: ["PHARMACY_VIEW_STOCK", "PHARMACY_VIEW_RX_QUEUE"] } }); mount(); await screen.findAllByText(medicine.name); expect(screen.queryByRole("button", { name: "Add medicine" })).not.toBeInTheDocument(); await expectReadOnlyStockMenu();
   fireEvent.click(screen.getByRole("tab", { name: /Dispense\s*1/ })); expect(screen.queryByRole("button", { name: "Dispense", exact: true })).not.toBeInTheDocument(); fixture.get.mockClear();
+  act(() => useAuthStore.setState({ user: { ...useAuthStore.getState().user!, role: "lab_tech", permissions: ["VIEW_EHR"] } })); expect(screen.getByText("Pharmacy access required")).toBeInTheDocument(); expect(fixture.get).not.toHaveBeenCalled();
   act(() => useAuthStore.setState({ user: { ...useAuthStore.getState().user!, permissions: [] } })); expect(screen.getByText("Pharmacy access required")).toBeInTheDocument(); expect(fixture.get).not.toHaveBeenCalled();
 });
 

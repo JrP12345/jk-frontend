@@ -23,7 +23,7 @@ import {
   type PurchaseProduct,
 } from "@/services/pharmacyPurchase.service";
 import { packDescription } from "@/lib/pharmacyUnits";
-import { hasAnyPermission } from "@/lib/permissions";
+import { hasPharmacySettingsAccess } from "@/lib/pharmacyCapabilities";
 import { purchaseReceivingPlan } from "@/lib/pharmacyReceiving";
 import type { ShortbookDraftSeed } from "@/lib/pharmacyShortbook";
 import { purchaseSeedFromOrder } from "@/lib/pharmacyPurchaseOrders";
@@ -628,7 +628,7 @@ export function PharmacyPartyModal({
 }) {
   const [key] = useState(() => crypto.randomUUID());
   const state = useSave(() => onSaved());
-  const owner = hasAnyPermission(useAuthStore(state => state.user), "MANAGE_ORGANIZATION");
+  const owner = hasPharmacySettingsAccess(useAuthStore(state => state.user));
   const [memberDiscount, setMemberDiscount] = useState(String((current?.memberDiscountBps || 0) / 100));
   const [memberEdited, setMemberEdited] = useState(false);
   const [creditLimit, setCreditLimit] = useState(

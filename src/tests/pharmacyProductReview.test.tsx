@@ -13,7 +13,23 @@ const product = (locationId = "branch") => ({ id: "medicine", locationId, name: 
 let stored: Record<string, any>;
 const changed = vi.fn(), closed = vi.fn();
 const view = (locationId = "branch") => <PharmacyProductReview medicineId="medicine" locationId={locationId} onClose={closed} onReviewed={changed} />;
-function fill(name: string, value: string) {
+it("records an ordinary sale review without a typed note after explicit confirmation", async () => {
+  render(view()); await loaded();
+  expect(screen.getByLabelText("Sale review note (optional)")).not.toBeRequired();
+  fireEvent.click(screen.getByLabelText("I confirm the sale classification"));
+  fireEvent.click(screen.getByRole("button", { name: "Save sale review" }));
+  await screen.findByText("Sale classification review saved.");
+  expect(api.put).toHaveBeenCalledWith(expect.stringContaining("dispensing-classification"), expect.objectContaining({ reviewReference: "Product classification reviewed" }));
+});
+it("records ordinary tax details without a typed note after explicit confirmation", async () => {
+  render(view()); await loaded();
+  fill("Document unit code *", "NOS"); fill("Tax treatment *", "nil_rated");
+  expect(screen.getByLabelText("Tax review note (optional)")).not.toBeRequired();
+  fireEvent.click(screen.getByLabelText("I confirm the tax classification"));
+  fireEvent.click(screen.getByRole("button", { name: "Save tax review" }));
+  await waitFor(() => expect(api.put).toHaveBeenCalledWith(expect.stringContaining("tax-classification"), expect.objectContaining({ reviewReference: "Product tax classification reviewed" })));
+});
+function fill(name: string | RegExp, value: string) {
   const element = screen.getByLabelText(name);
   if (element.getAttribute("role") === "combobox") {
     const labels: Record<string, string> = { general: "General — ordinary counter sale", schedule_h: "Schedule h", schedule_h1: "Schedule h1", taxable: "Taxable", nil_rated: "Nil rated" };
@@ -21,8 +37,8 @@ function fill(name: string, value: string) {
   } else fireEvent.change(element, { target: { value } });
 }
 async function loaded() { await screen.findByRole("form", { name: "Sale classification review" }); }
-function sale() { fill("Sale review reference *", "  Synthetic sale review 001  "); fireEvent.click(screen.getByLabelText("I confirm the sale classification and review reference")); fireEvent.submit(screen.getByRole("form", { name: "Sale classification review" })); }
-function tax() { fill("Document unit code *", "nos"); fill("Tax treatment *", "nil_rated"); fill("Tax review reference *", "  Synthetic tax review 001  "); fireEvent.click(screen.getByLabelText("I confirm the tax classification and review reference")); fireEvent.submit(screen.getByRole("form", { name: "Tax classification review" })); }
+function sale() { fill(/Sale review (note|reference)/, "  Synthetic sale review 001  "); fireEvent.click(screen.getByLabelText("I confirm the sale classification")); fireEvent.submit(screen.getByRole("form", { name: "Sale classification review" })); }
+function tax() { fill("Document unit code *", "nos"); fill("Tax treatment *", "nil_rated"); fill(/Tax review (note|reference)/, "  Synthetic tax review 001  "); fireEvent.click(screen.getByLabelText("I confirm the tax classification")); fireEvent.submit(screen.getByRole("form", { name: "Tax classification review" })); }
 beforeEach(() => {
   vi.clearAllMocks(); stored = product();
   Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
@@ -59,12 +75,12 @@ it("saves sale and tax separately using their own current revisions, without sub
   expect(screen.getByText(/Both product reviews are recorded/)).toBeInTheDocument();
 });
 it("invalidates confirmation when fields change and rejects a contradictory tax rate without a write", async () => {
-  render(view()); await loaded(); fill("Sale review reference *", "Synthetic review"); fireEvent.click(screen.getByLabelText("I confirm the sale classification and review reference"));
+  render(view()); await loaded(); fill(/Sale review (note|reference)/, "Synthetic review"); fireEvent.click(screen.getByLabelText("I confirm the sale classification"));
   fill("Sale classification *", "schedule_h"); expect(screen.getByRole("button", { name: "Save sale review" })).toBeDisabled();
-  fill("Document unit code *", "NOS"); fill("Tax treatment *", "taxable"); fill("Tax review reference *", "Synthetic review");
-  fireEvent.click(screen.getByLabelText("I confirm the tax classification and review reference")); fireEvent.submit(screen.getByRole("form", { name: "Tax classification review" }));
+  fill("Document unit code *", "NOS"); fill("Tax treatment *", "taxable"); fill(/Tax review (note|reference)/, "Synthetic review");
+  fireEvent.click(screen.getByLabelText("I confirm the tax classification")); fireEvent.submit(screen.getByRole("form", { name: "Tax classification review" }));
   expect(await screen.findByText("Check tax rate")).toBeInTheDocument(); expect(api.put).not.toHaveBeenCalled();
-  expect(screen.getByLabelText("Tax review reference *")).toHaveValue("Synthetic review");
+  expect(screen.getByLabelText(/Tax review (note|reference)/)).toHaveValue("Synthetic review");
 });
 it("records restricted classification without presenting it as eligible for counter checkout", async () => {
   render(view()); await loaded(); fill("Sale classification *", "schedule_h1"); sale();
@@ -99,7 +115,7 @@ it("blocks foreign-branch and malformed revision reads", async () => {
   expect(() => parseProductReview({ ...product(), taxRevision: null }, "medicine", "branch")).toThrow();
   expect(() => parseProductReview({ ...product(), dispensingRevision: -1 }, "medicine", "branch")).toThrow();
   stored = product("other-branch"); render(view()); await screen.findByText(/Product review details could not be confirmed/);
-  expect(screen.queryByLabelText("Sale review reference *")).not.toBeInTheDocument(); expect(api.put).not.toHaveBeenCalled();
+  expect(screen.queryByLabelText(/Sale review (note|reference)/)).not.toBeInTheDocument(); expect(api.put).not.toHaveBeenCalled();
 });
 it("does not read or write review data for a cashier", async () => {
   useAuthStore.setState({ user: { ...useAuthStore.getState().user!, role: "cashier", permissions: ["PHARMACY_SELL"] } });
@@ -111,7 +127,7 @@ it("drops private data on authority revocation and ignores a previous-branch res
   await screen.findByText("Second branch product"); await act(async () => { finish(response([{ ...product(), name: "Old branch product" }])); });
   expect(screen.queryByText("Old branch product")).not.toBeInTheDocument();
   await act(async () => useAuthStore.setState({ user: { ...useAuthStore.getState().user!, permissions: [] } }));
-  expect(screen.queryByText("Second branch product")).not.toBeInTheDocument(); expect(screen.queryByLabelText("Sale review reference *")).not.toBeInTheDocument();
+  expect(screen.queryByText("Second branch product")).not.toBeInTheDocument(); expect(screen.queryByLabelText(/Sale review (note|reference)/)).not.toBeInTheDocument();
 });
 it("locks duplicate submissions and ignores a save acknowledgement after branch change", async () => {
   let finish!: (value: unknown) => void; api.put.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));

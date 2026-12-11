@@ -2,10 +2,10 @@
 import Link from "next/link";
 import { useAuthStore } from "@/store/authStore";
 import { hasAnyPermission } from "@/lib/permissions";
-import { isCounterSalesUser, pharmacyEntryPermissions } from "@/lib/pharmacyCapabilities";
+import { hasPharmacySettingsAccess, isCounterSalesUser, pharmacyEntryPermissions } from "@/lib/pharmacyCapabilities";
 export function PharmacyHome() {
   const user = useAuthStore(state => state.user);
-  const owner = hasAnyPermission(user, "MANAGE_ORGANIZATION");
+  const owner = hasPharmacySettingsAccess(user);
   const counterOnly = isCounterSalesUser(user);
   return <section aria-label="Pharmacy workspace" className="mx-auto max-w-4xl space-y-5 p-4 sm:p-6">
     <h1 className="text-2xl font-semibold">{counterOnly ? "Counter sales" : "Pharmacy workspace"}</h1>

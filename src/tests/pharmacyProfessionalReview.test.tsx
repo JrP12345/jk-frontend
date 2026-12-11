@@ -11,7 +11,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
   Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
-  api.get.mockImplementation(async path => response(String(path).endsWith("/members") ? { members: [member, { ...member, id: "inactive", name: "Inactive member", isActive: false }, { ...member, id: "patient", name: "Patient", role: "patient" }] } : null));
+  api.get.mockImplementation(async path => response(String(path).includes("/members") ? { members: [member, { ...member, id: "inactive", name: "Inactive member", isActive: false }, { ...member, id: "patient", name: "Patient", role: "patient" }] } : null));
   api.put.mockImplementation(async (_path, body) => response({ ...body, revision: body.expectedRevision + 1 }));
 });
 async function choose() {
@@ -35,7 +35,7 @@ it("uses current branch/staff identity and requires explicit evidence confirmati
   expect(save).toBeDisabled();
 });
 it("reloads a conflicted review before another write and permits deactivation without inventing fresh evidence", async () => {
-  api.get.mockImplementation(async path => response(String(path).endsWith("/members") ? { members: [member] } : review));
+  api.get.mockImplementation(async path => response(String(path).includes("/members") ? { members: [member] } : review));
   api.put.mockRejectedValueOnce({ response: { status: 409, data: { message: "Professional review changed; reload before saving" } } });
   render(<PharmacyProfessionalReview organizationId="org" locationId="branch" onClose={vi.fn()} />); await choose();
   fireEvent.click(screen.getByLabelText("I reviewed the pharmacist registration evidence and branch assignment."));

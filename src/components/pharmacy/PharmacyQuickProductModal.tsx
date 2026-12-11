@@ -14,6 +14,7 @@ interface Props {
   open: boolean;
   locationId: string;
   inventoryMode: "tracked" | "billing_only";
+  generalMerchandiseWithoutBatch?: boolean;
   initialBarcode?: string;
   initialName?: string;
   canReceiveStock: boolean;
@@ -38,6 +39,7 @@ export function PharmacyQuickProductModal({
   open,
   locationId,
   inventoryMode,
+  generalMerchandiseWithoutBatch = false,
   initialBarcode = "",
   initialName = "",
   canReceiveStock,
@@ -54,20 +56,21 @@ export function PharmacyQuickProductModal({
   const [marketer, setMarketer] = useState("");
   const [strength, setStrength] = useState("");
   const [barcode, setBarcode] = useState(initialBarcode);
-  const [category, setCategory] = useState("tablet");
-  const [baseUnit, setBaseUnit] = useState("tablet");
-  const [packUnit, setPackUnit] = useState("strip");
-  const [unitsPerPack, setUnitsPerPack] = useState("10");
+  const simpleBilling = inventoryMode === "billing_only" && generalMerchandiseWithoutBatch;
+  const [category, setCategory] = useState(simpleBilling ? "other" : "tablet");
+  const [baseUnit, setBaseUnit] = useState(simpleBilling ? "piece" : "tablet");
+  const [packUnit, setPackUnit] = useState(simpleBilling ? "piece" : "strip");
+  const [unitsPerPack, setUnitsPerPack] = useState(simpleBilling ? "1" : "10");
   const [outerPackUnit, setOuterPackUnit] = useState("");
   const [packsPerOuter, setPacksPerOuter] = useState("");
   const [price, setPrice] = useState("");
   const [mrp, setMrp] = useState("");
-  const [hsnCode, setHsnCode] = useState("3004");
-  const [gstRate, setGstRate] = useState("5");
+  const [hsnCode, setHsnCode] = useState(simpleBilling ? "" : "3004");
+  const [gstRate, setGstRate] = useState(simpleBilling ? "" : "5");
   const [taxTreatment, setTaxTreatment] = useState<"taxable" | "exempt" | "nil_rated" | "zero_rated" | "non_gst">("taxable");
 
   const [includeBatch, setIncludeBatch] = useState(canAddBatch);
-  const [retailNonLot, setRetailNonLot] = useState(false);
+  const [retailNonLot, setRetailNonLot] = useState(simpleBilling);
   const [batchNumber, setBatchNumber] = useState("");
   const [expiryPrecision, setExpiryPrecision] = useState<"month" | "day">("month");
   const [expiryDate, setExpiryDate] = useState("");
@@ -144,10 +147,6 @@ export function PharmacyQuickProductModal({
       setError("Taxable products require GST above 0%; exempt, nil-rated, zero-rated or non-GST products require 0%.");
       return;
     }
-    if (approveForSale && canReviewProducts && reviewReference.trim().length < 3) {
-      setError("Enter a classification review reference (3+ characters) to sell immediately at the counter.");
-      return;
-    }
 
     let initialBatchPayload: Record<string, unknown> | undefined;
     if (canAddBatch && includeBatch) {
@@ -206,7 +205,7 @@ export function PharmacyQuickProductModal({
           ...(strength.trim() ? { strength: strength.trim() } : {}),
           ...(cleanBarcode ? { barcode: cleanBarcode } : {}),
           category,
-          ...(retailNonLot ? { retailNonLot: true } : {}),
+          ...(inventoryMode === "billing_only" ? { retailNonLot } : {}),
           price: retailNum,
           hsnCode: hsnCode.trim(),
           gstRate: gstNum,
@@ -559,8 +558,8 @@ export function PharmacyQuickProductModal({
               />
               {approveForSale && (
                 <Input
-                  label="Classification review reference *"
-                  placeholder="e.g. Pack label & invoice verification"
+                  label="Setup note (optional)"
+                  placeholder="Add a source or note if helpful"
                   value={reviewReference}
                   maxLength={500}
                   onChange={event => setReviewReference(event.target.value)}

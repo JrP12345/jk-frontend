@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Checkbox, DatePicker, Input, Select, Textarea } from "@/components/ui";
 import { authScopeKey } from "@/lib/authScope";
-import { hasAnyPermission } from "@/lib/permissions";
+import { hasPharmacySettingsAccess } from "@/lib/pharmacyCapabilities";
 import { userFacingError } from "@/lib/userFacingError";
 import { readPharmacyIssuer, savePharmacyIssuer, type DrugLicenceFormCode, type PharmacyDispensaryMode, type PharmacyIssuerFields, type SellerDrugLicenceRecord } from "@/lib/pharmacyIssuer";
 import { useAuthStore } from "@/store/authStore";
@@ -72,7 +72,7 @@ function IssuerForm({ locationId, organizationId, disabled, onBusyChange, onRelo
   const [activeSection, setActiveSection] = useState<"issuer" | "licences" | "compliance" | "integrations" | "payments">("issuer");
   const alive = useRef(true), lock = useRef(false);
   const current = () => alive.current && authScopeKey(useAuthStore.getState().user) === scope;
-  const canManage = hasAnyPermission(user, "MANAGE_ORGANIZATION");
+  const canManage = hasPharmacySettingsAccess(user);
   const legalName = defaults?.legalName, address = defaults?.address, city = defaults?.city;
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useEffect(() => {

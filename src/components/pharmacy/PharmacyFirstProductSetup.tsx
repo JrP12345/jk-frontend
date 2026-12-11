@@ -13,7 +13,7 @@ interface Props {
   billingOnly: boolean;
   canChange: boolean;
   readRevision: number;
-  setupPath: string;
+  setupPath?: string;
   onAdd?: () => void;
   onImport?: () => void;
   onEdit?: (medicine: Medicine) => void;
@@ -56,7 +56,7 @@ export function PharmacyFirstProductSetup({ medicines, locationId, billingOnly, 
   ].filter(Boolean);
   const blockers = serverBlockers ? counterSetupMessages(serverBlockers, billingOnly) : fallbackBlockers;
   if (needsStock) blockers.push("Stock available to sell");
-  let action = <Link className="text-sm font-medium text-accent underline" href={setupPath}>Check setup progress</Link>;
+  let action = setupPath ? <Link className="text-sm font-medium text-accent underline" href={setupPath}>Check setup progress</Link> : null;
   let instruction = selected ? "Check setup progress to verify whether this branch can open the counter." : "Choose a product to see what it needs before billing.";
   if (!selected && !scoped.length && (onAdd || onImport)) {
     instruction = onImport ? "Upload your shop's Excel or CSV product list, or add one product to get started." : "Enter the product name, price, and how you sell it.";

@@ -34,7 +34,10 @@ export interface ProductReview {
 }
 export interface SaleReviewInput { scheduleType: SaleClassification; requiresScheduleC?: boolean; reviewReference: string }
 export interface TaxReviewInput { hsnCode: string; unitCode: string; gstRate: number; treatment: TaxTreatment; effectiveFrom?: string; reviewReference: string }
-const text = (value: unknown): value is string => typeof value === "string" && value.trim().length >= 3 && value.length <= 500;
+export function optionalProductReviewNote(product: ProductReview, nextSchedule = product.scheduleType, requiresScheduleC = Boolean(product.requiresScheduleC)) {
+  return ["general", "otc"].includes(product.scheduleType) && ["general", "otc"].includes(nextSchedule) && !product.requiresScheduleC && !requiresScheduleC && (!product.specialtyProfile?.mode || product.specialtyProfile.mode === "standard");
+}
+const text = (value: unknown): value is string => typeof value === "string" && value.trim().length >= 1 && value.length <= 500;
 const revision = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) < Number.MAX_SAFE_INTEGER;
 const evidence = (value: Partial<Evidence> | null | undefined): value is Evidence => Boolean(value && text(value.reviewReference) && typeof value.confirmedBy === "string" && value.confirmedBy && typeof value.confirmedAt === "string" && Number.isFinite(Date.parse(value.confirmedAt)));
 const taxFields = (value: Partial<TaxReviewInput>): value is TaxReviewInput => typeof value.hsnCode === "string" && /^\d{4}(\d{2})?(\d{2})?$/.test(value.hsnCode) &&
@@ -77,17 +80,17 @@ export async function saveSaleReview(product: ProductReview, input: SaleReviewIn
     expectedRevision: product.dispensingRevision,
     scheduleType: input.scheduleType,
     ...(input.requiresScheduleC !== undefined ? { requiresScheduleC: input.requiresScheduleC } : {}),
-    reviewReference: input.reviewReference.trim(),
+    reviewReference: input.reviewReference.trim() || (optionalProductReviewNote(product, input.scheduleType, input.requiresScheduleC) ? "Product classification reviewed" : ""),
   };
-  if (!revision(payload.expectedRevision) || !saleClassifications.includes(payload.scheduleType) || !text(payload.reviewReference)) throw new Error("Choose the sale classification and enter a review reference of at least 3 characters.");
+  if (!revision(payload.expectedRevision) || !saleClassifications.includes(payload.scheduleType) || !text(payload.reviewReference) || !optionalProductReviewNote(product, input.scheduleType, input.requiresScheduleC) && payload.reviewReference.length < 3) throw new Error("Choose the sale classification and supply the required source reference for restricted products.");
   const response = await api.put(`/pharmacy/medicines/${encodeURIComponent(product.id)}/dispensing-classification`, payload);
   const saved = response.data?.data;
   if (saved?.id !== product.id || saved.dispensingRevision !== product.dispensingRevision + 1 || saved.scheduleType !== payload.scheduleType || !evidence(saved.dispensingReview) ||
       saved.dispensingReview.scheduleType !== payload.scheduleType || saved.dispensingReview.reviewReference !== payload.reviewReference) throw new Error("Sale review save could not be confirmed.");
 }
 export async function saveTaxReview(product: ProductReview, input: TaxReviewInput): Promise<{ gstRateAdvisory?: string }> {
-  const payload = { expectedRevision: product.taxRevision, hsnCode: input.hsnCode.trim(), unitCode: input.unitCode.trim().toUpperCase(), gstRate: input.gstRate, treatment: input.treatment, ...(input.effectiveFrom?.trim() ? { effectiveFrom: input.effectiveFrom.trim() } : {}), reviewReference: input.reviewReference.trim() };
-  if (!revision(payload.expectedRevision) || !taxFields(payload)) throw new Error("Check the HSN, three-letter unit code, tax treatment, rate, effective date (YYYY-MM-DD) and review reference. Taxable products need a positive rate; exempt, nil-rated, zero-rated or non-GST products need zero.");
+  const payload = { expectedRevision: product.taxRevision, hsnCode: input.hsnCode.trim(), unitCode: input.unitCode.trim().toUpperCase(), gstRate: input.gstRate, treatment: input.treatment, ...(input.effectiveFrom?.trim() ? { effectiveFrom: input.effectiveFrom.trim() } : {}), reviewReference: input.reviewReference.trim() || (optionalProductReviewNote(product) ? "Product tax classification reviewed" : "") };
+  if (!revision(payload.expectedRevision) || !taxFields(payload) || !optionalProductReviewNote(product) && payload.reviewReference.length < 3) throw new Error("Check the HSN, three-letter unit code, tax treatment, rate, effective date (YYYY-MM-DD) and required source reference. Taxable products need a positive rate; exempt, nil-rated, zero-rated or non-GST products need zero.");
   const response = await api.put(`/pharmacy/medicines/${encodeURIComponent(product.id)}/tax-classification`, payload);
   const saved = response.data?.data;
   const todayKey = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
